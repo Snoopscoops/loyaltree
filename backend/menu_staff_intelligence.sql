@@ -142,5 +142,45 @@ REVOKE ALL ON FUNCTION public.menu_staff_activity_read(bigint,text,timestamptz)
   FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.menu_staff_activity_read(bigint,text,timestamptz)
   TO service_role;
+-- Legacy and checkout-reward orders: lock, transition and audit atomically.
+CREATE OR REPLACE FUNCTION public.menu_staff_legacy_transition(
+  p_business_id bigint,p_branch text,p_order_public_id text,p_target text,p_actor text
+) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
+DECLARE
+  v_order public.menu_counter_orders%ROWTYPE;
+  v_previous text;
+BEGIN
+  IF p_target NOT IN ('preparing','ready','completed') OR p_target IS NULL
+     OR length(coalesce(btrim(p_actor),'')) NOT BETWEEN 1 AND 120 THEN
+    RAISE EXCEPTION 'Invalid order transition' USING ERRCODE='22023';
+  END IF;
+  v_order := public.menu_lock_counter_order(p_business_id,p_branch,p_order_public_id);
+  v_previous := v_order.status;
+  IF v_previous=p_target THEN RETURN to_jsonb(v_order); END IF;
+  IF v_previous NOT IN ('new','preparing','ready') OR (v_previous='ready' AND p_target='preparing') THEN
+    RAISE EXCEPTION 'Invalid order transition' USING ERRCODE='23514';
+  END IF;
+  IF v_order.payment_method='cash' AND v_order.payment_status IS DISTINCT FROM 'paid' THEN
+    RAISE EXCEPTION 'Confirm payment first' USING ERRCODE='23514';
+  END IF;
+  IF p_target='completed' AND (coalesce(v_order.checkout_reward_kind,'')<>'' OR coalesce(v_order.checkout_reward_id,'')<>'') THEN
+    PERFORM public.menu_finalize_cash_reward_order(p_business_id::integer,p_order_public_id,p_target);
+    SELECT * INTO STRICT v_order FROM public.menu_counter_orders
+      WHERE business_id=p_business_id AND public_id=p_order_public_id;
+  ELSE
+    UPDATE public.menu_counter_orders SET status=p_target
+      WHERE business_id=p_business_id AND public_id=p_order_public_id
+      RETURNING * INTO v_order;
+  END IF;
+  INSERT INTO public.menu_counter_order_adjustments
+    (business_id,order_public_id,operation,request_id,actor,request_data,result_data)
+  VALUES (p_business_id,p_order_public_id,p_target,gen_random_uuid(),btrim(p_actor),
+    jsonb_build_object('previous_status',v_previous),jsonb_build_object('status',p_target));
+  RETURN to_jsonb(v_order);
+END $$;
+REVOKE ALL ON FUNCTION public.menu_staff_legacy_transition(bigint,text,text,text,text)
+  FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.menu_staff_legacy_transition(bigint,text,text,text,text)
+  TO service_role;
 NOTIFY pgrst, 'reload schema';
 COMMIT;
