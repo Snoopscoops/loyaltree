@@ -1,6 +1,6 @@
 -- Draft: apply after platform_team.sql and platform_team_transactions.sql.
 BEGIN;
-CREATE OR REPLACE FUNCTION public.lt_platform_change_member(p_actor uuid,p_target uuid,p_roles text[],p_active boolean)
+CREATE OR REPLACE FUNCTION lt_platform_private.lt_platform_change_member(p_actor uuid,p_target uuid,p_roles text[],p_active boolean)
 RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE v_target public.lt_platform_members%ROWTYPE; v_old_roles text[]; v_roles text[];
 BEGIN
@@ -30,7 +30,7 @@ BEGIN
  INSERT INTO public.lt_platform_team_audit(actor_id,target_id,action) VALUES(p_actor,p_target,CASE WHEN p_active THEN 'account_reactivated' ELSE 'account_suspended' END);
  END IF;
 END $$;
-CREATE OR REPLACE FUNCTION public.lt_platform_revoke_invite(p_actor uuid,p_invite uuid)
+CREATE OR REPLACE FUNCTION lt_platform_private.lt_platform_revoke_invite(p_actor uuid,p_invite uuid)
 RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE v_inv public.lt_platform_invites%ROWTYPE;
 BEGIN
@@ -45,7 +45,7 @@ BEGIN
  INSERT INTO public.lt_platform_team_audit(actor_id,invite_id,action) VALUES(p_actor,p_invite,'invite_revoked');
  END IF;
 END $$;
-REVOKE ALL ON FUNCTION public.lt_platform_change_member(uuid,uuid,text[],boolean),public.lt_platform_revoke_invite(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION lt_platform_private.lt_platform_change_member(uuid,uuid,text[],boolean),lt_platform_private.lt_platform_revoke_invite(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 -- No runtime write/execute grants until isolated SQL tests and auth integration.
 -- API must enforce fresh authentication and derive actor from verified session.
 COMMIT;
