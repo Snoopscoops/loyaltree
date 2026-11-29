@@ -45,7 +45,8 @@ import org.json.JSONObject
  */
 internal enum class MoreTool(val title: String) {
     Dashboard("Customer Dashboard"),
-    Pulse("Customer Pulse"),
+    Pulse("Customer Intelligence"),
+    ProductIntelligence("Product Intelligence"),
     Team("Team & branches"),
     StaffIntelligence("Staff Intelligence"),
     Crm("Customer CRM"),
@@ -76,6 +77,7 @@ internal fun NativeMoreScreen(
     when (tool) {
         MoreTool.Dashboard -> CustomerFacingEditorScreen(openCustomerEditor)
         MoreTool.Pulse -> NativeScroll { CustomerPulseNativeScreen(session) }
+        MoreTool.ProductIntelligence -> NativeScroll { CustomerPulseNativeScreen(session, productOnly = true) }
         MoreTool.Team -> TeamNativeScreen(session, openCashiers)
         MoreTool.StaffIntelligence -> StaffIntelligenceNative(session)
         MoreTool.Crm -> CrmNativeScreen(session, openCustomer)
