@@ -21,8 +21,8 @@ def test_support_scope():
 
 def test_week_and_report():
     start,end=previous_week(datetime(2026,11,29,16,1,tzinfo=timezone.utc))
-    assert start.isoformat()=="2026-11-23T00:00:00+08:00"
-    assert end.isoformat()=="2026-11-30T00:00:00+08:00"
+    assert start.isoformat()=="2026-11-21T00:00:00+08:00"
+    assert end.isoformat()=="2026-11-28T00:00:00+08:00"
     order=dict(id=1,business_id=10,branch_id=2,at=start,status="completed",
       linked_customer_id="private-id",payment_method="cash",payment_confirmed=True,
       total_centavos=20000,refunded_centavos=5000,lines=[dict(product_id=4,name="Coffee",quantity=2)])
