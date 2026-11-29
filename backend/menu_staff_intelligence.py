@@ -60,3 +60,41 @@ def register_menu_staff_intelligence(app, *, db, operator):
             totals[event["operation"]] += 1
         return {"events": events, "recent_action_counts": dict(totals),
                 "metrics": activity_metrics(events), "days": days, "limit": 200, "truncated": len(events) >= 200}
+
+    @app.get("/api/v1/business/{public_id}/menu-orders/{order_public_id}/staff-activity")
+    def order_staff_activity(public_id: str, order_public_id: str,
+                             authorization: str = Header(default="")):
+        business, scope = operator(public_id, authorization, allow=("owner", "manager"))
+        business_id = business["id"]
+        try:
+            query = db.table("menu_counter_orders").select("public_id,branch_public_id").eq(
+                "business_id", business_id).eq("public_id", order_public_id)
+            if scope.get("branch"):
+                query = query.eq("branch_public_id", scope["branch"])
+            orders = query.limit(1).execute().data or []
+            if not orders:
+                raise HTTPException(404, "Order not found")
+            events = db.table("menu_counter_order_adjustments").select(
+                "operation,actor,created_at").eq("business_id", business_id).eq(
+                "order_public_id", order_public_id).order("created_at", desc=True).limit(201).execute().data or []
+            staff_ids = {e["actor"].split(":", 1)[1] for e in events
+                         if isinstance(e.get("actor"), str) and ":" in e["actor"]
+                         and e["actor"].split(":", 1)[1].isdigit()}
+            names = {}
+            if staff_ids:
+                rows = db.table("staff").select("id,name").eq("business_id", business_id).in_(
+                    "id", sorted(staff_ids)).execute().data or []
+                names = {str(row["id"]): row.get("name") for row in rows}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(503, "Order staff activity is temporarily unavailable.") from exc
+        result = []
+        for event in events[:200]:
+            actor = event.get("actor") or ""
+            role = actor.split(":", 1)[0]
+            name = "Owner" if actor == "owner" else names.get(actor.partition(":")[2])
+            result.append({"operation": event["operation"], "role": role,
+                           "staff_name": name or "Unidentified operator",
+                           "created_at": event["created_at"]})
+        return {"events": result, "truncated": len(events) > 200}
