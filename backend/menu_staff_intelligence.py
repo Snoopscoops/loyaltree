@@ -129,3 +129,48 @@ def register_menu_staff_intelligence(app, *, db, operator):
                            "staff_name": name or "Unidentified operator",
                            "created_at": event["created_at"]})
         return {"events": result, "truncated": len(events) > 200}
+
+
+    @app.get("/api/v1/business/{public_id}/staff-shifts/me")
+    def own_shift(public_id: str, authorization: str = Header(default="")):
+        business, scope = operator(public_id, authorization, allow=("manager", "cashier"), need_branch=False)
+        try:
+            rows = db.table("menu_staff_shifts").select("*").eq("business_id", business["id"]).eq(
+                "staff_id", scope["staff_id"]).is_("clock_out", "null").limit(1).execute().data or []
+        except Exception as exc:
+            raise HTTPException(503, "Shift status is temporarily unavailable.") from exc
+        return {"active_shift": rows[0] if rows else None, "assigned_branch": scope.get("branch") or ""}
+
+    @app.post("/api/v1/business/{public_id}/staff-shifts/clock")
+    def clock_shift(public_id: str, payload: dict, authorization: str = Header(default="")):
+        from uuid import UUID
+        business, scope = operator(public_id, authorization, allow=("manager", "cashier"), need_branch=False)
+        action = payload.get("action")
+        branch = scope.get("branch") or ""
+        shift_id = None
+        if action == "in":
+            if not branch:
+                raise HTTPException(403, "Ask the owner to assign your branch before clocking in.")
+        elif action == "out":
+            try:
+                shift_id = str(UUID(str(payload.get("shift_id"))))
+            except (TypeError, ValueError):
+                raise HTTPException(400, "A valid active shift ID is required.")
+        else:
+            raise HTTPException(400, "Choose clock in or clock out.")
+        try:
+            result = db.rpc("menu_staff_shift_clock", {
+                "p_business_id": business["id"], "p_staff_id": scope["staff_id"],
+                "p_name": scope.get("name") or "", "p_role": scope["role"],
+                "p_branch": branch, "p_action": action, "p_shift_id": shift_id
+            }).execute().data
+        except Exception as exc:
+            code = getattr(exc, "code", "")
+            if code in ("23514", "23505"):
+                raise HTTPException(409, "An incompatible active shift exists.") from exc
+            if code == "P0002":
+                raise HTTPException(404, "Shift not found.") from exc
+            raise HTTPException(503, "Shift update could not be confirmed.") from exc
+        if not isinstance(result, dict) or not result.get("id"):
+            raise HTTPException(503, "Shift update could not be confirmed.")
+        return {"shift": result}
