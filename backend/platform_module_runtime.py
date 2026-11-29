@@ -7,6 +7,9 @@ from .weekly_recap_routes import RecapOwner, RecapArchive, build_recap_router
 from .support_routes import build_support_router
 from .support_repository import SupportRepository
 from .platform_feature_repository import FeatureRepository, build_feature_router
+from .platform_notifications import NotificationRepository
+from .platform_notification_access import authorized
+from .platform_notification_routes import NotificationViewer, build_notification_router
 
 def register_modules(app, *, config, connect, team_session, require_owner, verify_staff_token, get_business):
     if config.get("LT_MODULES_ENABLED")!="true":return False
@@ -42,12 +45,20 @@ def register_modules(app, *, config, connect, team_session, require_owner, verif
         business=owner_identity(authorization)
         return {"features":{feature:features.effective(feature,"merchant",business,
             ready=config.get("LT_READY_"+feature.upper())=="true")
-            for feature in ("support_chat","weekly_recaps","help_center")}}
+            for feature in ("support_chat","weekly_recaps","help_center","notification_center")}}
     # team dependency uses the same verified individual identity as Team Management.
     from fastapi import Depends
     def team_support(s=Depends(team_session)):
         check("support_chat","team")
         return s
+    def viewer(authorization:str=Header(default="")):
+        # Merchant and team routes use distinct audiences; never fall back on a
+        # failed merchant verification to a privileged team session.
+        business=owner_identity(authorization)
+        check("notification_center","merchant",business)
+        return NotificationViewer("merchant","owner:"+str(business))
+    app.include_router(build_notification_router(repository=NotificationRepository(db),viewer_session=viewer,
+        authorize=lambda cur,s,event:authorized(cur,s.audience,s.subject,event)))
     app.include_router(build_feature_router(features,team_session))
     app.include_router(build_support_router(repository=SupportRepository(db),merchant_session=merchant_support,team_session=team_support))
     app.include_router(build_recap_router(owner_session=owner_recap,repository=RecapArchive(db)))
