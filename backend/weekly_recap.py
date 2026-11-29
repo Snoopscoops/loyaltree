@@ -37,7 +37,7 @@ def summarize(*, business_id, branch_id, start, end, orders, enrollments=None, r
     if orders is None:
         return dict(result,completed_orders=None,revenue_centavos=None,daily_revenue=None,top_products=None,
                     linked_buyers=None,repeat_buyers=None,average_order_centavos=None)
-    seen=set(); buyers=Counter(); products=defaultdict(int); completed=0; revenue=0; paid=0
+    seen=set(); buyers=Counter(); products=defaultdict(int); completed=0; revenue=0; paid=0; revenue_unknown=False
     daily={(start.astimezone(MANILA).date()+timedelta(days=i)).isoformat():0
            for i in range((end.astimezone(MANILA).date()-start.astimezone(MANILA).date()).days)}
     for order in orders:
@@ -53,13 +53,16 @@ def summarize(*, business_id, branch_id, start, end, orders, enrollments=None, r
             products[(str(line["product_id"]),str(line["name"]))]+=qty
         if order.get("payment_method")!="cash" or order.get("payment_confirmed") is not True: continue
         amount,refund=order["total_centavos"],order.get("refunded_centavos",0)
+        if refund is None:
+            revenue_unknown=True
+            continue
         if type(amount) is not int or type(refund) is not int or not 0<=refund<=amount:
             raise ValueError("Invalid cash amount")
         net=amount-refund
         revenue+=net;paid+=1
         daily[order["at"].astimezone(MANILA).date().isoformat()]+=net
     ranked=sorted(products.items(),key=lambda p:(-p[1],p[0]))[:10]
-    return dict(result,completed_orders=completed,revenue_centavos=revenue,
-        daily_revenue=daily,top_products=[{"product_id":key[0],"name":key[1],"quantity":qty} for key,qty in ranked],
+    return dict(result,completed_orders=completed,revenue_centavos=None if revenue_unknown else revenue,
+        daily_revenue=None if revenue_unknown else daily,top_products=[{"product_id":key[0],"name":key[1],"quantity":qty} for key,qty in ranked],
         linked_buyers=len(buyers),repeat_buyers=sum(v>1 for v in buyers.values()),
-        average_order_centavos=(revenue+paid//2)//paid if paid else None)
+        average_order_centavos=(revenue+paid//2)//paid if paid and not revenue_unknown else None)
