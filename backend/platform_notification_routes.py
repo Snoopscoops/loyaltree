@@ -8,8 +8,8 @@ class NotificationViewer:
     audience: str
     subject: str
 
-def build_notification_router(*,repository,viewer_session,authorize):
-    router=APIRouter(prefix="/api/v1/notifications",tags=["notifications"])
+def build_notification_router(*,repository,viewer_session,authorize,prefix="/api/v1/notifications"):
+    router=APIRouter(prefix=prefix,tags=["notifications"])
     def viewer(s=Depends(viewer_session)):
         if not isinstance(s,NotificationViewer) or s.audience not in {"merchant","team"} or not s.subject:
             raise HTTPException(401,"Notification authentication required")
