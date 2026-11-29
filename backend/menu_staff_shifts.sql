@@ -85,5 +85,52 @@ CREATE OR REPLACE FUNCTION public.menu_staff_shift_report(
 $$;
 REVOKE ALL ON FUNCTION public.menu_staff_shift_report(bigint,text,timestamptz) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.menu_staff_shift_report(bigint,text,timestamptz) TO service_role;
+CREATE TABLE IF NOT EXISTS public.menu_staff_shift_corrections (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ business_id bigint NOT NULL,
+ shift_id uuid NOT NULL REFERENCES public.menu_staff_shifts(id),
+ reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 1 AND 500),
+ before_clock_in timestamptz NOT NULL,
+ before_clock_out timestamptz,
+ after_clock_in timestamptz NOT NULL,
+ after_clock_out timestamptz NOT NULL,
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ actor text NOT NULL CHECK(actor='owner'),
+ CHECK(after_clock_out>=after_clock_in)
+);
+ALTER TABLE public.menu_staff_shift_corrections ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.menu_staff_shift_corrections FROM PUBLIC,anon,authenticated;
+GRANT SELECT,INSERT ON public.menu_staff_shift_corrections TO service_role;
+CREATE OR REPLACE FUNCTION public.menu_staff_shift_correct(
+ p_business_id bigint,p_shift_id uuid,p_expected_in timestamptz,p_expected_out timestamptz,
+ p_new_in timestamptz,p_new_out timestamptz,p_reason text
+) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
+DECLARE v_shift public.menu_staff_shifts%ROWTYPE; v_audit uuid;
+BEGIN
+ IF p_new_in IS NULL OR p_new_out IS NULL OR p_new_out<p_new_in OR p_new_out>statement_timestamp()
+ OR p_reason IS NULL OR length(btrim(p_reason)) NOT BETWEEN 1 AND 500 THEN
+  RAISE EXCEPTION 'Invalid correction' USING ERRCODE='22023';
+ END IF;
+ SELECT * INTO v_shift FROM public.menu_staff_shifts WHERE business_id=p_business_id AND id=p_shift_id;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Shift not found' USING ERRCODE='P0002'; END IF;
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+ 'menu_staff_shift:'||p_business_id::text||':'||v_shift.staff_id::text,0));
+ SELECT * INTO STRICT v_shift FROM public.menu_staff_shifts WHERE business_id=p_business_id AND id=p_shift_id FOR UPDATE;
+ IF v_shift.clock_in IS DISTINCT FROM p_expected_in OR v_shift.clock_out IS DISTINCT FROM p_expected_out THEN
+  RAISE EXCEPTION 'Shift changed; refresh first' USING ERRCODE='23514';
+ END IF;
+ IF EXISTS(SELECT 1 FROM public.menu_staff_shifts s WHERE s.business_id=p_business_id
+ AND s.staff_id=v_shift.staff_id AND s.id<>p_shift_id AND s.clock_in<p_new_out
+ AND coalesce(s.clock_out,'infinity'::timestamptz)>p_new_in) THEN
+  RAISE EXCEPTION 'Correction overlaps another shift' USING ERRCODE='23514';
+ END IF;
+ INSERT INTO public.menu_staff_shift_corrections(business_id,shift_id,reason,before_clock_in,before_clock_out,after_clock_in,after_clock_out,actor)
+ VALUES(p_business_id,p_shift_id,btrim(p_reason),v_shift.clock_in,v_shift.clock_out,p_new_in,p_new_out,'owner')
+ RETURNING id INTO v_audit;
+ UPDATE public.menu_staff_shifts SET clock_in=p_new_in,clock_out=p_new_out WHERE id=p_shift_id RETURNING * INTO v_shift;
+ RETURN jsonb_build_object('shift',to_jsonb(v_shift),'correction_id',v_audit);
+END $$;
+REVOKE ALL ON FUNCTION public.menu_staff_shift_correct(bigint,uuid,timestamptz,timestamptz,timestamptz,timestamptz,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.menu_staff_shift_correct(bigint,uuid,timestamptz,timestamptz,timestamptz,timestamptz,text) TO service_role;
 NOTIFY pgrst,'reload schema';
 COMMIT;
