@@ -15,7 +15,7 @@ private val platformHelpTopics=listOf(
     HelpTopic("Staff Intelligence","Review staff order activity and attendance where authorized. Corrections require permission.",setOf("merchant")),
     HelpTopic("Chat with LoyaltyTree Team","Select a category and describe your concern. Never share passwords or one-time codes.",setOf("merchant"),"support_chat"),
     HelpTopic("Support Inbox","Review authorized conversations. Roles determine reply, assignment and internal note permissions.",setOf("team"),"support_chat"),
-    HelpTopic("Weekly Business Recaps","Open a published report covering the previous Monday–Sunday. Missing figures are unavailable, not zero.",setOf("merchant"),"weekly_recaps"),
+    HelpTopic("Weekly Business Recaps","Open a published report covering the previous Saturday–Friday. Missing figures are unavailable, not zero.",setOf("merchant"),"weekly_recaps"),
     HelpTopic("Notification Center","Review notifications and open the associated screen. Access is verified again.",setOf("merchant","team"),"notification_center"),
     HelpTopic("Team Management","Authorized administrators invite staff and assign roles. Sensitive changes require fresh authentication.",setOf("team"),"team_management"),
     HelpTopic("Account security","Use your own account and sign out on shared devices.",setOf("merchant","team"))
