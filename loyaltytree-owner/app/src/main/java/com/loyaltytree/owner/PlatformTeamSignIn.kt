@@ -86,7 +86,7 @@ internal fun PlatformTeamSignIn(onClose:()->Unit){
     LaunchedEffect(Unit){
         try{config=readTeamConfig()}
         catch(c:CancellationException){throw c}
-        catch(_:Exception){error="Dedicated team access is not enabled."}
+        catch(_:Exception){error="Individual team login is not active on the server yet. Use your existing account until setup is complete."}
     }
     fun clear(){access="";profile=null;freshUntil=0;password="";tab="account"}
     fun close(){

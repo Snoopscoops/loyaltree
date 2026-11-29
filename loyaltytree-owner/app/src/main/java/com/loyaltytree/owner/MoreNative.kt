@@ -613,6 +613,28 @@ internal fun StaffIntelligenceContent(session: OwnerSession) {
 }
 
 @Composable
+internal fun MenuRewardsNative(session: OwnerSession) {
+    if (!session.isOwner) return
+    var expanded by remember(session.slug) { mutableStateOf(false) }
+    MorePanel {
+        MoreHeader("Category-based rewards", "Choose which menu categories earn stamps or points.")
+        MoreAction(if (expanded) "Close reward settings" else "Manage category rewards") { expanded = !expanded }
+        if (expanded) NativeLoad(session, "programs", inset = false) { raw, refresh ->
+            val programs = (raw as? JSONObject)?.optJSONArray("programs")?.toObjects().orEmpty()
+                .filter { it.optString("card_type") in setOf("stamp", "points", "hybrid") }
+            if (programs.isEmpty()) Text("No eligible loyalty programs returned.", color = MoreMuted)
+            programs.forEach { program ->
+                val id = program.optString("public_id")
+                if (id.isNotBlank()) androidx.compose.runtime.key(id) {
+                    MenuEarningNative(session, id, program.optString("name", program.optString("card_name", "Loyalty program")))
+                }
+            }
+            MoreAction("Refresh programs", action = refresh)
+        }
+    }
+}
+
+@Composable
 private fun MenuEarningNative(session: OwnerSession, programId: String, name: String) {
     if (!session.isOwner) return
     val encodedId = java.net.URLEncoder.encode(programId, "UTF-8")

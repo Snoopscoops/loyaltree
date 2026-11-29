@@ -32,7 +32,7 @@ internal fun MerchantBusinessToolsNative(session:OwnerSession?,initialScreen:Str
                 check(result.first in 200..299)
                 val flags=(result.second as JSONObject).getJSONObject("features")
                 available=listOf("support_chat","weekly_recaps","help_center","notification_center").associateWith{flags.opt(it)==true}
-                if(available[screen]!=true)screen=""
+                // Keep the requested destination visible, even if server access is off.
             }catch(c:CancellationException){throw c}
             catch(_:Exception){error="New business tools are not available for this account."}
             finally{loading=false}
@@ -51,6 +51,7 @@ internal fun MerchantBusinessToolsNative(session:OwnerSession?,initialScreen:Str
                     "help_center"->PlatformHelpCenter("merchant",available["help_center"]==true,available,onSupport={screen="support_chat"})
                     else->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text("Business Tools",style=MaterialTheme.typography.headlineSmall)
+                        if (screen.isNotBlank() && !loading && available[screen] != true) Text("This service is not active for your account yet. No message or report has been sent.", style = MaterialTheme.typography.bodyMedium)
                         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
                         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
                         listOf("support_chat" to "Chat with LoyaltyTree Team","weekly_recaps" to "Weekly Business Recaps","help_center" to "Help Center & What's New","notification_center" to "Notification Center").forEach{(id,label)->
@@ -58,7 +59,7 @@ internal fun MerchantBusinessToolsNative(session:OwnerSession?,initialScreen:Str
                                 Column(Modifier.padding(16.dp)){
                                     Text(label,style=MaterialTheme.typography.titleMedium)
                                     if(available[id]==true)Button(onClick={screen=id}){Text("Open")}
-                                    else Text(if(loading)"Checking access…" else "Not enabled",style=MaterialTheme.typography.bodySmall)
+                                    else Text(if(loading)"Checking access…" else "Not enabled yet",style=MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
