@@ -10,10 +10,12 @@ class NotificationWorker(TeamRepository):
         if not 1<=limit<=100:raise ValueError("Invalid batch")
         lease=str(uuid4())
         with self.transaction() as cur:
+            cur.execute("""UPDATE public.lt_notification_push SET state='failed',lease_id=NULL,lease_until=NULL
+              WHERE attempts>=5 AND ((state='leased' AND lease_until<=now()) OR state IN ('pending','retry'))""")
             cur.execute("""WITH picked AS (
-              SELECT id FROM public.lt_notification_push WHERE
+              SELECT id FROM public.lt_notification_push WHERE attempts<5 AND (
               (state IN ('pending','retry') AND next_attempt_at<=now())
-              OR (state='leased' AND lease_until<=now())
+              OR (state='leased' AND lease_until<=now()))
               ORDER BY next_attempt_at,id LIMIT %s FOR UPDATE SKIP LOCKED
             ) UPDATE public.lt_notification_push p SET state='leased',lease_id=%s,lease_until=now()+interval '2 minutes',attempts=attempts+1
               FROM picked WHERE p.id=picked.id RETURNING p.id,p.inbox_id,p.device_key,p.attempts""",(limit,lease))
