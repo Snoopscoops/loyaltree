@@ -15,11 +15,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Syntax verification
-        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py
+        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py
       - name: Install pytest
-        run: python3 -m pip install pytest==8.3.5
+        run: python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2
       - name: Run isolated support and permission tests
-        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py
+        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py backend/tests/test_platform_team_routes.py
   postgres-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
