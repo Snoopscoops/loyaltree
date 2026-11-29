@@ -8,6 +8,8 @@ def activity_metrics(events):
     """Summarize observed events only; never impute missing durations."""
     accounts = {}
     orders = {}
+    account_orders = {}
+    account_stages = {}
     def parse(value):
         try:
             stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -22,17 +24,46 @@ def activity_metrics(events):
                                                "actions": 0, "completed": 0})
             row["actions"] += 1
             row["completed"] += int(operation == "completed")
+            if operation:
+                counts = row.setdefault("action_counts", {})
+                counts[operation] = counts.get(operation, 0) + 1
+            if event.get("order_public_id"):
+                account_orders.setdefault(actor, set()).add(event["order_public_id"])
         stamp = parse(event.get("created_at"))
         order = event.get("order_public_id")
         if stamp and order and operation in ("preparing", "ready", "completed"):
             stages = orders.setdefault(order, {})
             stages[operation] = min(stamp, stages.get(operation, stamp))
+            if actor:
+                account_stages.setdefault(order, {}).setdefault(operation, []).append((stamp, actor))
     def duration(target):
         seconds = [(row[target] - row["preparing"]).total_seconds()
                    for row in orders.values()
                    if target in row and "preparing" in row and row[target] >= row["preparing"]]
         return {"sample_size": len(seconds),
                 "average_seconds": round(sum(seconds) / len(seconds), 1) if seconds else None}
+    # Credit elapsed time only when the earliest recorded start and target
+    # belong unambiguously to the same account. Shared workflows remain team metrics.
+    samples = {}
+    for order, stages in account_stages.items():
+        for target in ("ready", "completed"):
+            if "preparing" not in stages or target not in stages:
+                continue
+            start = min(t for t, _ in stages["preparing"])
+            finish = min(t for t, _ in stages[target])
+            if finish < start:
+                continue
+            starters = {a for t, a in stages["preparing"] if t == start}
+            finishers = {a for t, a in stages[target] if t == finish}
+            if len(starters) == 1 and starters == finishers:
+                actor = next(iter(starters))
+                samples.setdefault((actor, target), []).append((finish - start).total_seconds())
+    for actor, row in accounts.items():
+        row["distinct_orders"] = len(account_orders.get(actor, ()))
+        for target, field in (("ready", "same_account_preparation"), ("completed", "same_account_completion")):
+            values = samples.get((actor, target), [])
+            row[field] = {"sample_size": len(values),
+                          "average_seconds": round(sum(values) / len(values), 1) if values else None}
     return {"preparation": duration("ready"), "completion": duration("completed"),
             "accounts": sorted(accounts.values(), key=lambda row: (-row["completed"], -row["actions"], row["actor"]))}
 
