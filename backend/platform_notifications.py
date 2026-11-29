@@ -26,13 +26,20 @@ def push_payload(*,kind,event_id,target_id,audience):
             "audience":audience,"title":title,"body":body,"channel":channel}
 
 class NotificationRepository(TeamRepository):
+    def pending(self,limit=25):
+        if not 1<=limit<=100:raise ValueError("Invalid batch")
+        with self.transaction() as cur:
+            cur.execute("""SELECT id FROM public.lt_notification_events WHERE materialized_at IS NULL
+              ORDER BY created_at,id LIMIT %s""",(limit,))
+            return [str(r[0]) for r in cur.fetchall()]
+
     def materialize(self,event_id,*,resolve_recipients):
         """Resolver must authorize against current ticket/report and active accounts.
         Return iterable of (audience, subject, authorized device keys).
         No supplied client identities or device tokens accepted here.
         """
         with self.transaction() as cur:
-            cur.execute("SELECT id,business_id,kind,target_id FROM public.lt_notification_events WHERE id=%s FOR UPDATE",(event_id,))
+            cur.execute("SELECT id,business_id,kind,target_id FROM public.lt_notification_events WHERE id=%s AND materialized_at IS NULL FOR UPDATE",(event_id,))
             r=cur.fetchone()
             if not r:return 0
             event=dict(id=str(r[0]),business_id=r[1],kind=r[2],target_id=str(r[3]))
@@ -47,6 +54,7 @@ class NotificationRepository(TeamRepository):
                 for device in set(devices):
                     cur.execute("""INSERT INTO public.lt_notification_push(inbox_id,device_key)
                      VALUES(%s,%s) ON CONFLICT(inbox_id,device_key) DO NOTHING""",(row[0],device))
+            cur.execute("UPDATE public.lt_notification_events SET materialized_at=now() WHERE id=%s",(event_id,))
             return count
 
     def inbox(self,*,audience,subject,authorized,limit=50):
