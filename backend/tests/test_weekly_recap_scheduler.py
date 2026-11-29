@@ -17,8 +17,8 @@ def test_tick():
         return dict(snapshot_complete=True,orders=[],enrollments=None,redemptions=None)
     kwargs=dict(scopes=[(1,""),(2,"a"),(3,""),(4,"")],source=source,publisher=publisher,
         is_enabled=lambda b,k:b!=2,is_published=lambda b,k,w:(b,k,w) in publisher.saved,batch_size=1)
-    early=datetime(2026,11,29,23,59,tzinfo=timezone.utc)
-    due=datetime(2026,11,30,0,0,tzinfo=timezone.utc)
+    early=datetime(2026,11,27,23,59,tzinfo=timezone.utc)
+    due=datetime(2026,11,28,0,0,tzinfo=timezone.utc)
     assert run_tick(now=early,**kwargs)["status"]=="not_due"
     assert not calls
     first=run_tick(now=due,**kwargs)
