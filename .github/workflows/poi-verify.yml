@@ -28,3 +28,34 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL and Python test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql
+          python -m pip install pytest psycopg2-binary fastapi==0.143.0 pydantic==2.14.1
+      - name: Start disposable local PostgreSQL cluster
+        run: |
+          set -euo pipefail
+          PG_BIN="$(pg_config --bindir)"
+          mkdir -p "$RUNNER_TEMP/poi-pg-data" "$RUNNER_TEMP/poi-pg-socket"
+          "$PG_BIN/initdb" -D "$RUNNER_TEMP/poi-pg-data" -A trust
+          "$PG_BIN/pg_ctl" -D "$RUNNER_TEMP/poi-pg-data" -l "$RUNNER_TEMP/poi-pg.log" -o "-k $RUNNER_TEMP/poi-pg-socket -p 55432 -c listen_addresses=''" -w start
+          psql -h "$RUNNER_TEMP/poi-pg-socket" -p 55432 -d postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;'
+      - name: Run native PostgreSQL regressions
+        run: |
+          export LT_BATCH_A_PG_SOCKET="$RUNNER_TEMP/poi-pg-socket"
+          export LT_BATCH_A_PG_PORT=55432
+          python -m pytest -q backend/tests/test_menu_order_adjustments_postgres.py backend/tests/test_poi_postgres.py
+      - name: Stop disposable cluster
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/poi-pg-data/postmaster.pid"; then
+            "$(pg_config --bindir)/pg_ctl" -D "$RUNNER_TEMP/poi-pg-data" -m fast -w stop
+          fi
