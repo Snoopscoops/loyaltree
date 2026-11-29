@@ -117,6 +117,92 @@ def purchase_frequency(rows):
     }
 
 
+def product_revenue(rows):
+    """Allocate recorded cash totals proportionally to valid remaining line totals.
+    Missing or inconsistent line data stays unattributed; no guessed categories.
+    """
+    from decimal import Decimal, InvalidOperation, ROUND_DOWN
+    def cents(value):
+        try:
+            number = Decimal(str(value))
+            if not number.is_finite() or number < 0 or number > Decimal("1000000000"):
+                return None
+            scaled = number * 100
+            return int(scaled) if scaled == scaled.to_integral_value() else None
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+    products = defaultdict(lambda: {"revenue_cents": 0, "quantity": 0, "bills": set(), "buyers": defaultdict(set)})
+    categories = Counter()
+    branches = Counter()
+    branch_products = Counter()
+    total = unattributed = 0
+    for row in rows:
+        if row.get("status") == "cancelled" or row.get("payment_status") != "paid" or row.get("payment_method") != "cash":
+            continue
+        amount = cents(row.get("total"))
+        if amount is None:
+            continue
+        total += amount
+        branch = str(row.get("branch_public_id") or "")
+        branches[branch] += amount
+        lines = []
+        for line in row.get("items") or []:
+            if not isinstance(line, dict):
+                lines = []
+                break
+            weight = cents(line.get("line_total"))
+            try:
+                quantity = int(line.get("quantity"))
+                if quantity <= 0 or quantity > 1000:
+                    raise ValueError()
+            except (TypeError, ValueError, OverflowError):
+                lines = []
+                break
+            if weight is None:
+                lines = []
+                break
+            lines.append((line, weight, quantity))
+        gross = sum(weight for _, weight, _ in lines)
+        if not lines or not gross or amount > gross:
+            unattributed += amount
+            continue
+        # Largest remainder allocation preserves exact cent reconciliation.
+        shares = [amount * weight // gross for _, weight, _ in lines]
+        remainders = sorted(range(len(lines)), key=lambda i: (-(amount * lines[i][1] % gross), i))
+        for i in remainders[:amount - sum(shares)]:
+            shares[i] += 1
+        for (line, _, quantity), share in zip(lines, shares):
+            name = str(line.get("item_name") or line.get("name") or "Unnamed item")
+            key = str(line.get("item_id") or line.get("public_id") or name)
+            category = str(line.get("category_public_id") or "")
+            product = products[key]
+            product["name"] = name
+            product["revenue_cents"] += share
+            product["quantity"] += quantity
+            root = str(row.get("parent_order_public_id") or row.get("public_id") or "")
+            buyer = str(row.get("member_customer_public_id") or "")
+            if root:
+                product["bills"].add((branch, root))
+                if buyer:
+                    product["buyers"][buyer].add((branch, root))
+            categories[category] += share
+            branch_products[(branch, key)] += share
+    ranked = sorted(products.items(), key=lambda entry: (-entry[1]["revenue_cents"], entry[0]))
+    return {"cash_sales": total / 100, "attributed_revenue": (total - unattributed) / 100,
+            "unattributed_revenue": unattributed / 100,
+            "products": [{"id": key, "name": p["name"], "quantity": p["quantity"],
+                          "revenue": p["revenue_cents"] / 100,
+                          "sales_share_percent": round(100 * p["revenue_cents"] / total, 2) if total else None,
+                          "linked_repeat_buyers": sum(len(bills) > 1 for bills in p["buyers"].values()),
+                          "linked_buyers": len(p["buyers"]), "distinct_bills": len(p["bills"])}
+                         for key, p in ranked[:100]],
+            "categories": [{"category_id": key, "revenue": value / 100} for key, value in categories.most_common()],
+            "branches": [{"branch_id": key, "cash_sales": value / 100} for key, value in branches.most_common()],
+            "branch_products": [{"branch_id": branch, "product_id": key, "name": products[key]["name"], "revenue": value / 100}
+                                for (branch, key), value in branch_products.most_common(100)],
+            "method": "confirmed_cash_proportional_line_allocation", "product_limit": 100}
+
+
 def customer_pulse(rows, customers, *, days=30, branch='', product_id='', weekday=None, hour=None, today=None):
     """Aggregate paid digital-menu orders, product/hour metrics and private cohorts.
 
@@ -218,6 +304,7 @@ def customer_pulse(rows, customers, *, days=30, branch='', product_id='', weekda
             'orders_with_valid_time': timed,
         },
         'purchase_frequency': purchase_frequency(paid),
+        'product_revenue': product_revenue(paid),
         'hourly': hours, 'weekday_hours': weekday_hours,
         'products': products[:100], 'product_hours': product_windows[:100],
         'audience': _audience(paid, customers, product_id, weekday, hour, today),
