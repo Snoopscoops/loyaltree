@@ -1562,6 +1562,8 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
         }
         val placed = OrderTime.label(order.createdAt, now)
         if (placed.isNotBlank()) Text("Ordered $placed", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        val session = store.session
+        if (order.source == "menu" && session?.canReport == true) OrderStaffAttribution(session, order)
         if (order.payment == "pending") Text("Unpaid · confirm the test payment on the menu", color = Bad, fontSize = 13.sp)
         val unpaid = order.payment == "unpaid"
         val awaitingCash = order.source == "menu" && order.paymentMethod == "cash" && unpaid && order.status != "cancelled"
@@ -3641,3 +3643,62 @@ private fun tidyDetail(raw: String): String =
 
 @Composable
 private fun switchColors() = SwitchDefaults.colors(checkedTrackColor = Forest, checkedThumbColor = Color.White, uncheckedTrackColor = Line, uncheckedThumbColor = Color.White, uncheckedBorderColor = Line)
+
+@Composable
+private fun OrderStaffAttribution(session: OwnerSession, order: LiveOrder) {
+    var expanded by remember(session.token, order.id) { mutableStateOf(false) }
+    var result by remember(session.token, order.id) { mutableStateOf<JSONObject?>(null) }
+    var error by remember(session.token, order.id) { mutableStateOf("") }
+    var retry by remember(order.id) { mutableIntStateOf(0) }
+    LaunchedEffect(session.token, order.id, order.status, order.payment, expanded, retry) {
+        result = null
+        error = ""
+        if (expanded) {
+            val id = java.net.URLEncoder.encode(order.id, "UTF-8")
+            val response = ownerRead(session, "menu-orders/$id/staff-activity")
+            if (response != null && response.first in 200..299 && response.second is JSONObject) {
+                result = response.second as JSONObject
+            } else error = "Recorded staff activity is unavailable."
+        }
+    }
+    TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide staff activity" else "Who handled this order?") }
+    if (expanded) {
+        val data = result
+        when {
+            error.isNotBlank() -> {
+                Text(error, color = Muted, fontSize = 12.sp)
+                TextButton(onClick = { retry++ }) { Text("Retry") }
+            }
+            data == null -> Text("Loading recorded activity…", color = Muted, fontSize = 12.sp)
+            else -> {
+                val events = data.optJSONArray("events") ?: JSONArray()
+                if (events.length() == 0) Text("No recorded staff actions for this order.", color = Muted, fontSize = 12.sp)
+                for (i in 0 until events.length()) {
+                    val event = events.optJSONObject(i) ?: continue
+                    val action = when (event.optString("operation")) {
+                        "preparing" -> "Started preparing"
+                        "ready" -> "Marked ready"
+                        "completed" -> "Completed"
+                        "paid" -> "Payment recorded"
+                        "cancelled" -> "Cancelled"
+                        "void" -> "Voided item"
+                        "add" -> "Added items"
+                        else -> event.optString("operation")
+                    }
+                    val time = runCatching {
+                        val parser = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+                        parser.timeZone = TimeZone.getTimeZone("UTC")
+                        val stamp = java.time.OffsetDateTime.parse(event.optString("created_at"))
+                        stamp.atZoneSameInstant(java.time.ZoneId.of("Asia/Manila"))
+                            .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US))
+                    }.getOrDefault(event.optString("created_at"))
+                    Text("$action · ${event.optString("staff_name")}", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Text("${event.optString("role")} · $time", color = Muted, fontSize = 11.sp)
+                }
+                if (data.optBoolean("truncated")) Text("Showing latest 200 actions.", color = Muted, fontSize = 11.sp)
+                Text("Only recorded actions are shown. Staff names reflect current account records.", color = Muted, fontSize = 11.sp)
+                TextButton(onClick = { retry++ }) { Text("Refresh staff activity") }
+            }
+        }
+    }
+}
