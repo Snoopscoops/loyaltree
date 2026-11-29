@@ -26,6 +26,16 @@ def register_platform_team(app, *, send_email, env=None, connect=None, merchant_
     verifier=build_supabase_team_identity(project_url=config["LT_TEAM_AUTH_URL"],
         publishable_key=config["LT_TEAM_AUTH_PUBLISHABLE_KEY"],session_is_active=build_session_lookup(identity_db))
     identity=build_verified_team_session(verify_identity=verifier,issuer=config["LT_TEAM_AUTH_URL"].rstrip("/")+"/auth/v1",audience="authenticated")
+    from urllib.parse import urlsplit
+    if not (config['LT_TEAM_AUTH_PUBLISHABLE_KEY'].startswith('sb_publishable_')):
+        raise RuntimeError('Use a dedicated publishable identity key, never a secret key')
+    origin=config["LT_TEAM_AUTH_URL"].rstrip("/")
+    parsed=urlsplit(origin)
+    if parsed.scheme!="https" or not parsed.hostname or not parsed.hostname.endswith(".supabase.co") or parsed.username or parsed.password or parsed.port or parsed.path or parsed.query or parsed.fragment:
+        raise RuntimeError("Invalid dedicated team identity origin")
+    @app.get("/api/v1/platform/team/sign-in-config")
+    def sign_in_config():
+        return {"auth_origin":origin,"publishable_key":config["LT_TEAM_AUTH_PUBLISHABLE_KEY"]}
     sender=build_invitation_sender(portal_origin=config["LT_TEAM_PORTAL_ORIGIN"],send_email=send_email)
     app.include_router(build_team_router(verified_session=identity,repository=TeamRepository(db),send_invitation=sender))
     if config.get("LT_MODULES_ENABLED")=="true":
