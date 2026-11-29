@@ -584,12 +584,14 @@ internal fun StitchMoreHub(
             }
             Text("Digital Menu · Campaigns · Notifications · Guest Wi-Fi · LT Points · Socials", color = Color.White.copy(alpha = .88f), fontSize = 12.sp)
         }
-        StitchHubSection("Customer Pulse", "Purchase patterns and audience analytics") {
-            StitchHubItem(Icons.Default.BarChart, "Customer Pulse", "Product buyers, demographics, peak hours & spending") { openNative(MoreTool.Pulse) }
+        StitchHubSection("Point of Intelligence", "Beyond Transactions · four connected views", initiallyOpen = true) {
+            StitchHubItem(Icons.Default.People, "Customer Intelligence", "Purchase behavior, linked buyers and audience insights") { openNative(MoreTool.Pulse) }
+            StitchHubItem(Icons.Default.RestaurantMenu, "Product Intelligence", "Paid product quantities and buying patterns") { openNative(MoreTool.ProductIntelligence) }
+            StitchHubItem(Icons.Default.Group, "Staff Intelligence", "Recorded order actions and processing times") { openNative(MoreTool.StaffIntelligence) }
+            StitchHubItem(Icons.Default.BarChart, "Business Intelligence", "Sales, visits and existing reports") { openExisting("analytics") }
         }
         StitchHubSection("Operations & Team", "Manage branches, menus and inventory") {
             StitchHubItem(Icons.Default.Store, "Team & Branch Management", "Staff permissions and branch configuration") { openNative(MoreTool.Team) }
-            StitchHubItem(Icons.Default.BarChart, "Staff Intelligence", "Order activity, timestamps and processing times") { openNative(MoreTool.StaffIntelligence) }
             StitchHubItem(Icons.Default.RestaurantMenu, "Full QR Menu Builder", "Items, categories, options and preview") { openMenuPreview() }
             StitchHubItem(Icons.Default.Inventory2, "Daily Servings", "Branch stock limits and daily resets", Color(0xFFA66337)) { openDailyStock() }
         }
