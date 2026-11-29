@@ -54,7 +54,7 @@ def build_team_router(*, verified_session: Callable, repository, send_invitation
     @router.get("/members")
     def members(s=Depends(session)):
         administrator(s,"team.roles")
-        return repository.list_members()
+        return repository.list_members(s.subject)
 
     @router.post("/invitations",status_code=201)
     def invite(body: InviteRequest,s=Depends(session)):
@@ -73,7 +73,7 @@ def build_team_router(*, verified_session: Callable, repository, send_invitation
             send_invitation(draft.email,raw,draft.expires_at)
         except Exception:
             # Do not log tokens or transport exception bodies; revoke on delivery failure.
-            repository.revoke_failed_delivery(invite_id)
+            repository.revoke_failed_delivery(s.subject,invite_id)
             raise HTTPException(503,"Invitation delivery could not be confirmed") from None
         return {"id":str(invite_id),"status":"invited"}
 
