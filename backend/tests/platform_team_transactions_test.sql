@@ -39,5 +39,5 @@ BEGIN
  IF has_schema_privilege('anon','lt_platform_private','USAGE') OR has_schema_privilege('authenticated','lt_platform_private','USAGE') THEN RAISE EXCEPTION 'Private schema exposed'; END IF;
  IF NOT has_function_privilege('lt_platform_api','lt_platform_private.lt_platform_accept_invite(text,text,text)','EXECUTE') THEN RAISE EXCEPTION 'Dedicated role cannot execute'; END IF;
  IF has_table_privilege('lt_platform_api','public.lt_platform_members','INSERT') THEN RAISE EXCEPTION 'Direct membership write exposed'; END IF;
-END $;
+END $$;
 ROLLBACK;
