@@ -17,6 +17,7 @@ const QRMenuPage = lazy(() => import('./components/QRMenuPage'))
 const AnalyticsDashboard = lazy(() => import('./components/AnalyticsDashboard'))
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'))
 const PlatformTeamPortal = lazy(() => import('./components/PlatformTeamPortal'))
+const MerchantIntelligenceTools = lazy(() => import('./components/MerchantIntelligenceTools'))
 const PartnerDashboard = lazy(() => import('./components/PartnerDashboard'))
 const MotoliteApp = lazy(() => import('./components/MotoliteApp'))
 const CustomerJoin = lazy(() => import('./components/CustomerJoin'))
@@ -232,6 +233,7 @@ function App() {
           user?.role === 'owner' ? <AnalyticsDashboard API_BASE={API_BASE} user={user} onLogout={handleLogout} /> : <Navigate to="/login" />
         } />
         <Route path="/join/:businessSlug" element={<CustomerJoin API_BASE={API_BASE} />} />
+        <Route path="/business-tools" element={user?.role === "owner" ? <MerchantIntelligenceTools API_BASE={API_BASE} user={user} /> : <Navigate to="/login" />} />
         <Route path="/team" element={<PlatformTeamPortal API_BASE={API_BASE} />} />
         <Route path="/team/accept" element={<PlatformTeamPortal API_BASE={API_BASE} />} />
         <Route path="/admin" element={
