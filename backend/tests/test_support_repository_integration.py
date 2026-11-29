@@ -21,8 +21,8 @@ def test_chat_lifecycle():
     def restricted():
         return psycopg2.connect(dsn,options="-c role=lt_modules_api")
     repo=SupportRepository(restricted)
-    merchant=Merchant(991001,"fixture-merchant","branch-a")
-    other=Merchant(991002,"fixture-merchant","branch-a")
+    merchant=Merchant(991001,"owner:991001","branch-a")
+    other=Merchant(991002,"owner:991002","branch-a")
     rid=str(uuid4())
     created=repo.create_ticket(merchant,"technical","Test issue","Help",rid,"Please describe the issue")
     tid=created["id"]
@@ -50,3 +50,26 @@ def test_chat_lifecycle():
             cur.execute("SELECT kind,count(*) FROM public.lt_notification_events WHERE target_id=%s GROUP BY kind",(tid,))
             assert dict(cur.fetchall())=={"support_message":3,"support_assignment":1}
     finally: conn.close()
+
+    from backend.platform_notifications import NotificationRepository
+    from backend.platform_notification_access import authorized,resolve_recipients
+    notifications=NotificationRepository(restricted)
+    events=notifications.pending()
+    assert len(events)==4
+    for event_id in events:
+        notifications.materialize(event_id,resolve_recipients=resolve_recipients)
+        assert notifications.materialize(event_id,resolve_recipients=resolve_recipients)==0
+    assert notifications.pending()==[]
+    def inbox(audience,subject):
+        return notifications.inbox(audience=audience,subject=subject,
+            authorized=lambda cur,event:authorized(cur,audience,subject,event))
+    owner=inbox("merchant","owner:991001")
+    assert len(owner)==1 and owner[0]["type"]=="support_message"
+    assert "Public reply" not in str(owner)
+    assert inbox("merchant","owner:991002")==[]
+    assert any(r["type"]=="support_assignment" for r in inbox("team","fixture-agent"))
+    assert notifications.mark_read(audience="merchant",subject="owner:991002",inbox_id=owner[0]["id"],
+        authorized=lambda cur,event:authorized(cur,"merchant","owner:991002",event)) is False
+    assert notifications.mark_read(audience="merchant",subject="owner:991001",inbox_id=owner[0]["id"],
+        authorized=lambda cur,event:authorized(cur,"merchant","owner:991001",event))
+    assert inbox("merchant","owner:991001")[0]["read"] is True
