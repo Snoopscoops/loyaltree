@@ -17,6 +17,7 @@ import DigitalBillboard from './DigitalBillboard'
 import CustomerDashboard from './CustomerDashboard'
 import PlatformPromoBanner from './PlatformPromoBanner'
 import LoyaltyCardCustomizer from './LoyaltyCardCustomizer'
+import MenuEarningSettings from './MenuEarningSettings'
 import GiftCards from './GiftCards'
 import SubscriptionPayment from './SubscriptionPayment'
 import POSIntegration from './POSIntegration'
@@ -4167,6 +4168,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
             ) : (
               <LoyaltyCardCustomizer API_BASE={API_BASE} user={user} programPublicId={selectedProgramPublicId} onSaved={loadData} />
             )}
+            {!viewingAllPrograms && <MenuEarningSettings key={selectedProgramPublicId} API_BASE={API_BASE} user={user} programPublicId={selectedProgramPublicId} authFetch={authFetch} />}
             {!viewingAllPrograms && isMembershipCard && (
               <div className="lt-owner-card" style={{...styles.card, marginTop: 18}}>
                 <h3 style={{marginTop: 0}}>Membership subscription settings</h3>
