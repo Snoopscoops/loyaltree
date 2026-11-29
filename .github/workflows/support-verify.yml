@@ -15,11 +15,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Syntax verification
-        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py backend/platform_team_runtime.py backend/platform_team_delivery.py backend/platform_team_bootstrap.py backend/platform_entry.py
+        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py backend/platform_team_runtime.py backend/platform_team_delivery.py backend/platform_team_bootstrap.py backend/platform_entry.py backend/support_team_policy.py backend/weekly_recap.py
       - name: Install pytest
         run: python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2 PyJWT==2.15.1
       - name: Run isolated support and permission tests
-        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py backend/tests/test_platform_team_routes.py backend/tests/test_platform_team_auth.py backend/tests/test_platform_team_supabase_identity.py
+        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py backend/tests/test_platform_team_routes.py backend/tests/test_platform_team_auth.py backend/tests/test_platform_team_supabase_identity.py backend/tests/test_support_recap.py
   postgres-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
