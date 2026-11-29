@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Syntax verification
-        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py
+        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py backend/platform_team_runtime.py backend/platform_team_delivery.py backend/platform_team_bootstrap.py backend/platform_entry.py
       - name: Install pytest
         run: python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2 PyJWT==2.15.1
       - name: Run isolated support and permission tests
@@ -51,3 +51,19 @@ jobs:
           if test -f "$RUNNER_TEMP/support-pg-data/postmaster.pid"; then
             "$(pg_config --bindir)/pg_ctl" -D "$RUNNER_TEMP/support-pg-data" -m fast -w stop
           fi
+  website-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci
+        working-directory: frontend
+      - run: npm test
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
