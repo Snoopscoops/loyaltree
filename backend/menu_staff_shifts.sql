@@ -58,5 +58,32 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.menu_staff_shift_clock(bigint,bigint,text,text,text,text,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.menu_staff_shift_clock(bigint,bigint,text,text,text,text,uuid) TO service_role;
+CREATE OR REPLACE FUNCTION public.menu_staff_shift_report(
+ p_business_id bigint,p_branch text,p_since timestamptz
+) RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $$
+ WITH selected AS (
+  SELECT * FROM public.menu_staff_shifts
+  WHERE business_id=p_business_id AND (p_branch IS NULL OR branch_public_id=p_branch)
+    AND (clock_out IS NULL OR clock_out>=p_since)
+  ORDER BY (clock_out IS NULL) DESC,clock_in DESC,id LIMIT 201
+ ), details AS (
+  SELECT s.*,extract(epoch FROM (coalesce(s.clock_out,statement_timestamp())-s.clock_in))::bigint AS elapsed_seconds,
+    a.actions,a.orders_handled,a.completed
+  FROM (SELECT * FROM selected LIMIT 200) s
+  CROSS JOIN LATERAL (
+    SELECT count(*) AS actions,count(DISTINCT e.order_public_id) AS orders_handled,
+      count(*) FILTER (WHERE e.operation='completed') AS completed
+    FROM public.menu_counter_order_adjustments e
+    JOIN public.menu_counter_orders o ON o.business_id=e.business_id AND o.public_id=e.order_public_id
+    WHERE e.business_id=s.business_id AND o.branch_public_id=s.branch_public_id
+      AND e.actor IN ('manager:'||s.staff_id::text,'cashier:'||s.staff_id::text)
+      AND e.created_at>=s.clock_in AND e.created_at<coalesce(s.clock_out,statement_timestamp())
+  ) a
+ )
+ SELECT jsonb_build_object('shifts',coalesce((SELECT jsonb_agg(to_jsonb(d) ORDER BY (d.clock_out IS NULL) DESC,d.clock_in DESC,d.id) FROM details d),'[]'::jsonb),
+ 'truncated',(SELECT count(*)>200 FROM selected));
+$$;
+REVOKE ALL ON FUNCTION public.menu_staff_shift_report(bigint,text,timestamptz) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.menu_staff_shift_report(bigint,text,timestamptz) TO service_role;
 NOTIFY pgrst,'reload schema';
 COMMIT;
