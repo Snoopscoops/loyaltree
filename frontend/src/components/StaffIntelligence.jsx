@@ -24,6 +24,8 @@ export default function StaffIntelligence({ API_BASE, user, authFetch, branches 
   const events = data?.events || []
   const counts = data?.recent_action_counts || {}
   const actors = new Set(events.map(event => event.actor)).size
+  const metrics = data?.metrics || {}
+  const duration = metric => metric?.average_seconds == null ? '—' : `${(metric.average_seconds / 60).toFixed(1)} min`
   const role = actor => actor === 'owner' ? 'Owner' : (actor || '').split(':')[0]
   return <section className="lt-owner-card" style={{padding:20,marginBottom:18,border:'1px solid #e2e8f0',borderRadius:16}}>
     <h3 style={{margin:'0 0 6px'}}>Staff Intelligence</h3>
@@ -40,6 +42,12 @@ export default function StaffIntelligence({ API_BASE, user, authFetch, branches 
         {[[events.length,'Recorded actions'],[actors,'Active accounts'],[counts.completed||0,'Completions']].map(([value,label])=><div key={label} style={{background:'#f0fdfa',borderRadius:12,padding:12}}><strong style={{fontSize:24,color:'#0f766e'}}>{value}</strong><div>{label}</div></div>)}
       </div>
       {data.truncated && <p role="status">Showing the latest 200 actions. Counts describe these records only.</p>}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:12,marginTop:12}}>
+        {[[metrics.preparation,'Average preparation'],[metrics.completion,'Average completion']].map(([metric,label])=><div key={label} style={{background:'#f8fafc',borderRadius:12,padding:12}}><strong style={{fontSize:22,color:'#0f766e'}}>{duration(metric)}</strong><div>{label}</div><small>{metric?.sample_size||0} orders with both recorded timestamps</small></div>)}
+      </div>
+      <p style={{fontSize:12,color:'#64748b'}}>Durations describe order workflows, not individual staff speed. All metrics use the retrieved activity records.</p>
+      <h4>Activity by account</h4>
+      {(metrics.accounts||[]).map(account=><div key={account.actor} style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:8,padding:'8px 0',borderBottom:'1px solid #e2e8f0'}}><strong>{account.name} · {role(account.actor)}</strong><span>{account.actions} actions · {account.completed} completions</span></div>)}
       <h4>Activity timeline</h4>
       {!events.length && <p>No recorded actions for this period.</p>}
       <div style={{display:'grid',gap:8}}>{events.map((event,index)=><article key={event.order_public_id+'-'+event.created_at+'-'+index} style={{borderBottom:'1px solid #e2e8f0',padding:'8px 0',display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:8}}>
