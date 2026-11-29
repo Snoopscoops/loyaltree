@@ -765,9 +765,72 @@ private fun StaffShiftReportNative(session: OwnerSession, days: Int) {
                 MoreRow("Elapsed shift", "${seconds / 3600}h ${seconds % 3600 / 60}m")
                 MoreRow("Recorded activity", "${shift.optInt("orders_handled")} orders · ${shift.optInt("completed")} completed · ${shift.optInt("actions")} actions")
                 if (shift.isNull("clock_out") && seconds >= 16 * 3600) Text("Long open shift — review attendance.", color = MoreMuted)
+                if (session.isOwner) ShiftCorrectionNative(session, shift, refresh)
             }
             MoreAction("Refresh shifts", action = refresh)
             Text("Elapsed time includes breaks; not payroll hours. Only recorded order activity is counted.", color = MoreMuted, fontSize = 12.sp)
+        }
+    }
+}
+
+
+@Composable
+private fun ShiftCorrectionNative(session: OwnerSession, shift: JSONObject, refresh: () -> Unit) {
+    androidx.compose.runtime.key(shift.optString("id"), shift.optString("clock_in"), shift.optString("clock_out")) {
+        var open by remember { mutableStateOf(false) }
+        var history by remember { mutableStateOf(false) }
+        var newIn by remember { mutableStateOf(shift.optString("clock_in")) }
+        var newOut by remember { mutableStateOf(if (shift.isNull("clock_out")) "" else shift.optString("clock_out")) }
+        var reason by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var confirm by remember { mutableStateOf(false) }
+        var message by remember { mutableStateOf("") }
+        val scope = rememberCoroutineScope()
+        val id = shift.optString("id")
+        MoreAction(if (open) "Close correction" else "Correct attendance", !busy) { open = !open; confirm = false }
+        if (open) {
+            Text("Enter timestamps with timezone, e.g. 2026-11-29T17:00:00+08:00.", color = MoreMuted, fontSize = 12.sp)
+            MoreInput("Corrected clock-in", newIn) { if (!busy) { newIn = it; confirm = false } }
+            MoreInput("Corrected clock-out", newOut) { if (!busy) { newOut = it; confirm = false } }
+            MoreInput("Reason", reason) { if (!busy) { reason = it.take(500); confirm = false } }
+            val valid = runCatching {
+                val start = java.time.OffsetDateTime.parse(newIn)
+                val end = java.time.OffsetDateTime.parse(newOut)
+                !end.isBefore(start) && !end.isAfter(java.time.OffsetDateTime.now()) && reason.isNotBlank()
+            }.getOrDefault(false)
+            if (!confirm) MoreAction("Review correction", valid && !busy) { confirm = true }
+            else {
+                Text("Save these corrected times? Original values will remain in the audit history.", color = MoreInk)
+                MoreAction("Confirm correction", valid && !busy) {
+                    busy = true
+                    scope.launch {
+                        val payload = JSONObject().put("expected_in", shift.optString("clock_in"))
+                            .put("expected_out", if (shift.isNull("clock_out")) JSONObject.NULL else shift.optString("clock_out"))
+                            .put("new_in", newIn).put("new_out", newOut).put("reason", reason.trim())
+                        val result = ownerWrite(session, "POST", "staff-shifts/$id/correction", payload)
+                        val failure = apiError(result, "Correction could not be confirmed.")
+                        busy = false
+                        confirm = false
+                        message = if (failure.isBlank()) "Correction recorded." else failure
+                        if (failure.isBlank()) { open = false; refresh() }
+                    }
+                }
+            }
+        }
+        if (message.isNotBlank()) Text(message, color = MoreInk)
+        MoreAction(if (history) "Hide correction history" else "Correction history", !busy) { history = !history }
+        if (history) NativeLoad(session, "staff-shifts/$id/corrections", inset = false) { raw, reload ->
+            val report = raw as? JSONObject
+            val rows = report?.optJSONArray("corrections")?.toObjects().orEmpty()
+            if (rows.isEmpty()) Text("No recorded corrections.", color = MoreMuted)
+            rows.forEach { row ->
+                MoreRow("Corrected at", shiftTime(row.optString("recorded_at")))
+                MoreRow("Reason", row.optString("reason"))
+                MoreRow("Original", shiftTime(row.optString("before_clock_in")) + " – " + if (row.isNull("before_clock_out")) "Not recorded" else shiftTime(row.optString("before_clock_out")))
+                MoreRow("Corrected", shiftTime(row.optString("after_clock_in")) + " – " + shiftTime(row.optString("after_clock_out")))
+            }
+            if (report?.optBoolean("truncated") == true) Text("Latest 200 corrections shown.", color = MoreMuted)
+            MoreAction("Refresh history", action = reload)
         }
     }
 }
