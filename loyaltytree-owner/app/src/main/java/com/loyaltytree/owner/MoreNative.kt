@@ -45,7 +45,8 @@ import org.json.JSONObject
  */
 internal enum class MoreTool(val title: String) {
     Dashboard("Customer Dashboard"),
-    Pulse("Customer Pulse"),
+    Pulse("Customer Intelligence"),
+    ProductIntelligence("Product Intelligence"),
     Team("Team & branches"),
     StaffIntelligence("Staff Intelligence"),
     Crm("Customer CRM"),
@@ -76,6 +77,7 @@ internal fun NativeMoreScreen(
     when (tool) {
         MoreTool.Dashboard -> CustomerFacingEditorScreen(openCustomerEditor)
         MoreTool.Pulse -> NativeScroll { CustomerPulseNativeScreen(session) }
+        MoreTool.ProductIntelligence -> NativeScroll { CustomerPulseNativeScreen(session, productOnly = true) }
         MoreTool.Team -> TeamNativeScreen(session, openCashiers)
         MoreTool.StaffIntelligence -> StaffIntelligenceNative(session)
         MoreTool.Crm -> CrmNativeScreen(session, openCustomer)
@@ -530,6 +532,7 @@ internal fun StaffIntelligenceContent(session: OwnerSession) {
     val branch = java.net.URLEncoder.encode(session.branchId, "UTF-8")
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StitchHeading("Operations & team", "Staff Intelligence", "Recorded order activity · Philippine time")
+        StaffShiftReportNative(session, days)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(7, 30, 90).forEach { period ->
                 Button(onClick = { days = period }, enabled = days != period) { Text("${period}d") }
@@ -560,7 +563,24 @@ internal fun StaffIntelligenceContent(session: OwnerSession) {
                 MorePanel {
                     StitchSectionTitle("Activity by account", "Authenticated operators")
                     accounts.forEach { account ->
-                        MoreRow(account.optString("name"), "${account.optInt("actions")} actions · ${account.optInt("completed")} completed")
+                        androidx.compose.runtime.key(account.optString("actor")) {
+                            var expanded by remember { mutableStateOf(false) }
+                            MoreRow(account.optString("name"), "${account.optInt("actions")} actions · ${account.optInt("completed")} completed")
+                            MoreAction(if (expanded) "Hide breakdown" else "View breakdown") { expanded = !expanded }
+                            if (expanded) {
+                                if (account.has("distinct_orders")) MoreRow("Distinct orders", account.optInt("distinct_orders").toString())
+                                val counts = account.optJSONObject("action_counts")
+                                if (counts != null) listOf("preparing" to "Accepted / preparing", "ready" to "Marked ready", "completed" to "Completed", "paid" to "Payment recorded", "cancelled" to "Cancelled", "void" to "Voided items", "add" to "Added items").forEach { (key, label) ->
+                                    MoreRow(label, counts.optInt(key).toString())
+                                }
+                                listOf("same_account_preparation" to "Start to ready", "same_account_completion" to "Start to complete").forEach { (key, label) ->
+                                    val metric = account.optJSONObject(key)
+                                    val seconds = metric?.optDouble("average_seconds") ?: Double.NaN
+                                    MoreRow(label, if (seconds.isFinite()) String.format(java.util.Locale.US, "%.1f min · %d orders", seconds / 60, metric?.optInt("sample_size") ?: 0) else "Insufficient recorded data")
+                                }
+                                Text("Same-account timings only. Elapsed time is not a measure of individual productivity.", color = MoreMuted, fontSize = 12.sp)
+                            }
+                        }
                     }
                     if (accounts.isEmpty()) Text("No recorded staff activity.", color = MoreMuted)
                 }
@@ -662,6 +682,155 @@ private fun MenuEarningNative(session: OwnerSession, programId: String, name: St
                     if (message.isNotBlank()) Text(message, color = MoreInk, fontSize = 13.sp)
                 }
             }
+        }
+    }
+}
+
+
+private fun shiftTime(value: String): String = runCatching {
+    java.time.OffsetDateTime.parse(value).atZoneSameInstant(java.time.ZoneId.of("Asia/Manila"))
+        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a", java.util.Locale.US))
+}.getOrDefault("Unavailable")
+
+@Composable
+internal fun StaffShiftSelfNative(session: OwnerSession) {
+    if (session.role !in listOf("manager", "cashier")) return
+    val coroutine = rememberCoroutineScope()
+    var saving by remember(session.token) { mutableStateOf(false) }
+    var message by remember(session.token) { mutableStateOf("") }
+    var confirmEnd by remember(session.token) { mutableStateOf(false) }
+    NativeLoad(session, "staff-shifts/me", inset = false) { raw, refresh ->
+        val report = raw as? JSONObject
+        if (report != null) MorePanel {
+            val shift = report.optJSONObject("active_shift")
+            val assigned = report.optString("assigned_branch")
+            StitchSectionTitle("My shift", if (shift == null) "Not clocked in" else "On duty")
+            if (shift != null) {
+                MoreRow("Clocked in", shiftTime(shift.optString("clock_in")))
+                MoreRow("Branch", if (shift.optString("branch_public_id") == session.branchId) session.branchName else shift.optString("branch_public_id"))
+                if (!confirmEnd) MoreAction("End shift", !saving) { confirmEnd = true }
+                else {
+                    Text("Confirm clock-out for this shift?", color = MoreInk)
+                    MoreAction("Confirm clock-out", !saving) {
+                        saving = true
+                        coroutine.launch {
+                            val res = ownerWrite(session, "POST", "staff-shifts/clock", JSONObject().put("action", "out").put("shift_id", shift.optString("id")))
+                            val failure = apiError(res, "Clock-out could not be confirmed.")
+                            message = if (failure.isBlank()) "Clock-out recorded." else failure
+                            saving = false
+                            confirmEnd = false
+                            refresh()
+                        }
+                    }
+                    MoreAction("Keep shift open", !saving) { confirmEnd = false }
+                }
+            } else {
+                if (assigned.isBlank()) Text("Ask your owner to assign a branch before clocking in.", color = MoreMuted)
+                MoreAction("Clock in", !saving && assigned.isNotBlank()) {
+                    saving = true
+                    coroutine.launch {
+                        val res = ownerWrite(session, "POST", "staff-shifts/clock", JSONObject().put("action", "in"))
+                        val failure = apiError(res, "Clock-in could not be confirmed.")
+                        message = if (failure.isBlank()) "Clock-in recorded." else failure
+                        saving = false
+                        refresh()
+                    }
+                }
+            }
+            MoreAction("Refresh shift", !saving) { refresh() }
+            if (message.isNotBlank()) Text(message, color = MoreInk)
+            Text("Attendance does not block order operations. Signing out does not end your shift.", color = MoreMuted, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun StaffShiftReportNative(session: OwnerSession, days: Int) {
+    val branch = java.net.URLEncoder.encode(session.branchId, "UTF-8")
+    NativeLoad(session, "staff-shifts/report?days=$days&branch=$branch", inset = false) { raw, refresh ->
+        val report = raw as? JSONObject
+        if (report != null) MorePanel {
+            val shifts = report.optJSONArray("shifts")?.toObjects().orEmpty()
+            StitchSectionTitle("Staff shifts", "Recorded attendance · Philippine time")
+            MoreRow("Active shifts shown", shifts.count { it.isNull("clock_out") }.toString())
+            MoreRow("Completed shifts shown", shifts.count { !it.isNull("clock_out") }.toString())
+            if (report.optBoolean("truncated")) Text("Showing up to 200 shifts; active shifts first.", color = MoreMuted)
+            if (shifts.isEmpty()) Text("No recorded shifts.", color = MoreMuted)
+            shifts.forEach { shift ->
+                val seconds = shift.optLong("elapsed_seconds").coerceAtLeast(0L)
+                Text(shift.optString("staff_name") + " · " + shift.optString("role"), color = MoreInk, fontWeight = FontWeight.Bold)
+                MoreRow("Branch", if (shift.optString("branch_public_id") == session.branchId) session.branchName else shift.optString("branch_public_id"))
+                MoreRow("Clock-in", shiftTime(shift.optString("clock_in")))
+                MoreRow("Clock-out", if (shift.isNull("clock_out")) "On duty" else shiftTime(shift.optString("clock_out")))
+                MoreRow("Elapsed shift", "${seconds / 3600}h ${seconds % 3600 / 60}m")
+                MoreRow("Recorded activity", "${shift.optInt("orders_handled")} orders · ${shift.optInt("completed")} completed · ${shift.optInt("actions")} actions")
+                if (shift.isNull("clock_out") && seconds >= 16 * 3600) Text("Long open shift — review attendance.", color = MoreMuted)
+                if (session.isOwner) ShiftCorrectionNative(session, shift, refresh)
+            }
+            MoreAction("Refresh shifts", action = refresh)
+            Text("Elapsed time includes breaks; not payroll hours. Only recorded order activity is counted.", color = MoreMuted, fontSize = 12.sp)
+        }
+    }
+}
+
+
+@Composable
+private fun ShiftCorrectionNative(session: OwnerSession, shift: JSONObject, refresh: () -> Unit) {
+    androidx.compose.runtime.key(shift.optString("id"), shift.optString("clock_in"), shift.optString("clock_out")) {
+        var open by remember { mutableStateOf(false) }
+        var history by remember { mutableStateOf(false) }
+        var newIn by remember { mutableStateOf(shift.optString("clock_in")) }
+        var newOut by remember { mutableStateOf(if (shift.isNull("clock_out")) "" else shift.optString("clock_out")) }
+        var reason by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var confirm by remember { mutableStateOf(false) }
+        var message by remember { mutableStateOf("") }
+        val scope = rememberCoroutineScope()
+        val id = shift.optString("id")
+        MoreAction(if (open) "Close correction" else "Correct attendance", !busy) { open = !open; confirm = false }
+        if (open) {
+            Text("Enter timestamps with timezone, e.g. 2026-11-29T17:00:00+08:00.", color = MoreMuted, fontSize = 12.sp)
+            MoreInput("Corrected clock-in", newIn) { if (!busy) { newIn = it; confirm = false } }
+            MoreInput("Corrected clock-out", newOut) { if (!busy) { newOut = it; confirm = false } }
+            MoreInput("Reason", reason) { if (!busy) { reason = it.take(500); confirm = false } }
+            val valid = runCatching {
+                val start = java.time.OffsetDateTime.parse(newIn)
+                val end = java.time.OffsetDateTime.parse(newOut)
+                !end.isBefore(start) && !end.isAfter(java.time.OffsetDateTime.now()) && reason.isNotBlank()
+            }.getOrDefault(false)
+            if (!confirm) MoreAction("Review correction", valid && !busy) { confirm = true }
+            else {
+                Text("Save these corrected times? Original values will remain in the audit history.", color = MoreInk)
+                MoreAction("Confirm correction", valid && !busy) {
+                    busy = true
+                    scope.launch {
+                        val payload = JSONObject().put("expected_in", shift.optString("clock_in"))
+                            .put("expected_out", if (shift.isNull("clock_out")) JSONObject.NULL else shift.optString("clock_out"))
+                            .put("new_in", newIn).put("new_out", newOut).put("reason", reason.trim())
+                        val result = ownerWrite(session, "POST", "staff-shifts/$id/correction", payload)
+                        val failure = apiError(result, "Correction could not be confirmed.")
+                        busy = false
+                        confirm = false
+                        message = if (failure.isBlank()) "Correction recorded." else failure
+                        if (failure.isBlank()) { open = false; refresh() }
+                    }
+                }
+            }
+        }
+        if (message.isNotBlank()) Text(message, color = MoreInk)
+        MoreAction(if (history) "Hide correction history" else "Correction history", !busy) { history = !history }
+        if (history) NativeLoad(session, "staff-shifts/$id/corrections", inset = false) { raw, reload ->
+            val report = raw as? JSONObject
+            val rows = report?.optJSONArray("corrections")?.toObjects().orEmpty()
+            if (rows.isEmpty()) Text("No recorded corrections.", color = MoreMuted)
+            rows.forEach { row ->
+                MoreRow("Corrected at", shiftTime(row.optString("recorded_at")))
+                MoreRow("Reason", row.optString("reason"))
+                MoreRow("Original", shiftTime(row.optString("before_clock_in")) + " – " + if (row.isNull("before_clock_out")) "Not recorded" else shiftTime(row.optString("before_clock_out")))
+                MoreRow("Corrected", shiftTime(row.optString("after_clock_in")) + " – " + shiftTime(row.optString("after_clock_out")))
+            }
+            if (report?.optBoolean("truncated") == true) Text("Latest 200 corrections shown.", color = MoreMuted)
+            MoreAction("Refresh history", action = reload)
         }
     }
 }

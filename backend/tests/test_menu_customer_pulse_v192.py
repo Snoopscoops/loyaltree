@@ -104,3 +104,41 @@ def test_two_orders_same_table_session_do_not_double_count_guests():
     result = customer_pulse(rows, [])
     assert result['summary']['average_per_guest'] == 250
     assert result['summary']['average_per_table_visit'] == 500
+
+
+def test_product_revenue_reconciles_discount_and_excludes_non_cash():
+    row = order(1, amount=100)
+    row.update(payment_method='cash', public_id='bill-a')
+    row['items'] = [
+        {'item_id':'coffee','item_name':'Coffee','quantity':1,'line_total':100,'category_public_id':'drinks'},
+        {'item_id':'cake','item_name':'Cake','quantity':1,'line_total':50,'category_public_id':'food'},
+    ]
+    other = dict(row, payment_method='card')
+    cancelled = dict(row, status='cancelled')
+    report = customer_pulse([row,other,cancelled], [])['product_revenue']
+    assert report['cash_sales'] == 100
+    assert report['attributed_revenue'] == 100
+    assert report['unattributed_revenue'] == 0
+    assert {p['id']:p['revenue'] for p in report['products']} == {'coffee':66.67,'cake':33.33}
+
+
+def test_product_revenue_missing_lines_and_unknown_category():
+    row = order(1, amount=100)
+    row.update(payment_method='cash', public_id='bill-a')
+    invalid = dict(row, items=[{'item_id':'coffee','quantity':1}])
+    report = customer_pulse([row,invalid], [])['product_revenue']
+    assert report['cash_sales'] == 200
+    assert report['unattributed_revenue'] == 100
+    assert report['categories'] == [{'category_id':'','revenue':100.0}]
+
+
+def test_product_revenue_repeat_buyers_distinct_bills():
+    row = order(1, buyer='buyer')
+    row.update(payment_method='cash', public_id='bill-a')
+    addon = dict(row, public_id='addon', parent_order_public_id='bill-a')
+    second = dict(row, public_id='bill-b')
+    report = customer_pulse([row,addon,second], [])['product_revenue']
+    product = report['products'][0]
+    assert product['distinct_bills'] == 2
+    assert product['linked_repeat_buyers'] == 1
+    assert product['revenue'] == 600

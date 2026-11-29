@@ -178,6 +178,7 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
     var insightItems by mutableStateOf<List<RankedItem>>(emptyList())
     var insightCards by mutableStateOf<List<InsightCard>>(emptyList())
     var purchaseFrequency by mutableStateOf<JSONObject?>(null)
+    var businessIntelligence by mutableStateOf<JSONObject?>(null)
     var insightRange by mutableStateOf("")
     var insightsLoading by mutableStateOf(false)
     var scanCustomer by mutableStateOf<ScanCustomer?>(null)
@@ -805,10 +806,14 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
             "90d" -> "3months"
             else -> "month"
         }
-        val branch = java.net.URLEncoder.encode(analyticsBranch, "UTF-8")
+        val requestedBranch = analyticsBranch
+        val requestedPeriod = period
+        val branch = java.net.URLEncoder.encode(requestedBranch, "UTF-8")
         viewModelScope.launch {
+            businessIntelligence = null
             insightsLoading = true
             val result = io { API.get("/api/v1/business/${current.slug}/menu-orders/insights?period=$apiPeriod&branch=$branch", current.token) }
+            if (session != current || analyticsBranch != requestedBranch || period != requestedPeriod) return@launch
             insightsLoading = false
             if (result == null || result.first >= 400) {
                 insights = emptyList()
@@ -818,6 +823,7 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
                 insightItems = emptyList()
                 insightCards = emptyList()
                 purchaseFrequency = null
+                businessIntelligence = null
                 insightsNote = if (result == null) "Could not reach menu order insights." else API.message(result.second, "Menu order insights are not ready yet.")
                 return@launch
             }
@@ -830,6 +836,7 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
 
     private fun applyInsights(json: JSONObject) {
         purchaseFrequency = json.optJSONObject("purchase_frequency")
+        businessIntelligence = json.optJSONObject("business_intelligence")
         val now = json.optJSONObject("kpis") ?: JSONObject()
         val change = json.optJSONObject("change") ?: JSONObject()
         insightKpis = listOf(

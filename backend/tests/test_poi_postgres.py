@@ -64,3 +64,46 @@ def test_legacy_transition_audit(poi):
         assert result["status"] == target
     assert poi.query("SELECT count(*) FROM menu_counter_order_adjustments WHERE order_public_id=%s AND operation='completed'",
                      (root,)) == [(1,)]
+
+
+@pytest.fixture
+def shifts(poi):
+    poi.migrate("menu_staff_shifts.sql")
+    return poi
+
+
+def test_shift_idempotency_and_concurrency(shifts):
+    def clock_in():
+        return shifts.call("menu_staff_shift_clock", BUSINESS, 31, "Test cashier",
+                           "cashier", BRANCH, "in", None)
+    first, second = concurrent_calls(clock_in, clock_in)
+    assert isinstance(first, dict) and isinstance(second, dict), (first, second)
+    assert first["id"] == second["id"]
+    assert_error(shifts, "23514", lambda: shifts.call(
+        "menu_staff_shift_clock", BUSINESS, 31, "Test cashier", "cashier",
+        "branch-b", "in", None))
+    def clock_out():
+        return shifts.call("menu_staff_shift_clock", BUSINESS, 31, "Test cashier",
+                           "cashier", BRANCH, "out", first["id"])
+    ended, repeated = concurrent_calls(clock_out, clock_out)
+    assert isinstance(ended, dict) and isinstance(repeated, dict), (ended, repeated)
+    assert ended["clock_out"] and ended["clock_out"] == repeated["clock_out"]
+    assert clock_in()["id"] != first["id"]
+
+
+def test_shift_report_scope_and_permissions(shifts):
+    active = shifts.call("menu_staff_shift_clock", BUSINESS, 31, "Test cashier",
+                         "cashier", BRANCH, "in", None)
+    since = "2026-01-01T00:00:00+00:00"
+    report = shifts.call("menu_staff_shift_report", BUSINESS, BRANCH, since)
+    assert [row["id"] for row in report["shifts"]] == [active["id"]]
+    assert not shifts.call("menu_staff_shift_report", BUSINESS, "branch-b", since)["shifts"]
+    assert not shifts.call("menu_staff_shift_report", 42, None, since)["shifts"]
+    assert_error(shifts, "P0002", lambda: shifts.call(
+        "menu_staff_shift_clock", BUSINESS, 32, "Other cashier", "cashier",
+        BRANCH, "out", active["id"]))
+    for role in ("anon", "authenticated"):
+        assert_error(shifts, "42501", lambda: shifts.call(
+            "menu_staff_shift_report", BUSINESS, BRANCH, since, role=role))
+        assert_error(shifts, "42501", lambda: shifts.query(
+            "SELECT * FROM public.menu_staff_shifts", role=role))

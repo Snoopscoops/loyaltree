@@ -511,6 +511,7 @@ private fun StaffMeScreen(store: CounterStore) {
             }
             Text("Menu, customers, billing and settings stay with the owner.", color = Muted, fontSize = 12.sp)
         }
+        StaffShiftSelfNative(current)
         if (current.role == "manager") StaffIntelligenceContent(current)
         AlertSettings(store)
         Text("You stay signed in for 12 hours, then sign in again with your PIN.", color = Muted, fontSize = 12.sp)
@@ -1562,6 +1563,8 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
         }
         val placed = OrderTime.label(order.createdAt, now)
         if (placed.isNotBlank()) Text("Ordered $placed", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        val session = store.session
+        if (order.source == "menu" && session?.canReport == true) OrderStaffAttribution(session, order)
         if (order.payment == "pending") Text("Unpaid · confirm the test payment on the menu", color = Bad, fontSize = 13.sp)
         val unpaid = order.payment == "unpaid"
         val awaitingCash = order.source == "menu" && order.paymentMethod == "cash" && unpaid && order.status != "cancelled"
@@ -2584,6 +2587,35 @@ private fun AnalyticsScreen(store: CounterStore) {
             }
         }
         if (store.insightRange.isNotBlank()) Text("Menu orders · ${store.insightRange} · Manila time", color = Muted, fontSize = 13.sp)
+        store.businessIntelligence?.let { report ->
+            val now = report.optJSONObject("current") ?: JSONObject()
+            val before = report.optJSONObject("previous") ?: JSONObject()
+            Text("Business Intelligence", color = Forest, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Card {
+                Info("Confirmed cash sales", peso(now.optDouble("cash_sales")))
+                Info("Previous comparable period", peso(before.optDouble("cash_sales")))
+                Info("Paid order rows", now.optInt("paid_order_rows").toString())
+                Info("Identified bills", now.optInt("identified_bills").toString())
+                Info("Loyalty-linked order share", if (now.isNull("linked_order_percent")) "—" else "${now.optDouble("linked_order_percent")}%")
+                Text("Linked order share is not new customer conversion. Add-ons are separate order rows.", color = Muted, fontSize = 12.sp)
+            }
+            val branches = report.optJSONArray("branches") ?: JSONArray()
+            Text("Branch performance", color = Forest, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (branches.length() == 0) Text("No confirmed cash sales in either period.", color = Muted)
+            for (i in 0 until branches.length()) {
+                val row = branches.optJSONObject(i) ?: continue
+                Card {
+                    Text(row.optString("name"), color = Ink, fontWeight = FontWeight.Bold)
+                    Info("Confirmed cash", peso(row.optDouble("cash_sales")))
+                    Info("Previous period", peso(row.optDouble("previous_cash_sales")))
+                    Info("Sales change", if (row.isNull("cash_change_percent")) "No comparable cash sales" else "${row.optDouble("cash_change_percent")}%")
+                    Info("Paid order rows", row.optInt("paid_order_rows").toString())
+                    Info("Linked order share", if (row.isNull("linked_order_percent")) "—" else "${row.optDouble("linked_order_percent")}%")
+                }
+            }
+            Text("Confirmed cash digital-menu orders only. Other analytics below may use a different order population.", color = Muted, fontSize = 12.sp)
+        }
+
 
         if (store.insightKpis.isNotEmpty()) {
             store.insightKpis.chunked(2).forEach { pair ->
@@ -3641,3 +3673,62 @@ private fun tidyDetail(raw: String): String =
 
 @Composable
 private fun switchColors() = SwitchDefaults.colors(checkedTrackColor = Forest, checkedThumbColor = Color.White, uncheckedTrackColor = Line, uncheckedThumbColor = Color.White, uncheckedBorderColor = Line)
+
+@Composable
+private fun OrderStaffAttribution(session: OwnerSession, order: LiveOrder) {
+    var expanded by remember(session.token, order.id) { mutableStateOf(false) }
+    var result by remember(session.token, order.id) { mutableStateOf<JSONObject?>(null) }
+    var error by remember(session.token, order.id) { mutableStateOf("") }
+    var retry by remember(order.id) { mutableIntStateOf(0) }
+    LaunchedEffect(session.token, order.id, order.status, order.payment, expanded, retry) {
+        result = null
+        error = ""
+        if (expanded) {
+            val id = java.net.URLEncoder.encode(order.id, "UTF-8")
+            val response = ownerRead(session, "menu-orders/$id/staff-activity")
+            if (response != null && response.first in 200..299 && response.second is JSONObject) {
+                result = response.second as JSONObject
+            } else error = "Recorded staff activity is unavailable."
+        }
+    }
+    TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide staff activity" else "Who handled this order?") }
+    if (expanded) {
+        val data = result
+        when {
+            error.isNotBlank() -> {
+                Text(error, color = Muted, fontSize = 12.sp)
+                TextButton(onClick = { retry++ }) { Text("Retry") }
+            }
+            data == null -> Text("Loading recorded activity…", color = Muted, fontSize = 12.sp)
+            else -> {
+                val events = data.optJSONArray("events") ?: JSONArray()
+                if (events.length() == 0) Text("No recorded staff actions for this order.", color = Muted, fontSize = 12.sp)
+                for (i in 0 until events.length()) {
+                    val event = events.optJSONObject(i) ?: continue
+                    val action = when (event.optString("operation")) {
+                        "preparing" -> "Started preparing"
+                        "ready" -> "Marked ready"
+                        "completed" -> "Completed"
+                        "paid" -> "Payment recorded"
+                        "cancelled" -> "Cancelled"
+                        "void" -> "Voided item"
+                        "add" -> "Added items"
+                        else -> event.optString("operation")
+                    }
+                    val time = runCatching {
+                        val parser = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+                        parser.timeZone = TimeZone.getTimeZone("UTC")
+                        val stamp = java.time.OffsetDateTime.parse(event.optString("created_at"))
+                        stamp.atZoneSameInstant(java.time.ZoneId.of("Asia/Manila"))
+                            .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US))
+                    }.getOrDefault(event.optString("created_at"))
+                    Text("$action · ${event.optString("staff_name")}", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Text("${event.optString("role")} · $time", color = Muted, fontSize = 11.sp)
+                }
+                if (data.optBoolean("truncated")) Text("Showing latest 200 actions.", color = Muted, fontSize = 11.sp)
+                Text("Only recorded actions are shown. Staff names reflect current account records.", color = Muted, fontSize = 11.sp)
+                TextButton(onClick = { retry++ }) { Text("Refresh staff activity") }
+            }
+        }
+    }
+}
