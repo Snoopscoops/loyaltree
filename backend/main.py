@@ -19246,7 +19246,14 @@ async def owner_update_menu_order_status(public_id: str, order_public_id: str, r
                                       result.get('previous_status') or '')
         return {'success': True, 'order': _menu_counter_order_public(saved, staff=True)}
     try:
-        if _menu_has_reward(current_order) and target in ('completed', 'cancelled'):
+        # Release gate for the new transactional legacy/reward path. Standard
+        # counter orders continue through their existing RPC above.
+        if (os.getenv('MENU_STAFF_ACTIVITY_ENABLED', '').strip().lower() == 'true'
+                and current_order.get('payment_method') == 'cash'
+                and target in ('preparing', 'ready', 'completed')):
+            saved = await asyncio.to_thread(
+                legacy_staff_transition, supabase, business, order_scope, current_order, target)
+        elif _menu_has_reward(current_order) and target in ('completed', 'cancelled'):
             # Staff auth and branch restrictions were checked above. SQL atomically
             # closes the order and consumes/releases the reward exactly once.
             saved = _menu_reward_finish(supabase, business_id=business.get('id'),
@@ -52479,6 +52486,12 @@ try:
 except ImportError:
     from menu_order_access import register_menu_order_access_routes
 register_menu_order_access_routes(app, operator=_menu_order_operator)
+try:
+    from .menu_staff_activity import register_staff_activity_routes, legacy_staff_transition
+except ImportError:
+    from menu_staff_activity import register_staff_activity_routes, legacy_staff_transition
+register_staff_activity_routes(app, db=supabase, operator=_menu_order_operator)
+
 try:
     from .menu_category_earning import register_category_earning_routes
 except ImportError:
