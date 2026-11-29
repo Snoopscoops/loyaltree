@@ -50,3 +50,31 @@ def eligible_spending(lines, rule, settled_total):
     if amount > total:
         raise ValueError("Eligible amount exceeds settled total")
     return amount
+
+
+def register_category_earning_routes(app, *, db, owner_business):
+    from fastapi import Body, Header, HTTPException
+
+    def categories(business_id):
+        rows = (db.table("order_ahead_categories").select("public_id,name")
+                .eq("business_id", business_id).execute().data or [])
+        return [{"public_id": str(r["public_id"]), "name": r.get("name") or "Category"}
+                for r in rows if r.get("public_id")]
+
+    @app.get("/api/v1/business/{public_id}/menu-category-earning")
+    def read_rules(public_id: str, authorization: str = Header(default="")):
+        business = owner_business(public_id, authorization)
+        try:
+            rows = (db.table("menu_category_earning_rules").select("stamps,points")
+                    .eq("business_id", business["id"]).limit(1).execute().data or [])
+            default = {"mode": "all", "category_ids": []}
+            return {"rules": rows[0] if rows else {"stamps": default, "points": default},
+                    "categories": categories(business["id"])}
+        except Exception as exc:
+            raise HTTPException(503, "Category earning settings unavailable") from exc
+
+    @app.put("/api/v1/business/{public_id}/menu-category-earning")
+    def write_rules(public_id: str, payload: dict = Body(...), authorization: str = Header(default="")):
+        business = owner_business(public_id, authorization)
+        # Do not expose active rule writes before the settlement engine is wired.
+        raise HTTPException(503, "Category earning configuration is not enabled yet")
