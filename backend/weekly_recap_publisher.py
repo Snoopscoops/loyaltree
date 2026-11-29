@@ -5,6 +5,7 @@ import json
 from datetime import timedelta
 from .weekly_recap import summarize, comparison, previous_week, MANILA
 from .platform_team_repository import TeamRepository
+from .platform_notifications import emit_event
 
 class RecapPublisher(TeamRepository):
     def publish(self,business_id,branch_key,week_start,report,recipients=()):
@@ -16,6 +17,7 @@ class RecapPublisher(TeamRepository):
               (business_id,branch_key,week_start,json.dumps(report,allow_nan=False)))
             row=cur.fetchone()
             if row is None: return False
+            emit_event(cur,business_id=business_id,kind="weekly_recap",target_id=row[0],dedupe_key="weekly-recap:"+str(row[0]))
             for subject,channel in recipients:
                 if channel not in {"push","email"} or not subject: raise ValueError("Invalid authorized recipient")
                 cur.execute("""INSERT INTO public.lt_weekly_recap_deliveries(recap_id,business_id,recipient_subject,channel)
