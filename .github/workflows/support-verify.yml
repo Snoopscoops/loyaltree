@@ -47,9 +47,9 @@ jobs:
           done
       - name: Exercise real chat transactions
         run: |
-          python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 psycopg2-binary==2.9.13
+          python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 psycopg2-binary==2.9.13 httpx==0.28.1 httpx2
           export LT_DISPOSABLE_SUPPORT_DSN="host=$RUNNER_TEMP/support-pg-socket port=55433 dbname=postgres"
-          python3 -m pytest -q backend/tests/test_support_repository_integration.py backend/tests/test_recap_notification_postgres.py
+          python3 -m pytest -q backend/tests/test_support_repository_integration.py backend/tests/test_recap_notification_postgres.py backend/tests/test_platform_module_api.py
       - name: Stop disposable database
         if: always()
         run: |
