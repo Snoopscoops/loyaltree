@@ -70,12 +70,12 @@ class TeamRepository:
             actor,_=self._principal(cur,subject)
             if actor is None:
                 raise HTTPException(403,"Access denied")
-            cur.execute("SELECT public.lt_platform_create_invite(%s,%s,%s,%s,%s,%s)",(actor,draft.email,draft.display_name,sorted(draft.roles),draft.token_digest,draft.expires_at))
+            cur.execute("SELECT lt_platform_private.lt_platform_create_invite(%s,%s,%s,%s,%s,%s)",(actor,draft.email,draft.display_name,sorted(draft.roles),draft.token_digest,draft.expires_at))
             return cur.fetchone()[0]
 
     def accept_invitation(self,digest,subject,email):
         with self.transaction() as cur:
-            cur.execute("SELECT public.lt_platform_accept_invite(%s,%s,%s)",(digest,subject,email))
+            cur.execute("SELECT lt_platform_private.lt_platform_accept_invite(%s,%s,%s)",(digest,subject,email))
             return cur.fetchone()[0]
 
     def change_member(self,subject,member,roles,active):
@@ -84,7 +84,7 @@ class TeamRepository:
             actor,_=self._principal(cur,subject)
             if actor is None:
                 raise HTTPException(403,"Access denied")
-            cur.execute("SELECT public.lt_platform_change_member(%s,%s,%s,%s)",(actor,str(UUID(member)),sorted(roles),active))
+            cur.execute("SELECT lt_platform_private.lt_platform_change_member(%s,%s,%s,%s)",(actor,str(UUID(member)),sorted(roles),active))
 
     def revoke_invitation(self,subject,invite):
         with self.transaction() as cur:
@@ -92,8 +92,8 @@ class TeamRepository:
             actor,_=self._principal(cur,subject)
             if actor is None:
                 raise HTTPException(403,"Access denied")
-            cur.execute("SELECT public.lt_platform_revoke_invite(%s,%s)",(actor,str(UUID(invite))))
+            cur.execute("SELECT lt_platform_private.lt_platform_revoke_invite(%s,%s)",(actor,str(UUID(invite))))
 
     def revoke_failed_delivery(self,subject,invite):
         with self.transaction() as cur:
-            cur.execute("SELECT public.lt_platform_revoke_failed_delivery(%s,%s)",(subject,str(invite)))
+            cur.execute("SELECT lt_platform_private.lt_platform_revoke_failed_delivery(%s,%s)",(subject,str(invite)))
