@@ -18994,10 +18994,14 @@ def _menu_price_counter_items(business, branch_public_id, items):
         for item in _menu_normalize_counter_items(items)
     ]
     priced, subtotal = _oa_price_cart(business, {'public_id': branch_public_id}, requested)
+    # Resolve categories from the server catalog, never from the customer payload.
+    category_by_item = {str(item.get('public_id')): item.get('category_public_id')
+                        for item in _oa_menu_snapshot(business).get('items', [])}
     clean = []
     for req, line in zip(requested, priced):
         clean.append({'line_id': uuid.uuid4().hex, 'item_id': req.item_public_id,
             'item_name': line['item_name'], 'quantity': line['quantity'],
+            'category_public_id': category_by_item.get(str(req.item_public_id)),
             'unit_price': line['unit_price'], 'line_total': line['line_total'],
             'options': [{'public_id': o['option_public_id'], 'name': o['option_name'],
                          'price_delta': o['price_delta']} for o in line['modifiers']]})
