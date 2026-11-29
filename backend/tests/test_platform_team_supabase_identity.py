@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock
 import jwt
 import pytest
 from backend.platform_team_supabase_identity import build_supabase_team_identity
@@ -51,7 +51,7 @@ def test_provider_error_does_not_reach_session_lookup():
     active.assert_not_called()
 
 def test_restricted_lookup():
-    conn=Mock()
+    conn=MagicMock()
     cur=conn.cursor.return_value.__enter__.return_value
     cur.fetchone.return_value=(True,)
     connect=Mock(return_value=conn)
