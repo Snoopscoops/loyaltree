@@ -532,6 +532,7 @@ internal fun StaffIntelligenceContent(session: OwnerSession) {
     val branch = java.net.URLEncoder.encode(session.branchId, "UTF-8")
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StitchHeading("Operations & team", "Staff Intelligence", "Recorded order activity · Philippine time")
+        StaffShiftReportNative(session, days)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(7, 30, 90).forEach { period ->
                 Button(onClick = { days = period }, enabled = days != period) { Text("${period}d") }
@@ -681,6 +682,92 @@ private fun MenuEarningNative(session: OwnerSession, programId: String, name: St
                     if (message.isNotBlank()) Text(message, color = MoreInk, fontSize = 13.sp)
                 }
             }
+        }
+    }
+}
+
+
+private fun shiftTime(value: String): String = runCatching {
+    java.time.OffsetDateTime.parse(value).atZoneSameInstant(java.time.ZoneId.of("Asia/Manila"))
+        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a", java.util.Locale.US))
+}.getOrDefault("Unavailable")
+
+@Composable
+internal fun StaffShiftSelfNative(session: OwnerSession) {
+    if (session.role !in listOf("manager", "cashier")) return
+    val coroutine = rememberCoroutineScope()
+    var saving by remember(session.token) { mutableStateOf(false) }
+    var message by remember(session.token) { mutableStateOf("") }
+    var confirmEnd by remember(session.token) { mutableStateOf(false) }
+    NativeLoad(session, "staff-shifts/me", inset = false) { raw, refresh ->
+        val report = raw as? JSONObject
+        if (report != null) MorePanel {
+            val shift = report.optJSONObject("active_shift")
+            val assigned = report.optString("assigned_branch")
+            StitchSectionTitle("My shift", if (shift == null) "Not clocked in" else "On duty")
+            if (shift != null) {
+                MoreRow("Clocked in", shiftTime(shift.optString("clock_in")))
+                MoreRow("Branch", if (shift.optString("branch_public_id") == session.branchId) session.branchName else shift.optString("branch_public_id"))
+                if (!confirmEnd) MoreAction("End shift", !saving) { confirmEnd = true }
+                else {
+                    Text("Confirm clock-out for this shift?", color = MoreInk)
+                    MoreAction("Confirm clock-out", !saving) {
+                        saving = true
+                        coroutine.launch {
+                            val res = ownerWrite(session, "POST", "staff-shifts/clock", JSONObject().put("action", "out").put("shift_id", shift.optString("id")))
+                            val failure = apiError(res, "Clock-out could not be confirmed.")
+                            message = if (failure.isBlank()) "Clock-out recorded." else failure
+                            saving = false
+                            confirmEnd = false
+                            refresh()
+                        }
+                    }
+                    MoreAction("Keep shift open", !saving) { confirmEnd = false }
+                }
+            } else {
+                if (assigned.isBlank()) Text("Ask your owner to assign a branch before clocking in.", color = MoreMuted)
+                MoreAction("Clock in", !saving && assigned.isNotBlank()) {
+                    saving = true
+                    coroutine.launch {
+                        val res = ownerWrite(session, "POST", "staff-shifts/clock", JSONObject().put("action", "in"))
+                        val failure = apiError(res, "Clock-in could not be confirmed.")
+                        message = if (failure.isBlank()) "Clock-in recorded." else failure
+                        saving = false
+                        refresh()
+                    }
+                }
+            }
+            MoreAction("Refresh shift", !saving) { refresh() }
+            if (message.isNotBlank()) Text(message, color = MoreInk)
+            Text("Attendance does not block order operations. Signing out does not end your shift.", color = MoreMuted, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun StaffShiftReportNative(session: OwnerSession, days: Int) {
+    val branch = java.net.URLEncoder.encode(session.branchId, "UTF-8")
+    NativeLoad(session, "staff-shifts/report?days=$days&branch=$branch", inset = false) { raw, refresh ->
+        val report = raw as? JSONObject
+        if (report != null) MorePanel {
+            val shifts = report.optJSONArray("shifts")?.toObjects().orEmpty()
+            StitchSectionTitle("Staff shifts", "Recorded attendance · Philippine time")
+            MoreRow("Active shifts shown", shifts.count { it.isNull("clock_out") }.toString())
+            MoreRow("Completed shifts shown", shifts.count { !it.isNull("clock_out") }.toString())
+            if (report.optBoolean("truncated")) Text("Showing up to 200 shifts; active shifts first.", color = MoreMuted)
+            if (shifts.isEmpty()) Text("No recorded shifts.", color = MoreMuted)
+            shifts.forEach { shift ->
+                val seconds = shift.optLong("elapsed_seconds").coerceAtLeast(0L)
+                Text(shift.optString("staff_name") + " · " + shift.optString("role"), color = MoreInk, fontWeight = FontWeight.Bold)
+                MoreRow("Branch", if (shift.optString("branch_public_id") == session.branchId) session.branchName else shift.optString("branch_public_id"))
+                MoreRow("Clock-in", shiftTime(shift.optString("clock_in")))
+                MoreRow("Clock-out", if (shift.isNull("clock_out")) "On duty" else shiftTime(shift.optString("clock_out")))
+                MoreRow("Elapsed shift", "${seconds / 3600}h ${seconds % 3600 / 60}m")
+                MoreRow("Recorded activity", "${shift.optInt("orders_handled")} orders · ${shift.optInt("completed")} completed · ${shift.optInt("actions")} actions")
+                if (shift.isNull("clock_out") && seconds >= 16 * 3600) Text("Long open shift — review attendance.", color = MoreMuted)
+            }
+            MoreAction("Refresh shifts", action = refresh)
+            Text("Elapsed time includes breaks; not payroll hours. Only recorded order activity is counted.", color = MoreMuted, fontSize = 12.sp)
         }
     }
 }
