@@ -19257,21 +19257,13 @@ async def owner_update_menu_order_status(public_id: str, order_public_id: str, r
                                       result.get('previous_status') or '')
         return {'success': True, 'order': _menu_counter_order_public(saved, staff=True)}
     try:
-        if _menu_has_reward(current_order) and target in ('completed', 'cancelled'):
-            # Staff auth and branch restrictions were checked above. SQL atomically
-            # closes the order and consumes/releases the reward exactly once.
-            saved = _menu_reward_finish(supabase, business_id=business.get('id'),
-                order_public_id=order_public_id, target=target)
-        else:
-            if _menu_has_reward(current_order) and str(current_order.get('status') or '') in ('completed','cancelled'):
-                raise HTTPException(status_code=409, detail='A redeemed or cancelled reward order cannot be reopened.')
-            update_query = (supabase.table('menu_counter_orders').update({'status': target})
-                .eq('public_id', order_public_id)
-                .eq('business_id', business.get('id')))
-            if _menu_has_reward(current_order):
-                # A stale prepare/ready request must not reopen a redeemed order.
-                update_query = update_query.eq('status', current_order.get('status') or 'new')
-            saved = _supabase_first_row(update_query.execute())
+        actor = 'owner' if order_scope.get('role') == 'owner' else f"{order_scope['role']}:{order_scope['staff_id']}"
+        saved = await asyncio.to_thread(lambda: supabase.rpc('menu_staff_legacy_transition', {
+            'p_business_id': business['id'], 'p_branch': current_order.get('branch_public_id'),
+            'p_order_public_id': order_public_id, 'p_target': target, 'p_actor': actor,
+        }).execute().data)
+        if not isinstance(saved, dict) or saved.get('public_id') != order_public_id:
+            raise HTTPException(status_code=503, detail='Could not confirm order status.')
     except HTTPException:
         raise
     except Exception as e:
