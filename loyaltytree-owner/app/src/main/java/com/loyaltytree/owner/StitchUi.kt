@@ -589,6 +589,7 @@ internal fun StitchMoreHub(
         }
         StitchHubSection("Operations & Team", "Manage branches, menus and inventory") {
             StitchHubItem(Icons.Default.Store, "Team & Branch Management", "Staff permissions and branch configuration") { openNative(MoreTool.Team) }
+            StitchHubItem(Icons.Default.BarChart, "Staff Intelligence", "Order activity, timestamps and processing times") { openNative(MoreTool.StaffIntelligence) }
             StitchHubItem(Icons.Default.RestaurantMenu, "Full QR Menu Builder", "Items, categories, options and preview") { openMenuPreview() }
             StitchHubItem(Icons.Default.Inventory2, "Daily Servings", "Branch stock limits and daily resets", Color(0xFFA66337)) { openDailyStock() }
         }

@@ -241,6 +241,27 @@ class StatusTest(unittest.TestCase):
 
 
 class AwardTest(unittest.TestCase):
+    def test_category_restricted_hybrid_earns_on_eligible_amount(self):
+        h = Harness({'card_type': 'hybrid', 'menu_earning_category_ids': ['coffee']})
+        lines = [{'category_public_id': 'coffee', 'line_total': 120},
+                 {'category_public_id': 'food', 'line_total': 130}]
+        award = h.run(h.hooks.status_changed(BUSINESS, order('completed', items=lines), 'ready'))['award']
+        self.assertEqual((award['points_earned'], award['stamps_earned']), (12, 1))
+
+    def test_category_restricted_no_eligible_purchase(self):
+        h = Harness({'card_type': 'hybrid', 'menu_earning_category_ids': ['coffee']})
+        award = h.run(h.hooks.status_changed(BUSINESS, order('completed', items=[
+            {'category_public_id': 'food', 'line_total': 250}]), 'ready'))['award']
+        self.assertEqual(award['skipped'], 'no_eligible_category_purchase')
+        self.assertEqual(h.keys, [])
+
+    def test_category_restricted_missing_snapshot(self):
+        h = Harness({'card_type': 'hybrid', 'menu_earning_category_ids': ['coffee']})
+        award = h.run(h.hooks.status_changed(BUSINESS, order('completed'), 'ready'))['award']
+        self.assertEqual(award['skipped'], 'invalid_category_earning_snapshot')
+        self.assertEqual(h.keys, [])
+
+
     def test_points_card_earns_once_on_completion(self):
         h = Harness({'card_type': 'points'})
         r = h.run(h.hooks.status_changed(BUSINESS, order('completed'), 'ready'))

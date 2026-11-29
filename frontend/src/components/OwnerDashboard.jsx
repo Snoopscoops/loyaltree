@@ -17,6 +17,8 @@ import DigitalBillboard from './DigitalBillboard'
 import CustomerDashboard from './CustomerDashboard'
 import PlatformPromoBanner from './PlatformPromoBanner'
 import LoyaltyCardCustomizer from './LoyaltyCardCustomizer'
+import MenuEarningSettings from './MenuEarningSettings'
+import StaffIntelligence from './StaffIntelligence'
 import GiftCards from './GiftCards'
 import SubscriptionPayment from './SubscriptionPayment'
 import POSIntegration from './POSIntegration'
@@ -3659,6 +3661,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
         {activeTab === 'staff' && (
           <div>
+            <StaffIntelligence API_BASE={API_BASE} user={user} authFetch={authFetch} branches={branches} />
             <div className="lt-owner-section-header" style={styles.sectionHeader}>
               <h2 className="lt-owner-section-title" style={styles.sectionTitle}>🌿 Your Team ({filteredStaff.length}{staffSearchTerm ? ` of ${staff.length}` : ''})</h2>
               <button onClick={() => setShowInviteModal(true)} style={styles.addBtn}>+ Grow Team</button>
@@ -4167,6 +4170,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
             ) : (
               <LoyaltyCardCustomizer API_BASE={API_BASE} user={user} programPublicId={selectedProgramPublicId} onSaved={loadData} />
             )}
+            {!viewingAllPrograms && <MenuEarningSettings key={selectedProgramPublicId} API_BASE={API_BASE} user={user} programPublicId={selectedProgramPublicId} authFetch={authFetch} />}
             {!viewingAllPrograms && isMembershipCard && (
               <div className="lt-owner-card" style={{...styles.card, marginTop: 18}}>
                 <h3 style={{marginTop: 0}}>Membership subscription settings</h3>

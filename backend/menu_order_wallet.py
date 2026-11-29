@@ -25,6 +25,11 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import BackgroundTasks, HTTPException
 
+try:
+    from .menu_category_earning import eligible_spend
+except ImportError:
+    from menu_category_earning import eligible_spend
+
 TABLE = 'menu_order_wallet_events'
 PAID = ('paid', 'paid_test')
 ACTIVE = ('new', 'preparing', 'ready')
@@ -209,6 +214,14 @@ def make_menu_order_wallet(*, db, get_customer, get_program, uses_points, uses_s
         points_on, stamps_on = bool(uses_points(program)), bool(uses_stamps(program))
         if not points_on and not stamps_on:
             return {'skipped': 'card_has_no_purchase_earning'}
+        categories = program.get('menu_earning_category_ids')
+        if categories is not None:
+            try:
+                total = float(eligible_spend(order.get('items'), order.get('total'), categories))
+            except ValueError:
+                return {'skipped': 'invalid_category_earning_snapshot'}
+            if total <= 0:
+                return {'skipped': 'no_eligible_category_purchase'}
         if not await asyncio.to_thread(claim, order, customer, 'award', 'completed'):
             return {'skipped': 'already_awarded'}
         try:

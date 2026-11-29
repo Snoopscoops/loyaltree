@@ -47,6 +47,7 @@ internal enum class MoreTool(val title: String) {
     Dashboard("Customer Dashboard"),
     Pulse("Customer Pulse"),
     Team("Team & branches"),
+    StaffIntelligence("Staff Intelligence"),
     Crm("Customer CRM"),
     Loyalty("Loyalty programs"),
     Satisfaction("Satisfaction"),
@@ -76,6 +77,7 @@ internal fun NativeMoreScreen(
         MoreTool.Dashboard -> CustomerFacingEditorScreen(openCustomerEditor)
         MoreTool.Pulse -> NativeScroll { CustomerPulseNativeScreen(session) }
         MoreTool.Team -> TeamNativeScreen(session, openCashiers)
+        MoreTool.StaffIntelligence -> StaffIntelligenceNative(session)
         MoreTool.Crm -> CrmNativeScreen(session, openCustomer)
         MoreTool.Loyalty -> LoyaltyNativeScreen(session, openCard)
         MoreTool.Satisfaction -> SatisfactionNativeScreen(session)
@@ -319,8 +321,19 @@ private fun LoyaltyNativeScreen(session: OwnerSession, openCard: () -> Unit) {
     NativeScroll {
         Spacer(Modifier.height(6.dp))
         NativeLoad(session, "programs", inset = false) { raw, _ ->
-            if (raw is JSONObject) StitchLoyalty(raw, openCard)
-            else Text("Loyalty program data is unavailable.", color = MoreMuted)
+            if (raw is JSONObject) {
+                StitchLoyalty(raw, openCard)
+                if (session.isOwner) {
+                    raw.optJSONArray("programs")?.toObjects().orEmpty().forEach { program ->
+                        val id = program.optString("public_id")
+                        if (id.isNotBlank()) {
+                            androidx.compose.runtime.key(id) {
+                                MenuEarningNative(session, id, program.optString("name", program.optString("card_name", "Loyalty program")))
+                            }
+                        }
+                    }
+                }
+            } else Text("Loyalty program data is unavailable.", color = MoreMuted)
         }
     }
 }
@@ -498,6 +511,155 @@ private fun ReferralsNativeScreen(session: OwnerSession) {
                     Text(row.optString("name", "Business"), color = MoreInk, fontWeight = FontWeight.Bold)
                     MoreRow("Status", row.optString("status"))
                     MoreRow("Paid", if (row.optBoolean("paid")) "Yes" else "Not yet")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StaffIntelligenceNative(session: OwnerSession) {
+    if (!session.canReport) return
+    NativeScroll { StaffIntelligenceContent(session) }
+}
+
+@Composable
+internal fun StaffIntelligenceContent(session: OwnerSession) {
+    if (!session.canReport) return
+    var days by remember(session.slug) { mutableIntStateOf(7) }
+    val branch = java.net.URLEncoder.encode(session.branchId, "UTF-8")
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        StitchHeading("Operations & team", "Staff Intelligence", "Recorded order activity · Philippine time")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(7, 30, 90).forEach { period ->
+                Button(onClick = { days = period }, enabled = days != period) { Text("${period}d") }
+            }
+        }
+        NativeLoad(session, "menu-orders/staff-intelligence?days=$days&branch=$branch", inset = false) { raw, refresh ->
+            val data = raw as? JSONObject
+            if (data == null) {
+                Text("Staff activity is unavailable.", color = MoreMuted)
+            } else {
+                val metrics = data.optJSONObject("metrics") ?: JSONObject()
+                val events = data.optJSONArray("events")?.toObjects().orEmpty()
+                val accounts = metrics.optJSONArray("accounts")?.toObjects().orEmpty()
+                MorePanel {
+                    StitchSectionTitle("Recorded activity", "Latest retrieved records")
+                    MoreRow("Actions", events.size.toString())
+                    MoreRow("Active accounts", accounts.size.toString())
+                    MoreRow("Completions", data.optJSONObject("recent_action_counts")?.optInt("completed")?.toString() ?: "0")
+                    listOf("preparation" to "Average preparation", "completion" to "Average completion").forEach { (key, label) ->
+                        val metric = metrics.optJSONObject(key)
+                        val seconds = metric?.optDouble("average_seconds") ?: Double.NaN
+                        MoreRow(label, if (seconds.isFinite()) String.format(java.util.Locale.US, "%.1f min · %d orders", seconds / 60, metric?.optInt("sample_size") ?: 0) else "Unavailable")
+                    }
+                    Text("Durations measure order workflows, not individual staff speed.", color = MoreMuted, fontSize = 12.sp)
+                    if (data.optBoolean("truncated")) Text("Latest 200 actions only.", color = MoreMuted, fontSize = 12.sp)
+                    MoreAction("Refresh", action = refresh)
+                }
+                MorePanel {
+                    StitchSectionTitle("Activity by account", "Authenticated operators")
+                    accounts.forEach { account ->
+                        MoreRow(account.optString("name"), "${account.optInt("actions")} actions · ${account.optInt("completed")} completed")
+                    }
+                    if (accounts.isEmpty()) Text("No recorded staff activity.", color = MoreMuted)
+                }
+                MorePanel {
+                    StitchSectionTitle("Activity timeline", "Latest recorded actions")
+                    events.forEach { event ->
+                        val action = when (event.optString("operation")) {
+                            "preparing" -> "Accepted / preparing"
+                            "ready" -> "Order ready"
+                            "completed" -> "Order completed"
+                            "paid" -> "Payment confirmed"
+                            "cancelled" -> "Order cancelled"
+                            "void" -> "Item voided"
+                            "add" -> "Items added"
+                            else -> event.optString("operation")
+                        }
+                        val time = runCatching {
+                            java.time.OffsetDateTime.parse(event.optString("created_at"))
+                                .atZoneSameInstant(java.time.ZoneId.of("Asia/Manila"))
+                                .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a", java.util.Locale.US))
+                        }.getOrDefault("Time unavailable")
+                        Text(event.optString("staff_name") + " · " + event.optString("actor").substringBefore(':'), color = MoreInk, fontWeight = FontWeight.Bold)
+                        Text("$action · Order #${event.optString("order_number")} · $time", color = MoreMuted, fontSize = 12.sp)
+                    }
+                    if (events.isEmpty()) Text("No recorded actions in this period.", color = MoreMuted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuEarningNative(session: OwnerSession, programId: String, name: String) {
+    if (!session.isOwner) return
+    val encodedId = java.net.URLEncoder.encode(programId, "UTF-8")
+    val path = "programs/$encodedId/menu-earning"
+    val scope = rememberCoroutineScope()
+    var expanded by remember(session.slug, programId) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        MorePanel {
+            StitchSectionTitle("Menu reward eligibility", name)
+            MoreAction(if (expanded) "Close settings" else "Configure eligible categories") { expanded = !expanded }
+            if (expanded) NativeLoad(session, path, inset = false) { raw, refresh ->
+                val data = raw as? JSONObject
+                if (data == null || !data.has("category_ids")) {
+                    Text("Earning settings are unavailable.", color = MoreMuted)
+                } else {
+                    val initial = data.optJSONArray("category_ids")
+                    var all by remember(data) { mutableStateOf(data.isNull("category_ids")) }
+                    var selected by remember(data) {
+                        mutableStateOf((0 until (initial?.length() ?: 0)).mapNotNull { initial?.optString(it)?.takeIf(String::isNotBlank) }.toSet())
+                    }
+                    var saving by remember(data) { mutableStateOf(false) }
+                    var message by remember(data) { mutableStateOf("") }
+                    val categories = data.optJSONArray("categories")?.toObjects().orEmpty()
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(selected = all, onClick = { all = true }, enabled = !saving)
+                        Text("All categories")
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(selected = !all, onClick = { all = false }, enabled = !saving)
+                        Text("Selected categories only")
+                    }
+                    if (!all) {
+                        categories.forEach { category ->
+                            val id = category.optString("public_id")
+                            if (id.isNotBlank()) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(checked = id in selected, enabled = !saving,
+                                    onCheckedChange = { checked -> selected = if (checked) selected + id else selected - id })
+                                Text(category.optString("name"))
+                            }
+                        }
+                        if (selected.isEmpty()) Text("No menu purchases will earn automatic points or stamps.", color = MoreMuted, fontSize = 12.sp)
+                    }
+                    MoreAction(if (saving) "Saving…" else "Save earning settings", enabled = !saving) {
+                        val validIds = categories.map { it.optString("public_id") }.toSet()
+                        if (!all && !validIds.containsAll(selected)) {
+                            message = "A selected category is no longer available. Switch to all categories or refresh."
+                        } else {
+                            val value: Any = if (all) JSONObject.NULL else JSONArray(selected.sorted())
+                            val body = JSONObject().put("category_ids", value)
+                            saving = true
+                            message = ""
+                            scope.launch {
+                                val result = ownerWrite(session, "PUT", path, body)
+                                message = apiError(result, "Could not save earning settings.")
+                                if (message.isEmpty()) {
+                                    val saved = result?.second as? JSONObject
+                                    val ids = saved?.optJSONArray("category_ids")
+                                    val confirmed = if (all) saved?.has("category_ids") == true && saved.isNull("category_ids")
+                                        else ids != null && (0 until ids.length()).map { ids.optString(it) }.toSet() == selected
+                                    message = if (confirmed) "Earning settings saved." else "Save could not be confirmed. Refresh settings."
+                                }
+                                saving = false
+                            }
+                        }
+                    }
+                    MoreAction("Refresh settings", enabled = !saving, action = refresh)
+                    if (message.isNotBlank()) Text(message, color = MoreInk, fontSize = 13.sp)
                 }
             }
         }

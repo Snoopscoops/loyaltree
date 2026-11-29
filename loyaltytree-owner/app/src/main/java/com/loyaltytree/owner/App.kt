@@ -29,6 +29,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -438,14 +440,12 @@ private fun StaffShell(store: CounterStore) {
     LaunchedEffect(store.openOrdersTick) { if (store.openOrdersTick > 0) tab = 0 }
     OrderAlertHooks(store)
     BackHandler(tab != 0) { tab = 0 }
-    Scaffold(containerColor = Ivory, bottomBar = {
-        Dock(tab, StaffDock) {
-            tick(view)
-            if (it == 1 && tab != 1) store.clearScan()
-            tab = it
-        }
-    }) { padding ->
-        BrandBackdrop(Modifier.fillMaxSize().padding(padding)) {
+    AdaptiveDockScaffold(tab, StaffDock, onSelect = {
+        tick(view)
+        if (it == 1 && tab != 1) store.clearScan()
+        tab = it
+    }) {
+        BrandBackdrop(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             StaffHeader(store)
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -511,6 +511,7 @@ private fun StaffMeScreen(store: CounterStore) {
             }
             Text("Menu, customers, billing and settings stay with the owner.", color = Muted, fontSize = 12.sp)
         }
+        if (current.role == "manager") StaffIntelligenceContent(current)
         AlertSettings(store)
         Text("You stay signed in for 12 hours, then sign in again with your PIN.", color = Muted, fontSize = 12.sp)
         Secondary("Log out") { store.signOut() }
@@ -750,15 +751,13 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
     OrderAlertHooks(store)
     BackHandler(page !is Page.None) { page = Page.None }
     val saving = page is Page.Guest || page is Page.Billboard || page is Page.Card
-    Scaffold(containerColor = Ivory, bottomBar = {
-        Dock(tab) {
-            if (opening) onOpeningFinished()
-            tick(view)
-            tab = it
-            page = Page.None
-        }
-    }) { padding ->
-        BrandBackdrop(Modifier.fillMaxSize().padding(padding)) {
+    AdaptiveDockScaffold(tab, OwnerDock, onSelect = {
+        if (opening) onOpeningFinished()
+        tick(view)
+        tab = it
+        page = Page.None
+    }) {
+        BrandBackdrop(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (page !is Page.None) {
                 NavBar(
@@ -953,14 +952,12 @@ private fun HomeScreen(
             Text(store.session?.businessName ?: "Your business", color = DeepTeal, fontWeight = FontWeight.Black, fontSize = 30.sp, lineHeight = 34.sp)
             Text("Build loyalty. Simplify operations.", color = Muted, fontSize = 14.sp)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DashboardMetric("Confirmed cash today", store.daySummary?.settlement?.firstOrNull { it.id == "cash_confirmed" }?.detail?.substringAfter(" · ", "—") ?: "—", Icons.Default.Payments, Modifier.weight(1f))
-            DashboardMetric("Active bills", if (store.loading || store.ordersNote.isNotBlank()) "—" else bills.count { it.active }.toString(), Icons.Default.ShoppingBag, Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DashboardMetric("Customers", if (metricReady) store.memberCount else "—", Icons.Default.Group, Modifier.weight(1f))
-            DashboardMetric("Rewards today", if (metricReady) store.todayRewards else "—", Icons.Default.Star, Modifier.weight(1f), reward = true)
-        }
+        AdaptiveItems(listOf<@Composable () -> Unit>(
+            { DashboardMetric("Confirmed cash today", store.daySummary?.settlement?.firstOrNull { it.id == "cash_confirmed" }?.detail?.substringAfter(" · ", "—") ?: "—", Icons.Default.Payments, Modifier.fillMaxWidth()) },
+            { DashboardMetric("Active bills", if (store.loading || store.ordersNote.isNotBlank()) "—" else bills.count { it.active }.toString(), Icons.Default.ShoppingBag, Modifier.fillMaxWidth()) },
+            { DashboardMetric("Customers", if (metricReady) store.memberCount else "—", Icons.Default.Group, Modifier.fillMaxWidth()) },
+            { DashboardMetric("Rewards today", if (metricReady) store.todayRewards else "—", Icons.Default.Star, Modifier.fillMaxWidth(), reward = true) }
+        ), wideColumns = 4) { metric -> metric() }
         Text("Customers and rewards cover the whole business.", color = Muted, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth().clip(Shape).background(Brush.horizontalGradient(listOf(DeepTeal, Forest))).clickable { openAnalytics() }.padding(18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1299,7 +1296,26 @@ private fun OrdersScreen(store: CounterStore) {
         if (store.ordersNote.isNotBlank()) Text(store.ordersNote, color = Bad, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         if (current.isEmpty()) Text("No current orders.", color = Muted)
         if (store.orders.count { it.source == "menu" } >= 100) Text("Showing recent orders. Older bill entries may be missing; refresh or check the full sales report.", color = Muted, fontSize = 12.sp)
-        current.forEach { bill -> androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) } }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = when {
+                maxWidth >= 1080.dp -> 3
+                maxWidth >= 650.dp -> 2
+                else -> 1
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                current.chunked(columns).forEach { group ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top) {
+                        group.forEach { bill ->
+                            Box(Modifier.weight(1f)) {
+                                androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) }
+                            }
+                        }
+                        repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
         if (earlier.isNotEmpty()) {
             Text("EARLIER", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             earlier.take(12).forEach { bill -> androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) } }
@@ -1962,7 +1978,8 @@ private fun MenuScreen(store: CounterStore) {
         if (store.setupStatus.isNotBlank() && sheet is MenuSheet.Closed) Text(store.setupStatus, color = if (store.setupStatus == "Saved.") Forest else Bad, fontWeight = FontWeight.SemiBold)
         val categories = store.menuRows.map { it.category }.distinct()
         if (categories.isEmpty()) Text("No items yet.", color = Muted)
-        categories.forEach { category ->
+        AdaptiveItems(categories) { category ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(category, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Column(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(horizontal = 14.dp)) {
                 store.menuRows.filter { it.category == category }.forEachIndexed { index, item ->
@@ -1982,6 +1999,7 @@ private fun MenuScreen(store: CounterStore) {
                         Switch(item.available, { store.setMenuAvailable(item.id, it) }, colors = switchColors())
                     }
                 }
+            }
             }
         }
         Text("Option groups", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -2225,7 +2243,7 @@ private fun CustomersScreen(store: CounterStore, open: (String) -> Unit) {
         Text(if (query.isBlank()) "${store.members.size} loaded" else "${filtered.size} of ${store.members.size}", color = Muted)
         Field("", query, { query = it }, hint = "Search name or phone", onCard = false)
         if (filtered.isEmpty()) Text(if (store.loading) "Loading members." else if (query.isBlank()) "No members yet." else "No members match.", color = Muted)
-        filtered.forEach { member ->
+        AdaptiveItems(filtered) { member ->
             Row(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).clickable { open(member.id) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(Track), contentAlignment = Alignment.Center) {
                     Text(member.name.trim().take(1).uppercase().ifBlank { "•" }, color = Forest, fontWeight = FontWeight.Bold)
@@ -3341,6 +3359,25 @@ private fun BillingScreen(store: CounterStore) {
 }
 
 @Composable
+private fun <T> AdaptiveItems(items: List<T>, wideColumns: Int = 2, item: @Composable (T) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (wideColumns == 4 && maxWidth >= 920.dp) 4
+            else if (maxWidth >= 650.dp || wideColumns == 4) 2 else 1
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top) {
+                    group.forEach { value ->
+                        Box(Modifier.weight(1f)) { item(value) }
+                    }
+                    repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun Scroll(content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
 }
@@ -3359,6 +3396,46 @@ private fun NavBar(title: String, onBack: () -> Unit, action: String? = null, on
         Text(title, modifier = Modifier.weight(1f).padding(horizontal = 8.dp), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (action == null) Spacer(Modifier.width(36.dp))
         else Text(action, color = Forest, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(enabled = action != "Saving") { onAction() }.padding(horizontal = 4.dp))
+    }
+}
+
+@Composable
+private fun AdaptiveDockScaffold(
+    tab: Int, items: List<Pair<String, ImageVector>>,
+    onSelect: (Int) -> Unit, content: @Composable () -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 840.dp
+        Scaffold(containerColor = Ivory, bottomBar = {
+            if (!wide) Dock(tab, items, onSelect)
+        }) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                if (wide) {
+                    Column(
+                        Modifier.width(116.dp).fillMaxHeight().background(Color.White).padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Mark(40)
+                        Text("LoyaltyTree", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Forest)
+                        items.forEachIndexed { index, item ->
+                            val active = index == tab
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(if (active) Track else Color.Transparent)
+                                    .clickable { onSelect(index) }.padding(vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(item.second, item.first, tint = if (active) Forest else Muted)
+                                Text(item.first, color = if (active) Forest else Muted, fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxHeight()) { content() }
+            }
+        }
     }
 }
 

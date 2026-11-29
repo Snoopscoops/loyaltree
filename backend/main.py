@@ -17936,6 +17936,15 @@ async def owner_update_order_ahead_payment_config(
     return {'success': True, 'payment': payment}
 
 
+try:
+    from .menu_category_routes import register_menu_category_routes
+except ImportError:
+    from menu_category_routes import register_menu_category_routes
+
+register_menu_category_routes(app, db=supabase, require_owner=require_owner_session,
+                              get_business=safe_get_business)
+
+
 @app.get('/api/v1/business/{public_id}/order-ahead/menu')
 async def owner_get_order_ahead_menu(public_id: str, authorization: str = Header(default='')):
     business=_oa_require_owner_business(public_id,authorization,catalog=True)
@@ -18994,10 +19003,14 @@ def _menu_price_counter_items(business, branch_public_id, items):
         for item in _menu_normalize_counter_items(items)
     ]
     priced, subtotal = _oa_price_cart(business, {'public_id': branch_public_id}, requested)
+    # Resolve categories from the server catalog, never from the customer payload.
+    category_by_item = {str(item.get('public_id')): item.get('category_public_id')
+                        for item in _oa_menu_snapshot(business).get('items', [])}
     clean = []
     for req, line in zip(requested, priced):
         clean.append({'line_id': uuid.uuid4().hex, 'item_id': req.item_public_id,
             'item_name': line['item_name'], 'quantity': line['quantity'],
+            'category_public_id': category_by_item.get(str(req.item_public_id)),
             'unit_price': line['unit_price'], 'line_total': line['line_total'],
             'options': [{'public_id': o['option_public_id'], 'name': o['option_name'],
                          'price_delta': o['price_delta']} for o in line['modifiers']]})
@@ -19244,21 +19257,13 @@ async def owner_update_menu_order_status(public_id: str, order_public_id: str, r
                                       result.get('previous_status') or '')
         return {'success': True, 'order': _menu_counter_order_public(saved, staff=True)}
     try:
-        if _menu_has_reward(current_order) and target in ('completed', 'cancelled'):
-            # Staff auth and branch restrictions were checked above. SQL atomically
-            # closes the order and consumes/releases the reward exactly once.
-            saved = _menu_reward_finish(supabase, business_id=business.get('id'),
-                order_public_id=order_public_id, target=target)
-        else:
-            if _menu_has_reward(current_order) and str(current_order.get('status') or '') in ('completed','cancelled'):
-                raise HTTPException(status_code=409, detail='A redeemed or cancelled reward order cannot be reopened.')
-            update_query = (supabase.table('menu_counter_orders').update({'status': target})
-                .eq('public_id', order_public_id)
-                .eq('business_id', business.get('id')))
-            if _menu_has_reward(current_order):
-                # A stale prepare/ready request must not reopen a redeemed order.
-                update_query = update_query.eq('status', current_order.get('status') or 'new')
-            saved = _supabase_first_row(update_query.execute())
+        actor = 'owner' if order_scope.get('role') == 'owner' else f"{order_scope['role']}:{order_scope['staff_id']}"
+        saved = await asyncio.to_thread(lambda: supabase.rpc('menu_staff_legacy_transition', {
+            'p_business_id': business['id'], 'p_branch': current_order.get('branch_public_id'),
+            'p_order_public_id': order_public_id, 'p_target': target, 'p_actor': actor,
+        }).execute().data)
+        if not isinstance(saved, dict) or saved.get('public_id') != order_public_id:
+            raise HTTPException(status_code=503, detail='Could not confirm order status.')
     except HTTPException:
         raise
     except Exception as e:
@@ -52477,6 +52482,12 @@ try:
 except ImportError:
     from menu_order_access import register_menu_order_access_routes
 register_menu_order_access_routes(app, operator=_menu_order_operator)
+try:
+    from .menu_staff_intelligence import register_menu_staff_intelligence
+except ImportError:
+    from menu_staff_intelligence import register_menu_staff_intelligence
+register_menu_staff_intelligence(app, db=supabase, operator=_menu_order_operator)
+
 try:
     from .menu_order_push import register_menu_order_push_routes
 except ImportError:
