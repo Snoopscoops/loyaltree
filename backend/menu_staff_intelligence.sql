@@ -112,7 +112,7 @@ BEGIN
       jsonb_build_object('previous_status',v_previous),jsonb_build_object('status',p_target));
   END IF;
   RETURN public.menu_counter_adjustment_result(v_order,v_previous,true);
-END $;
+END $$;
 
 
 REVOKE ALL ON FUNCTION public.menu_transition_counter_order(bigint,text,text,text,text,text,numeric)
@@ -125,7 +125,7 @@ CREATE OR REPLACE FUNCTION public.menu_staff_activity_read(
   p_business_id bigint,p_branch text,p_since timestamptz
 ) RETURNS TABLE(order_public_id text,order_number text,branch_public_id text,
   operation text,actor text,staff_name text,created_at timestamptz)
-LANGUAGE sql STABLE SET search_path='' AS $
+LANGUAGE sql STABLE SET search_path='' AS $$
   SELECT a.order_public_id,o.order_number::text,o.branch_public_id::text,
     a.operation,a.actor,
     CASE WHEN a.actor='owner' THEN 'Owner' ELSE coalesce(s.name::text,a.actor) END,
@@ -137,7 +137,7 @@ LANGUAGE sql STABLE SET search_path='' AS $
   WHERE a.business_id=p_business_id AND (p_branch IS NULL OR o.branch_public_id=p_branch)
     AND a.created_at>=p_since
   ORDER BY a.created_at DESC,a.request_id DESC LIMIT 200
-$;
+$$;
 REVOKE ALL ON FUNCTION public.menu_staff_activity_read(bigint,text,timestamptz)
   FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.menu_staff_activity_read(bigint,text,timestamptz)
