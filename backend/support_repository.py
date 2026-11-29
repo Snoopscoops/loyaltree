@@ -3,6 +3,7 @@ from uuid import UUID, uuid5, NAMESPACE_URL
 from fastapi import HTTPException
 from .platform_team_repository import TeamRepository
 from .support_intake import merchant_can_read
+from .platform_notifications import emit_event
 from .support_team_policy import queue_access, can_read, can_reply, can_assign, eligible_assignment
 
 class SupportRepository(TeamRepository):
@@ -37,6 +38,8 @@ class SupportRepository(TeamRepository):
         row=cur.fetchone()
         if row:
             cur.execute("UPDATE public.lt_support_tickets SET updated_at=now() WHERE id=%s",(t["id"],))
+            if kind != "bot" and not note:
+                emit_event(cur,business_id=t["business_id"],kind="support_message",target_id=t["id"],dedupe_key="support-message:"+str(row[0]))
         else:
             cur.execute("SELECT id,body,internal_note FROM public.lt_support_messages WHERE ticket_id=%s AND sender_kind=%s AND sender_subject=%s AND client_request_id=%s",(t["id"],kind,subject,rid))
             old=cur.fetchone()
@@ -117,7 +120,9 @@ class SupportRepository(TeamRepository):
                 raise HTTPException(409,"Agent unavailable")
             if str(t["assigned_agent"])!=target:
                 cur.execute("UPDATE public.lt_support_tickets SET assigned_agent=%s,status='in_progress',updated_at=now() WHERE id=%s",(target,tid))
-                cur.execute("INSERT INTO public.lt_support_assignment_events(ticket_id,business_id,performed_by,previous_agent,next_agent) VALUES(%s,%s,%s,%s,%s)",(tid,t["business_id"],member,t["assigned_agent"],target))
+                cur.execute("INSERT INTO public.lt_support_assignment_events(ticket_id,business_id,performed_by,previous_agent,next_agent) VALUES(%s,%s,%s,%s,%s) RETURNING id",(tid,t["business_id"],member,t["assigned_agent"],target))
+                assignment_id=cur.fetchone()[0]
+                emit_event(cur,business_id=t["business_id"],kind="support_assignment",target_id=tid,dedupe_key="support-assignment:"+str(assignment_id))
             return {"status":"assigned"}
 
     @staticmethod
