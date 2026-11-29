@@ -39,6 +39,7 @@ object API {
 
     private fun send(path: String, method: String, token: String?, json: JSONObject?): Pair<Int, Any> {
         val connection = (URL(ROOT + path).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = method
             connectTimeout = 25000
             readTimeout = 25000
