@@ -1011,7 +1011,12 @@ private fun HomeScreen(
             { DashboardMetric("Customers", store.homeCustomerCount, Icons.Default.Group, Modifier.fillMaxWidth()) },
             { DashboardMetric("Rewards today", store.homeRewardsToday, Icons.Default.Star, Modifier.fillMaxWidth(), reward = true) }
         ), wideColumns = 4) { metric -> metric() }
-        Text("Customers and rewards cover the whole business.", color = Muted, fontSize = 12.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Whole business · Manila time", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(enabled = !store.homeMetricsLoading, onClick = { store.refreshHomeMetrics() }) {
+                Text(if (store.homeMetricsLoading) "Updating…" else "Refresh", color = Forest)
+            }
+        }
         if (store.session?.isOwner == true) RowLink("Notification Center", "Business updates and support messages") { openBusinessNotifications() }
         Row(Modifier.fillMaxWidth().clip(Shape).background(Brush.horizontalGradient(listOf(DeepTeal, Forest))).clickable { openAnalytics() }.padding(18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -2004,13 +2009,16 @@ private fun MenuScreen(store: CounterStore) {
             if (store.guestStatus.isNotBlank()) Text(store.guestStatus, color = Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
         if (store.setupStatus.isNotBlank() && sheet is MenuSheet.Closed) Text(store.setupStatus, color = if (store.setupStatus == "Saved.") Forest else Bad, fontWeight = FontWeight.SemiBold)
-        val categories = store.menuRows.map { it.category }.distinct()
-        if (categories.isEmpty()) Text("No items yet.", color = Muted)
+        var menuSearch by remember { mutableStateOf("") }
+        Field("Search menu items", menuSearch, { menuSearch = it }, hint = "Name or category")
+        val filteredMenu = store.menuRows.filter { it.name.contains(menuSearch.trim(), ignoreCase = true) || it.category.contains(menuSearch.trim(), ignoreCase = true) }
+        val categories = filteredMenu.map { it.category }.distinct()
+        if (categories.isEmpty()) Text(if (menuSearch.isBlank()) "No items yet." else "No matching menu items.", color = Muted)
         AdaptiveItems(categories) { category ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(category, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Column(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(horizontal = 14.dp)) {
-                store.menuRows.filter { it.category == category }.forEachIndexed { index, item ->
+                filteredMenu.filter { it.category == category }.forEachIndexed { index, item ->
                     if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).clickable {
@@ -2020,10 +2028,7 @@ private fun MenuScreen(store: CounterStore) {
                             Text(item.name, fontWeight = FontWeight.SemiBold, color = Ink)
                             Text(if (!item.shown) "Hidden · ${item.price}" else if (item.available) item.price else "Sold out · ${item.price}", color = if (item.available && item.shown) Muted else Bad, fontSize = 13.sp)
                         }
-                        Text("›", color = Muted, fontSize = 22.sp, modifier = Modifier.clickable {
-                            store.setupStatus = ""
-                            sheet = MenuSheet.Edit(item.id)
-                        }.padding(horizontal = 8.dp))
+                        TextButton(onClick = { store.setupStatus = ""; sheet = MenuSheet.Edit(item.id) }) { Text("Edit", color = Forest) }
                         Switch(item.available, { store.setMenuAvailable(item.id, it) }, colors = switchColors())
                     }
                 }

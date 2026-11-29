@@ -223,6 +223,9 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
         private set
     var homeRewardsToday by mutableStateOf("—")
         private set
+    var homeMetricsLoading by mutableStateOf(false)
+        private set
+    private var homeMetricsGeneration = 0
     var cardName by mutableStateOf("Loyalty card")
     var stampGoal by mutableStateOf(8)
     var rewardName by mutableStateOf("Free reward")
@@ -400,6 +403,8 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
         analytics = emptyList()
         homeCustomerCount = "—"
         homeRewardsToday = "—"
+        homeMetricsLoading = false
+        homeMetricsGeneration++
         memberCount = "0"
         todayRewards = "0"
         todayStamps = "0"
@@ -419,15 +424,12 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
             return
         }
         startOrderWatch()
+        refreshHomeMetrics()
         viewModelScope.launch {
             loading = true
             status = ""
-            val stats = io { API.get("/api/v1/business/${current.slug}/stats?program_id=all", current.token) }
+            val stats = io { API.get("/api/v1/business/${current.slug}/stats", current.token) }
             if (session != current) return@launch
-            val statsBody = stats?.second as? JSONObject
-            homeCustomerCount = if (stats != null && stats.first in 200..299 && statsBody != null && statsBody.optBoolean("customer_count_available"))
-                API.plain(statsBody.opt("total_customers")) ?: "—" else "—"
-            loadHomeRewards(current)
             val people = io { API.get("/api/v1/business/${current.slug}/customers", current.token) }
             val board = io { API.get("/api/v1/business/${current.slug}/geofence", current.token) }
             if (stats == null || people == null) {
@@ -596,14 +598,25 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
         loadOrders()
     }
 
-    private fun loadHomeRewards(current: OwnerSession) {
+    fun refreshHomeMetrics() {
+        val current = session?.takeIf { it.isOwner } ?: return
+        val generation = ++homeMetricsGeneration
+        homeMetricsLoading = true
         viewModelScope.launch {
-            val result = io { API.get("/api/v1/business/${current.slug}/analytics?range=7d&program_id=all", current.token) }
-            if (session != current) return@launch
+            val result = io { API.get("/api/v1/business/${current.slug}/home-metrics", current.token) }
+            if (session != current || generation != homeMetricsGeneration) return@launch
             val data = result?.second as? JSONObject
-            val value = data?.optJSONObject("today_summary")?.opt("rewards")
-            // The dedicated Manila-day field is preferred. Never treat absent or UTC-bucketed data as a Manila-day zero.
-            homeRewardsToday = if (result != null && result.first in 200..299 && value is Number) API.plain(value) ?: "—" else "—"
+            val localDay = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Manila")).toString()
+            val valid = result != null && result.first in 200..299 && data != null &&
+                data.optString("timezone") == "Asia/Manila" && data.optString("date") == localDay
+            fun metric(key: String): String {
+                if (!valid) return "—"
+                val value = data?.opt(key)
+                return if (value is Number && value.toLong() >= 0) API.plain(value) ?: "—" else "—"
+            }
+            homeCustomerCount = metric("customer_count")
+            homeRewardsToday = metric("rewards_today")
+            homeMetricsLoading = false
         }
     }
 
@@ -1151,7 +1164,7 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
                 redeemPending = null
                 scanBusy = false
                 loadScanCustomer(customer.id, "Reward redeemed for ${customer.name}.")
-                loadHomeRewards(current)
+                refreshHomeMetrics()
                 return@launch
             }
             scanBusy = false

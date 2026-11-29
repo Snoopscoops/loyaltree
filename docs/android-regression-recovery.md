@@ -2,7 +2,7 @@
 
 Build from commit containing this patch using existing working Gradle scaffold and original resources. No production promotion before compiling and acceptance.
 
-- Home customer metric uses successful stats data independently of revenue analytics. Rewards today requires exact Manila-day server metric; unavailable is shown as —, never zero or UTC bucket.
+- Home customer metric uses successful stats data independently of revenue analytics. Rewards today uses the owner-scoped /home-metrics endpoint with exact Manila-day recorded redemption counts; unavailable is shown as —, never a fabricated zero or UTC bucket.
 - Restore Home POI entry; direct customer, product, staff and business reports; separate Support Chat, Recaps, Help Center and Notification Center navigation. Disabled services remain explicit; no bypass of feature flags or employee authentication.
 - Menu category rewards scoped to owner and existing program eligibility API. Stock +/- edits a draft opening quantity, not committed stock; save is explicit, preserve reservations and consumed quantities. Shared and variant pools remain independent.
 - Preserve original logo asset, remove circular clipping; check launcher on-device before release.

@@ -763,6 +763,37 @@ def _branch_name(db, business_id, branch, rows):
     return str((found[0].get('name') if found else '') or 'Branch')
 
 
+def owner_home_metrics(db, business_id, *, now=None):
+    """Independent exact counts, with a Manila-local day and no analytics plan dependency.
+
+    Rewards are recorded redemption_events, not outstanding unclaimed rewards.
+    A failed count stays unavailable; a confirmed count of zero stays zero.
+    """
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        raise ValueError("Timezone-aware clock required")
+    day = now.astimezone(MANILA).date()
+    start, end = manila_day_bounds(day)
+
+    def exact_count(table, *, today=False):
+        try:
+            query = db.table(table).select("id", count="exact", head=True).eq("business_id", business_id)
+            if today:
+                query = query.gte("created_at", start.isoformat()).lt("created_at", end.isoformat())
+            count = getattr(query.execute(), "count", None)
+            return count if type(count) is int and count >= 0 else None
+        except Exception:
+            return None
+
+    customers = exact_count("customers")
+    rewards = exact_count("redemption_events", today=True)
+    return {
+        "date": day.isoformat(), "timezone": "Asia/Manila",
+        "customer_count": customers, "rewards_today": rewards,
+        "partial": customers is None or rewards is None,
+    }
+
+
 def register_menu_order_insight_routes(app, *, db, get_business, require_owner, friendly_error=str, operator=None):
     def business_for(public_id, authorization):
         require_owner(public_id, authorization)
@@ -783,6 +814,12 @@ def register_menu_order_insight_routes(app, *, db, get_business, require_owner, 
             return business_for(public_id, authorization), str(branch or '').strip(), None
         business, scope = operator(public_id, authorization, allow=allow)
         return business, scoped_branch(scope, branch), scope
+
+    @app.get('/api/v1/business/{public_id}/home-metrics')
+    def business_home_metrics(public_id: str, response: Response, authorization: str = Header(default='')):
+        business = business_for(public_id, authorization)
+        response.headers["Cache-Control"] = "no-store"
+        return owner_home_metrics(db, business['id'])
 
     @app.get('/api/v1/business/{public_id}/menu-orders/summary')
     def menu_orders_summary(public_id: str, date: str = '', branch: str = '', period: str = '', authorization: str = Header(default='')):
