@@ -193,3 +193,62 @@ def register_menu_staff_intelligence(app, *, db, operator):
         if not isinstance(result, dict) or not isinstance(result.get("shifts"), list):
             raise HTTPException(503, "Shift report is temporarily unavailable.")
         return result
+
+
+    @app.post("/api/v1/business/{public_id}/staff-shifts/{shift_id}/correction")
+    def correct_shift(public_id: str, shift_id: str, payload: dict,
+                      authorization: str = Header(default="")):
+        from uuid import UUID
+        business, _ = operator(public_id, authorization, allow=("owner",))
+        try:
+            shift_id = str(UUID(shift_id))
+            def timestamp(key, nullable=False):
+                value = payload[key]
+                if nullable and value is None:
+                    return None
+                if not isinstance(value, str) or len(value) > 64:
+                    raise ValueError()
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    raise ValueError()
+                return parsed.isoformat()
+            params = {"p_business_id": business["id"], "p_shift_id": shift_id,
+                      "p_expected_in": timestamp("expected_in"),
+                      "p_expected_out": timestamp("expected_out", True),
+                      "p_new_in": timestamp("new_in"), "p_new_out": timestamp("new_out")}
+            reason = payload.get("reason")
+            if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+                raise ValueError()
+            params["p_reason"] = reason.strip()
+        except (KeyError, ValueError, TypeError, OverflowError):
+            raise HTTPException(400, "Provide valid timezone-aware timestamps and a correction reason.")
+        try:
+            result = db.rpc("menu_staff_shift_correct", params).execute().data
+        except Exception as exc:
+            code = getattr(exc, "code", "")
+            if code == "23514":
+                raise HTTPException(409, "Shift changed or overlaps another shift. Refresh and review.") from exc
+            if code == "22023":
+                raise HTTPException(400, "Invalid attendance correction.") from exc
+            if code == "P0002":
+                raise HTTPException(404, "Shift not found.") from exc
+            raise HTTPException(503, "Correction could not be confirmed.") from exc
+        if not isinstance(result, dict) or not result.get("correction_id"):
+            raise HTTPException(503, "Correction could not be confirmed.")
+        return result
+
+    @app.get("/api/v1/business/{public_id}/staff-shifts/{shift_id}/corrections")
+    def shift_corrections(public_id: str, shift_id: str, authorization: str = Header(default="")):
+        from uuid import UUID
+        business, _ = operator(public_id, authorization, allow=("owner",))
+        try:
+            shift_id = str(UUID(shift_id))
+        except ValueError:
+            raise HTTPException(400, "Invalid shift ID.")
+        try:
+            rows = db.table("menu_staff_shift_corrections").select("*").eq(
+                "business_id", business["id"]).eq("shift_id", shift_id).order(
+                "recorded_at", desc=True).limit(201).execute().data or []
+        except Exception as exc:
+            raise HTTPException(503, "Correction history is unavailable.") from exc
+        return {"corrections": rows[:200], "truncated": len(rows) > 200}
