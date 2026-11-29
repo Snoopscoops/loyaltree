@@ -132,5 +132,22 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.menu_staff_shift_correct(bigint,uuid,timestamptz,timestamptz,timestamptz,timestamptz,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.menu_staff_shift_correct(bigint,uuid,timestamptz,timestamptz,timestamptz,timestamptz,text) TO service_role;
+-- Keep the recent timeline bounded separately from the analytical sample.
+CREATE OR REPLACE FUNCTION public.menu_staff_activity_report_sample(
+ p_business_id bigint,p_branch text,p_since timestamptz
+) RETURNS TABLE(order_public_id text,order_number text,branch_public_id text,
+ operation text,actor text,staff_name text,created_at timestamptz)
+LANGUAGE sql STABLE SET search_path='' AS $$
+ SELECT a.order_public_id,o.order_number::text,o.branch_public_id::text,
+ a.operation,a.actor,CASE WHEN a.actor='owner' THEN 'Owner' ELSE coalesce(s.name::text,a.actor) END,a.created_at
+ FROM public.menu_counter_order_adjustments a
+ JOIN public.menu_counter_orders o ON o.business_id=a.business_id AND o.public_id=a.order_public_id
+ LEFT JOIN public.staff s ON s.business_id=a.business_id AND s.id::text=split_part(a.actor,':',2)
+ WHERE a.business_id=p_business_id AND (p_branch IS NULL OR o.branch_public_id=p_branch)
+ AND a.created_at>=p_since
+ ORDER BY a.created_at DESC,a.request_id DESC LIMIT 5001;
+$$;
+REVOKE ALL ON FUNCTION public.menu_staff_activity_report_sample(bigint,text,timestamptz) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.menu_staff_activity_report_sample(bigint,text,timestamptz) TO service_role;
 NOTIFY pgrst,'reload schema';
 COMMIT;
