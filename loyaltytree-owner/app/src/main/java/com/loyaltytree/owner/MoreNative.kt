@@ -321,8 +321,19 @@ private fun LoyaltyNativeScreen(session: OwnerSession, openCard: () -> Unit) {
     NativeScroll {
         Spacer(Modifier.height(6.dp))
         NativeLoad(session, "programs", inset = false) { raw, _ ->
-            if (raw is JSONObject) StitchLoyalty(raw, openCard)
-            else Text("Loyalty program data is unavailable.", color = MoreMuted)
+            if (raw is JSONObject) {
+                StitchLoyalty(raw, openCard)
+                if (session.isOwner) {
+                    raw.optJSONArray("programs")?.toObjects().orEmpty().forEach { program ->
+                        val id = program.optString("public_id")
+                        if (id.isNotBlank()) {
+                            androidx.compose.runtime.key(id) {
+                                MenuEarningNative(session, id, program.optString("name", program.optString("card_name", "Loyalty program")))
+                            }
+                        }
+                    }
+                }
+            } else Text("Loyalty program data is unavailable.", color = MoreMuted)
         }
     }
 }
@@ -575,6 +586,80 @@ internal fun StaffIntelligenceContent(session: OwnerSession) {
                         Text("$action · Order #${event.optString("order_number")} · $time", color = MoreMuted, fontSize = 12.sp)
                     }
                     if (events.isEmpty()) Text("No recorded actions in this period.", color = MoreMuted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuEarningNative(session: OwnerSession, programId: String, name: String) {
+    if (!session.isOwner) return
+    val encodedId = java.net.URLEncoder.encode(programId, "UTF-8")
+    val path = "programs/$encodedId/menu-earning"
+    val scope = rememberCoroutineScope()
+    var expanded by remember(session.slug, programId) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        MorePanel {
+            StitchSectionTitle("Menu reward eligibility", name)
+            MoreAction(if (expanded) "Close settings" else "Configure eligible categories") { expanded = !expanded }
+            if (expanded) NativeLoad(session, path, inset = false) { raw, refresh ->
+                val data = raw as? JSONObject
+                if (data == null || !data.has("category_ids")) {
+                    Text("Earning settings are unavailable.", color = MoreMuted)
+                } else {
+                    val initial = data.optJSONArray("category_ids")
+                    var all by remember(data) { mutableStateOf(data.isNull("category_ids")) }
+                    var selected by remember(data) {
+                        mutableStateOf((0 until (initial?.length() ?: 0)).mapNotNull { initial?.optString(it)?.takeIf(String::isNotBlank) }.toSet())
+                    }
+                    var saving by remember(data) { mutableStateOf(false) }
+                    var message by remember(data) { mutableStateOf("") }
+                    val categories = data.optJSONArray("categories")?.toObjects().orEmpty()
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(selected = all, onClick = { all = true }, enabled = !saving)
+                        Text("All categories")
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(selected = !all, onClick = { all = false }, enabled = !saving)
+                        Text("Selected categories only")
+                    }
+                    if (!all) {
+                        categories.forEach { category ->
+                            val id = category.optString("public_id")
+                            if (id.isNotBlank()) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(checked = id in selected, enabled = !saving,
+                                    onCheckedChange = { checked -> selected = if (checked) selected + id else selected - id })
+                                Text(category.optString("name"))
+                            }
+                        }
+                        if (selected.isEmpty()) Text("No menu purchases will earn automatic points or stamps.", color = MoreMuted, fontSize = 12.sp)
+                    }
+                    MoreAction(if (saving) "Saving…" else "Save earning settings", enabled = !saving) {
+                        val validIds = categories.map { it.optString("public_id") }.toSet()
+                        if (!all && !validIds.containsAll(selected)) {
+                            message = "A selected category is no longer available. Switch to all categories or refresh."
+                        } else {
+                            val value: Any = if (all) JSONObject.NULL else JSONArray(selected.sorted())
+                            val body = JSONObject().put("category_ids", value)
+                            saving = true
+                            message = ""
+                            scope.launch {
+                                val result = ownerWrite(session, "PUT", path, body)
+                                message = apiError(result, "Could not save earning settings.")
+                                if (message.isEmpty()) {
+                                    val saved = result?.second as? JSONObject
+                                    val ids = saved?.optJSONArray("category_ids")
+                                    val confirmed = if (all) saved?.has("category_ids") == true && saved.isNull("category_ids")
+                                        else ids != null && (0 until ids.length()).map { ids.optString(it) }.toSet() == selected
+                                    message = if (confirmed) "Earning settings saved." else "Save could not be confirmed. Refresh settings."
+                                }
+                                saving = false
+                            }
+                        }
+                    }
+                    MoreAction("Refresh settings", enabled = !saving, action = refresh)
+                    if (message.isNotBlank()) Text(message, color = MoreInk, fontSize = 13.sp)
                 }
             }
         }
