@@ -23,7 +23,7 @@ class TeamRepository:
                 raise HTTPException(403,"Team operation denied") from None
             if code in ("23505",):
                 raise HTTPException(409,"Team record already exists") from None
-            if code in ("22023","22P02"):
+            if isinstance(exc, ValueError) or code in ("22023","22P02"):
                 raise HTTPException(400,"Invalid team request") from None
             if code == "P0002":
                 raise HTTPException(404,"Team record not found") from None
