@@ -20,3 +20,34 @@ jobs:
         run: python3 -m pip install pytest==8.3.5
       - name: Run isolated support and permission tests
         run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py
+  postgres-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql
+      - name: Initialize isolated database
+        run: |
+          set -euo pipefail
+          PG_BIN="$(pg_config --bindir)"
+          mkdir -p "$RUNNER_TEMP/support-pg-data" "$RUNNER_TEMP/support-pg-socket"
+          "$PG_BIN/initdb" -D "$RUNNER_TEMP/support-pg-data" -A trust
+          "$PG_BIN/pg_ctl" -D "$RUNNER_TEMP/support-pg-data" -l "$RUNNER_TEMP/support-pg.log" -o "-k $RUNNER_TEMP/support-pg-socket -p 55433 -c listen_addresses=''" -w start
+          psql -h "$RUNNER_TEMP/support-pg-socket" -p 55433 -d postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS; CREATE TABLE public.businesses(id integer PRIMARY KEY);'
+      - name: Apply draft schemas and run team lifecycle tests
+        run: |
+          set -euo pipefail
+          for f in backend/platform_team.sql backend/platform_team_transactions.sql backend/platform_team_membership.sql backend/support_center.sql backend/tests/platform_team_transactions_test.sql; do
+            psql -h "$RUNNER_TEMP/support-pg-socket" -p 55433 -d postgres -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Stop disposable database
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/support-pg-data/postmaster.pid"; then
+            "$(pg_config --bindir)/pg_ctl" -D "$RUNNER_TEMP/support-pg-data" -m fast -w stop
+          fi
