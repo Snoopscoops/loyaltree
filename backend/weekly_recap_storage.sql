@@ -4,7 +4,7 @@ CREATE TABLE public.lt_weekly_recaps (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  business_id integer NOT NULL REFERENCES public.businesses(id),
  branch_key text NOT NULL DEFAULT '',
- week_start date NOT NULL CHECK (extract(isodow from week_start)=1),
+ week_start date NOT NULL CHECK (extract(isodow from week_start)=6),
  version integer NOT NULL DEFAULT 1 CHECK(version>0),
  report jsonb NOT NULL CHECK(jsonb_typeof(report)='object'),
  published_at timestamptz NOT NULL DEFAULT now(),
