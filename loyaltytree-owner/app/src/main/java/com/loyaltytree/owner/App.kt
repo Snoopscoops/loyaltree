@@ -511,6 +511,7 @@ private fun StaffMeScreen(store: CounterStore) {
             }
             Text("Menu, customers, billing and settings stay with the owner.", color = Muted, fontSize = 12.sp)
         }
+        if (current.role == "manager") StaffIntelligenceContent(current)
         AlertSettings(store)
         Text("You stay signed in for 12 hours, then sign in again with your PIN.", color = Muted, fontSize = 12.sp)
         Secondary("Log out") { store.signOut() }
