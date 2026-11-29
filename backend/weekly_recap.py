@@ -11,8 +11,8 @@ MANILA=ZoneInfo("Asia/Manila")
 def previous_week(now):
     if now.tzinfo is None: raise ValueError("Timezone required")
     local=now.astimezone(MANILA)
-    monday=local.date()-timedelta(days=local.weekday())
-    end=datetime.combine(monday,time.min,MANILA)
+    saturday=local.date()-timedelta(days=(local.weekday()-5)%7)
+    end=datetime.combine(saturday,time.min,MANILA)
     return end-timedelta(days=7),end
 
 def comparison(current, previous):

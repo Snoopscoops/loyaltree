@@ -17,8 +17,8 @@ def source(business,branch,start,end):
 
 def test_schedule_and_retry():
     p=Publisher()
-    before=datetime(2026,11,29,23,59,tzinfo=timezone.utc)
-    after=datetime(2026,11,30,0,0,tzinfo=timezone.utc)
+    before=datetime(2026,11,27,23,59,tzinfo=timezone.utc)
+    after=datetime(2026,11,28,0,0,tzinfo=timezone.utc)
     assert generate_batch(now=before,scopes=[(1,"")],source=source,publisher=p)==[]
     assert generate_batch(now=after,scopes=[(1,"")],source=source,publisher=p)[0]["status"]=="published"
     assert generate_batch(now=after,scopes=[(1,"")],source=source,publisher=p)[0]["status"]=="already_published"
