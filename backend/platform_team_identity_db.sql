@@ -1,4 +1,5 @@
--- Apply ONLY to the separately approved team identity project, never merchant DB.
+-- Approved shared production identity deployment. Private schema only.
+-- Does not enable sign-in or create auth users. Separate restricted DB login required.
 BEGIN;
 CREATE SCHEMA IF NOT EXISTS lt_team_identity;
 REVOKE ALL ON SCHEMA lt_team_identity FROM PUBLIC,anon,authenticated,service_role;
