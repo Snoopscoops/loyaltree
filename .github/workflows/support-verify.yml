@@ -1,0 +1,22 @@
+name: Support and team isolated verification
+on:
+  push:
+    branches: [feature/support-weekly-recaps]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  policy-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Syntax verification
+        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py
+      - name: Install pytest
+        run: python3 -m pip install pytest==8.3.5
+      - name: Run isolated support and permission tests
+        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py
