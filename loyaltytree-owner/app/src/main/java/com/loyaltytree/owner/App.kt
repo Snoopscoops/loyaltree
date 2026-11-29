@@ -156,6 +156,7 @@ private sealed class Page {
     data object Billing : Page()
     data object Payments : Page()
     data object BusinessTools : Page()
+    data object BusinessNotifications : Page()
     data object Points : Page()
     data object Cashiers : Page()
     data object Stamp : Page()
@@ -754,6 +755,23 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
         }
     }
     OrderAlertHooks(store)
+    val activity = LocalContext.current.findActivity()
+    fun openBusinessNotice(intent:Intent?) {
+        val session = store.session ?: return
+        if (session.isOwner && intent?.getStringExtra(OrderAlerts.EXTRA_OPEN) == BusinessPushAlerts.OPEN &&
+            intent.getStringExtra(BusinessPushAlerts.BUSINESS) == session.slug) {
+            intent.removeExtra(OrderAlerts.EXTRA_OPEN)
+            intent.removeExtra(BusinessPushAlerts.BUSINESS)
+            onOpeningFinished()
+            page = Page.BusinessNotifications
+        }
+    }
+    LaunchedEffect(activity,store.session?.slug) { openBusinessNotice(activity?.intent) }
+    DisposableEffect(activity,store.session?.slug) {
+        val listener = androidx.core.util.Consumer<Intent> { openBusinessNotice(it) }
+        activity?.addOnNewIntentListener(listener)
+        onDispose { activity?.removeOnNewIntentListener(listener) }
+    }
     BackHandler(page !is Page.None) { page = Page.None }
     val saving = page is Page.Guest || page is Page.Billboard || page is Page.Card
     AdaptiveDockScaffold(tab, OwnerDock, onSelect = {
@@ -810,6 +828,7 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
                     Page.Billing -> BillingScreen(store)
                     Page.Payments -> if (store.session?.isOwner == true) PaymentsPreviewScreen(store) else Scroll { Text("Owner access required.", color = Bad) }
                     Page.BusinessTools -> MerchantBusinessToolsNative(store.session)
+                    Page.BusinessNotifications -> MerchantBusinessToolsNative(store.session,initialScreen="notification_center")
                     Page.Points -> PointsScreen()
                     Page.Cashiers -> CashiersScreen(store)
                     Page.Stamp -> StampScreen(store)
@@ -841,6 +860,7 @@ private fun pageTitle(page: Page, store: CounterStore): String = when (page) {
     Page.Billing -> "Billing"
     Page.Payments -> "Payments"
     Page.BusinessTools -> "Business Tools"
+    Page.BusinessNotifications -> "Notifications"
     Page.Points -> "LT Points"
     Page.Cashiers -> "Cashiers"
     Page.Stamp -> if (store.cardType == "points") "Add points" else "Add a stamp"
