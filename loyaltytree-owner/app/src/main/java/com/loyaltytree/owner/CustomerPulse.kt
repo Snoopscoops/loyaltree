@@ -32,7 +32,7 @@ import java.util.Locale
 
 /** Purchase-only Customer Pulse. Every figure comes from owner-authenticated API data. */
 @Composable
-internal fun CustomerPulseNativeScreen(session: OwnerSession) {
+internal fun CustomerPulseNativeScreen(session: OwnerSession, productOnly: Boolean = false) {
     var days by remember { mutableIntStateOf(30) }
     var productId by remember { mutableStateOf("") }
     var weekday by remember { mutableIntStateOf(-1) }
@@ -61,7 +61,7 @@ internal fun CustomerPulseNativeScreen(session: OwnerSession) {
     }
 
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        StitchHeading("Business intelligence", "Customer Pulse", "Real purchases · Philippine time (PHT)")
+        StitchHeading("Point of Intelligence", if (productOnly) "Product Intelligence" else "Customer Intelligence", "Real purchases · Philippine time (PHT)")
         StitchChoices(listOf("7 days", "30 days", "90 days"), "$days days") { option ->
             days = option.substringBefore(' ').toIntOrNull() ?: 30
         }
@@ -82,7 +82,7 @@ internal fun CustomerPulseNativeScreen(session: OwnerSession) {
                 StitchStat("Per order", php(summary, "average_order_value"), "Average order value", Modifier.weight(1f))
                 StitchStat("Per linked buyer", php(summary, "average_per_linked_buyer"), "Known card holders only", Modifier.weight(1f))
             }
-            StitchSurface {
+            if (!productOnly) StitchSurface {
                 StitchSectionTitle("Spending per guest & table", "Don't confuse orders, people, and table visits")
                 PulseValue("Average per guest", php(summary, "average_per_guest"), "Needs guest count per order")
                 PulseValue("Average per table visit", php(summary, "average_per_table_visit"), "Needs a seating/session ID")
@@ -151,7 +151,7 @@ internal fun CustomerPulseNativeScreen(session: OwnerSession) {
                 }
             }
             val audience = report.optJSONObject("audience") ?: JSONObject()
-            StitchSurface {
+            if (!productOnly) StitchSurface {
                 StitchSectionTitle("Product audience", "Age, gender and occupation of loyalty-linked buyers")
                 if (!audience.optBoolean("available")) {
                     Text("Not enough different linked buyers in this selection to show demographics safely.",
