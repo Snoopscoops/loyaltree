@@ -47,6 +47,7 @@ internal enum class MoreTool(val title: String) {
     Dashboard("Customer Dashboard"),
     Pulse("Customer Pulse"),
     Team("Team & branches"),
+    StaffIntelligence("Staff Intelligence"),
     Crm("Customer CRM"),
     Loyalty("Loyalty programs"),
     Satisfaction("Satisfaction"),
@@ -76,6 +77,7 @@ internal fun NativeMoreScreen(
         MoreTool.Dashboard -> CustomerFacingEditorScreen(openCustomerEditor)
         MoreTool.Pulse -> NativeScroll { CustomerPulseNativeScreen(session) }
         MoreTool.Team -> TeamNativeScreen(session, openCashiers)
+        MoreTool.StaffIntelligence -> StaffIntelligenceNative(session)
         MoreTool.Crm -> CrmNativeScreen(session, openCustomer)
         MoreTool.Loyalty -> LoyaltyNativeScreen(session, openCard)
         MoreTool.Satisfaction -> SatisfactionNativeScreen(session)
@@ -498,6 +500,81 @@ private fun ReferralsNativeScreen(session: OwnerSession) {
                     Text(row.optString("name", "Business"), color = MoreInk, fontWeight = FontWeight.Bold)
                     MoreRow("Status", row.optString("status"))
                     MoreRow("Paid", if (row.optBoolean("paid")) "Yes" else "Not yet")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StaffIntelligenceNative(session: OwnerSession) {
+    if (!session.canReport) return
+    NativeScroll { StaffIntelligenceContent(session) }
+}
+
+@Composable
+internal fun StaffIntelligenceContent(session: OwnerSession) {
+    if (!session.canReport) return
+    var days by remember(session.slug) { mutableIntStateOf(7) }
+    val branch = java.net.URLEncoder.encode(session.branchId, "UTF-8")
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        StitchHeading("Operations & team", "Staff Intelligence", "Recorded order activity · Philippine time")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(7, 30, 90).forEach { period ->
+                Button(onClick = { days = period }, enabled = days != period) { Text("${period}d") }
+            }
+        }
+        NativeLoad(session, "menu-orders/staff-intelligence?days=$days&branch=$branch", inset = false) { raw, refresh ->
+            val data = raw as? JSONObject
+            if (data == null) {
+                Text("Staff activity is unavailable.", color = MoreMuted)
+            } else {
+                val metrics = data.optJSONObject("metrics") ?: JSONObject()
+                val events = data.optJSONArray("events")?.toObjects().orEmpty()
+                val accounts = metrics.optJSONArray("accounts")?.toObjects().orEmpty()
+                MorePanel {
+                    StitchSectionTitle("Recorded activity", "Latest retrieved records")
+                    MoreRow("Actions", events.size.toString())
+                    MoreRow("Active accounts", accounts.size.toString())
+                    MoreRow("Completions", data.optJSONObject("recent_action_counts")?.optInt("completed")?.toString() ?: "0")
+                    listOf("preparation" to "Average preparation", "completion" to "Average completion").forEach { (key, label) ->
+                        val metric = metrics.optJSONObject(key)
+                        val seconds = metric?.optDouble("average_seconds") ?: Double.NaN
+                        MoreRow(label, if (seconds.isFinite()) String.format(java.util.Locale.US, "%.1f min · %d orders", seconds / 60, metric?.optInt("sample_size") ?: 0) else "Unavailable")
+                    }
+                    Text("Durations measure order workflows, not individual staff speed.", color = MoreMuted, fontSize = 12.sp)
+                    if (data.optBoolean("truncated")) Text("Latest 200 actions only.", color = MoreMuted, fontSize = 12.sp)
+                    MoreAction("Refresh", action = refresh)
+                }
+                MorePanel {
+                    StitchSectionTitle("Activity by account", "Authenticated operators")
+                    accounts.forEach { account ->
+                        MoreRow(account.optString("name"), "${account.optInt("actions")} actions · ${account.optInt("completed")} completed")
+                    }
+                    if (accounts.isEmpty()) Text("No recorded staff activity.", color = MoreMuted)
+                }
+                MorePanel {
+                    StitchSectionTitle("Activity timeline", "Latest recorded actions")
+                    events.forEach { event ->
+                        val action = when (event.optString("operation")) {
+                            "preparing" -> "Accepted / preparing"
+                            "ready" -> "Order ready"
+                            "completed" -> "Order completed"
+                            "paid" -> "Payment confirmed"
+                            "cancelled" -> "Order cancelled"
+                            "void" -> "Item voided"
+                            "add" -> "Items added"
+                            else -> event.optString("operation")
+                        }
+                        val time = runCatching {
+                            java.time.OffsetDateTime.parse(event.optString("created_at"))
+                                .atZoneSameInstant(java.time.ZoneId.of("Asia/Manila"))
+                                .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a", java.util.Locale.US))
+                        }.getOrDefault("Time unavailable")
+                        Text(event.optString("staff_name") + " · " + event.optString("actor").substringBefore(':'), color = MoreInk, fontWeight = FontWeight.Bold)
+                        Text("$action · Order #${event.optString("order_number")} · $time", color = MoreMuted, fontSize = 12.sp)
+                    }
+                    if (events.isEmpty()) Text("No recorded actions in this period.", color = MoreMuted)
                 }
             }
         }
