@@ -46,6 +46,14 @@ class TeamRepository:
         with self.transaction() as cur:
             return self._principal(cur,subject)[1]
 
+    def current_member(self,subject):
+        with self.transaction() as cur:
+            self._lock(cur)
+            member,p=self._principal(cur,subject)
+            if p is None or not p.active or not p.roles:
+                raise HTTPException(403,"Team membership unavailable")
+            return {"id":str(member),"roles":sorted(p.roles),"active":True}
+
     def list_members(self,subject):
         with self.transaction() as cur:
             self._lock(cur)
