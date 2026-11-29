@@ -68,16 +68,38 @@ def register_category_earning_routes(app, *, db, owner_business):
             rows = (db.table("menu_category_earning_rules").select("stamps,points")
                     .eq("business_id", business["id"]).limit(1).execute().data or [])
             default = {"mode": "all", "category_ids": []}
+            import os
             return {"rules": rows[0] if rows else {"stamps": default, "points": default},
-                    "categories": categories(business["id"])}
+                    "categories": categories(business["id"]),
+                    "configuration_enabled": os.getenv("MENU_CATEGORY_EARNING_ENABLED", "").strip().lower() == "true"}
         except Exception as exc:
             raise HTTPException(503, "Category earning settings unavailable") from exc
 
     @app.put("/api/v1/business/{public_id}/menu-category-earning")
     def write_rules(public_id: str, payload: dict = Body(...), authorization: str = Header(default="")):
         business = owner_business(public_id, authorization)
-        # Do not expose active rule writes before the settlement engine is wired.
-        raise HTTPException(503, "Category earning configuration is not enabled yet")
+        # Explicit release gate: leave off until both migrations and end-to-end
+        # settlement tests are verified. Reads do not require this flag.
+        import os
+        from datetime import datetime, timezone
+        if os.getenv("MENU_CATEGORY_EARNING_ENABLED", "").strip().lower() != "true":
+            raise HTTPException(503, "Category earning configuration is not enabled yet")
+        if set(payload) != {"stamps", "points"}:
+            raise HTTPException(422, "Both stamp and point rules are required")
+        try:
+            known = [c["public_id"] for c in categories(business["id"])]
+            rules = {k: normalize_rule(payload[k], known) for k in ("stamps", "points")}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(503, "Could not validate categories") from exc
+        try:
+            row = {"business_id": business["id"], **rules,
+                   "updated_at": datetime.now(timezone.utc).isoformat()}
+            db.table("menu_category_earning_rules").upsert(row, on_conflict="business_id").execute()
+            return {"rules": rules}
+        except Exception as exc:
+            raise HTTPException(503, "Could not save earning rules") from exc
 
 
 def settled_earning_amounts(order, total, *, points_on, stamps_on):
