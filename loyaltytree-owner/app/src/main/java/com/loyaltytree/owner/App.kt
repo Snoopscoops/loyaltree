@@ -952,14 +952,12 @@ private fun HomeScreen(
             Text(store.session?.businessName ?: "Your business", color = DeepTeal, fontWeight = FontWeight.Black, fontSize = 30.sp, lineHeight = 34.sp)
             Text("Build loyalty. Simplify operations.", color = Muted, fontSize = 14.sp)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DashboardMetric("Confirmed cash today", store.daySummary?.settlement?.firstOrNull { it.id == "cash_confirmed" }?.detail?.substringAfter(" · ", "—") ?: "—", Icons.Default.Payments, Modifier.weight(1f))
-            DashboardMetric("Active bills", if (store.loading || store.ordersNote.isNotBlank()) "—" else bills.count { it.active }.toString(), Icons.Default.ShoppingBag, Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DashboardMetric("Customers", if (metricReady) store.memberCount else "—", Icons.Default.Group, Modifier.weight(1f))
-            DashboardMetric("Rewards today", if (metricReady) store.todayRewards else "—", Icons.Default.Star, Modifier.weight(1f), reward = true)
-        }
+        AdaptiveItems(listOf<@Composable () -> Unit>(
+            { DashboardMetric("Confirmed cash today", store.daySummary?.settlement?.firstOrNull { it.id == "cash_confirmed" }?.detail?.substringAfter(" · ", "—") ?: "—", Icons.Default.Payments, Modifier.fillMaxWidth()) },
+            { DashboardMetric("Active bills", if (store.loading || store.ordersNote.isNotBlank()) "—" else bills.count { it.active }.toString(), Icons.Default.ShoppingBag, Modifier.fillMaxWidth()) },
+            { DashboardMetric("Customers", if (metricReady) store.memberCount else "—", Icons.Default.Group, Modifier.fillMaxWidth()) },
+            { DashboardMetric("Rewards today", if (metricReady) store.todayRewards else "—", Icons.Default.Star, Modifier.fillMaxWidth(), reward = true) }
+        ), wideColumns = 4) { metric -> metric() }
         Text("Customers and rewards cover the whole business.", color = Muted, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth().clip(Shape).background(Brush.horizontalGradient(listOf(DeepTeal, Forest))).clickable { openAnalytics() }.padding(18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1980,7 +1978,8 @@ private fun MenuScreen(store: CounterStore) {
         if (store.setupStatus.isNotBlank() && sheet is MenuSheet.Closed) Text(store.setupStatus, color = if (store.setupStatus == "Saved.") Forest else Bad, fontWeight = FontWeight.SemiBold)
         val categories = store.menuRows.map { it.category }.distinct()
         if (categories.isEmpty()) Text("No items yet.", color = Muted)
-        categories.forEach { category ->
+        AdaptiveItems(categories) { category ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(category, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Column(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(horizontal = 14.dp)) {
                 store.menuRows.filter { it.category == category }.forEachIndexed { index, item ->
@@ -2000,6 +1999,7 @@ private fun MenuScreen(store: CounterStore) {
                         Switch(item.available, { store.setMenuAvailable(item.id, it) }, colors = switchColors())
                     }
                 }
+            }
             }
         }
         Text("Option groups", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -2243,7 +2243,7 @@ private fun CustomersScreen(store: CounterStore, open: (String) -> Unit) {
         Text(if (query.isBlank()) "${store.members.size} loaded" else "${filtered.size} of ${store.members.size}", color = Muted)
         Field("", query, { query = it }, hint = "Search name or phone", onCard = false)
         if (filtered.isEmpty()) Text(if (store.loading) "Loading members." else if (query.isBlank()) "No members yet." else "No members match.", color = Muted)
-        filtered.forEach { member ->
+        AdaptiveItems(filtered) { member ->
             Row(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).clickable { open(member.id) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(Track), contentAlignment = Alignment.Center) {
                     Text(member.name.trim().take(1).uppercase().ifBlank { "•" }, color = Forest, fontWeight = FontWeight.Bold)
@@ -3355,6 +3355,25 @@ private fun BillingScreen(store: CounterStore) {
         Primary("Manage billing on the website") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://theloyaltytree.com/login"))) }
         if (store.billingNote.isNotBlank()) Text(store.billingNote, color = Bad, fontWeight = FontWeight.SemiBold)
         store.billPays.forEach { pay -> Card { Column { Text(pay.title, fontWeight = FontWeight.SemiBold); Text(pay.detail, color = Muted, fontSize = 13.sp) } } }
+    }
+}
+
+@Composable
+private fun <T> AdaptiveItems(items: List<T>, wideColumns: Int = 2, item: @Composable (T) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (wideColumns == 4 && maxWidth >= 920.dp) 4
+            else if (maxWidth >= 650.dp || wideColumns == 4) 2 else 1
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top) {
+                    group.forEach { value ->
+                        Box(Modifier.weight(1f)) { item(value) }
+                    }
+                    repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
     }
 }
 
