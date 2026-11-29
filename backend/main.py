@@ -18389,7 +18389,7 @@ def _oa_validate_pickup_for_order(
     return datetime.fromisoformat(str(slot['value']))
 
 
-def _oa_price_cart(business: dict, branch: dict, request_items: list[OrderAheadCartItemInput]) -> tuple[list[dict], Decimal]:
+def _oa_price_cart(business: dict, branch: dict, request_items: list[OrderAheadCartItemInput], *, include_category=False) -> tuple[list[dict], Decimal]:
     if not request_items:
         raise HTTPException(status_code=400, detail='Your cart is empty')
     snap = _oa_menu_snapshot(business)
@@ -18458,6 +18458,7 @@ def _oa_price_cart(business: dict, branch: dict, request_items: list[OrderAheadC
         subtotal += line_total
         lines.append({
             'menu_item_id': item.get('id'),
+            **({'category_public_id': item.get('category_public_id')} if include_category else {}),
             'item_name': item.get('name') or 'Item',
             'quantity': quantity,
             'unit_price': _oa_money_float(unit_price),
@@ -18993,12 +18994,13 @@ def _menu_price_counter_items(business, branch_public_id, items):
             modifier_option_public_ids=[o['public_id'] for o in item['options']])
         for item in _menu_normalize_counter_items(items)
     ]
-    priced, subtotal = _oa_price_cart(business, {'public_id': branch_public_id}, requested)
+    priced, subtotal = _oa_price_cart(business, {'public_id': branch_public_id}, requested, include_category=True)
     clean = []
     for req, line in zip(requested, priced):
         clean.append({'line_id': uuid.uuid4().hex, 'item_id': req.item_public_id,
             'item_name': line['item_name'], 'quantity': line['quantity'],
             'unit_price': line['unit_price'], 'line_total': line['line_total'],
+            'category_public_id': line.get('category_public_id'),
             'options': [{'public_id': o['option_public_id'], 'name': o['option_name'],
                          'price_delta': o['price_delta']} for o in line['modifiers']]})
     return clean, float(subtotal)
