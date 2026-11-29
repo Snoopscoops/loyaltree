@@ -17936,6 +17936,15 @@ async def owner_update_order_ahead_payment_config(
     return {'success': True, 'payment': payment}
 
 
+try:
+    from .menu_category_routes import register_menu_category_routes
+except ImportError:
+    from menu_category_routes import register_menu_category_routes
+
+register_menu_category_routes(app, db=supabase, require_owner=require_owner_session,
+                              get_business=safe_get_business)
+
+
 @app.get('/api/v1/business/{public_id}/order-ahead/menu')
 async def owner_get_order_ahead_menu(public_id: str, authorization: str = Header(default='')):
     business=_oa_require_owner_business(public_id,authorization,catalog=True)
