@@ -30,7 +30,10 @@ class OrderPushService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
-        if (data["type"] != "new_order") return
+        if (data["type"] != "new_order") {
+            BusinessPushAlerts.receive(applicationContext, data)
+            return
+        }
         val signedIn = OrderPush.session(this) ?: return // signed out: stay quiet
         if (data["business"].orEmpty() != signedIn.slug) return
         val orderId = data["order_id"].orEmpty()

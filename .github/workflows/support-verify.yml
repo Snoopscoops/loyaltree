@@ -1,0 +1,74 @@
+name: Support and team isolated verification
+on:
+  push:
+    branches: [feature/support-weekly-recaps]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  policy-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Syntax verification
+        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py backend/platform_team_runtime.py backend/platform_team_delivery.py backend/platform_team_bootstrap.py backend/platform_entry.py backend/support_team_policy.py backend/weekly_recap.py backend/support_repository.py backend/support_routes.py backend/weekly_recap_routes.py backend/weekly_recap_publisher.py backend/platform_notifications.py backend/platform_notification_worker.py backend/platform_notification_routes.py backend/platform_feature_controls.py backend/platform_feature_repository.py backend/platform_module_runtime.py backend/weekly_recap_source.py backend/weekly_recap_scheduler.py backend/weekly_recap_runtime.py backend/platform_notification_runtime.py backend/platform_merchant_push.py backend/platform_notification_access.py
+      - name: Install pytest
+        run: python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2 PyJWT==2.15.1
+      - name: Run isolated support and permission tests
+        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py backend/tests/test_platform_team_routes.py backend/tests/test_platform_team_auth.py backend/tests/test_platform_team_supabase_identity.py backend/tests/test_support_recap.py backend/tests/test_weekly_recap_publisher.py backend/tests/test_platform_feature_controls.py backend/tests/test_weekly_recap_source.py backend/tests/test_weekly_recap_scheduler.py backend/tests/test_platform_worker_runtime.py
+  postgres-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql
+      - name: Initialize isolated database
+        run: |
+          set -euo pipefail
+          PG_BIN="$(pg_config --bindir)"
+          mkdir -p "$RUNNER_TEMP/support-pg-data" "$RUNNER_TEMP/support-pg-socket"
+          "$PG_BIN/initdb" -D "$RUNNER_TEMP/support-pg-data" -A trust
+          "$PG_BIN/pg_ctl" -D "$RUNNER_TEMP/support-pg-data" -l "$RUNNER_TEMP/support-pg.log" -o "-k $RUNNER_TEMP/support-pg-socket -p 55433 -c listen_addresses=''" -w start
+          psql -h "$RUNNER_TEMP/support-pg-socket" -p 55433 -d postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS; CREATE TABLE public.businesses(id integer PRIMARY KEY);'
+      - name: Apply draft schemas and run team lifecycle tests
+        run: |
+          set -euo pipefail
+          for f in backend/platform_team.sql backend/platform_team_transactions.sql backend/platform_team_membership.sql backend/platform_team_api_grants.sql backend/support_center.sql backend/weekly_recap_storage.sql backend/platform_notifications.sql backend/platform_feature_controls.sql backend/platform_modules_grants.sql backend/weekly_recap_publisher_grants.sql backend/tests/platform_team_transactions_test.sql; do
+            psql -h "$RUNNER_TEMP/support-pg-socket" -p 55433 -d postgres -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Exercise real chat transactions
+        run: |
+          python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 psycopg2-binary==2.9.13 httpx==0.28.1 httpx2
+          export LT_DISPOSABLE_SUPPORT_DSN="host=$RUNNER_TEMP/support-pg-socket port=55433 dbname=postgres"
+          python3 -m pytest -q backend/tests/test_support_repository_integration.py backend/tests/test_recap_notification_postgres.py backend/tests/test_platform_module_api.py
+      - name: Stop disposable database
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/support-pg-data/postmaster.pid"; then
+            "$(pg_config --bindir)/pg_ctl" -D "$RUNNER_TEMP/support-pg-data" -m fast -w stop
+          fi
+  website-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci
+        working-directory: frontend
+      - run: npm test
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend

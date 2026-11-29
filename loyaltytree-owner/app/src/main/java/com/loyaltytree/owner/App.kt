@@ -155,6 +155,8 @@ private sealed class Page {
     data object Account : Page()
     data object Billing : Page()
     data object Payments : Page()
+    data object BusinessTools : Page()
+    data object BusinessNotifications : Page()
     data object Points : Page()
     data object Cashiers : Page()
     data object Stamp : Page()
@@ -183,6 +185,7 @@ private sealed class MenuSheet {
 fun LoyaltyTreeApp(store: CounterStore = viewModel()) {
     val current = store.session
     var login by remember { mutableStateOf(false) }
+    var teamLogin by remember { mutableStateOf(false) }
     // One opening per activity ViewModel, including a restored owner session.
     // A notification deep link must go straight to Orders instead of the intro.
     var opening by remember { mutableStateOf(!store.seenOpening) }
@@ -193,13 +196,15 @@ fun LoyaltyTreeApp(store: CounterStore = viewModel()) {
     LaunchedEffect(current?.slug, current?.isStaff, store.openOrdersTick) {
         if (current != null) {
             login = false
+            teamLogin = false
             if (current.isStaff || store.openOrdersTick > 0) finishOpening()
         }
     }
     when {
+        current == null && teamLogin -> PlatformTeamSignIn { teamLogin = false }
         current == null && login -> {
             BackHandler { login = false }
-            LoginScreen(store)
+            LoginScreen(store) { teamLogin = true }
         }
         current == null -> WelcomeScreen(opening, onFinished = { finishOpening() },
             onLogin = { finishOpening(); login = true })
@@ -750,6 +755,23 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
         }
     }
     OrderAlertHooks(store)
+    val activity = LocalContext.current.findActivity()
+    fun openBusinessNotice(intent:Intent?) {
+        val session = store.session ?: return
+        if (session.isOwner && intent?.getStringExtra(OrderAlerts.EXTRA_OPEN) == BusinessPushAlerts.OPEN &&
+            intent.getStringExtra(BusinessPushAlerts.BUSINESS) == session.slug) {
+            intent.removeExtra(OrderAlerts.EXTRA_OPEN)
+            intent.removeExtra(BusinessPushAlerts.BUSINESS)
+            onOpeningFinished()
+            page = Page.BusinessNotifications
+        }
+    }
+    LaunchedEffect(activity,store.session?.slug) { openBusinessNotice(activity?.intent) }
+    DisposableEffect(activity,store.session?.slug) {
+        val listener = androidx.core.util.Consumer<Intent> { openBusinessNotice(it) }
+        activity?.addOnNewIntentListener(listener)
+        onDispose { activity?.removeOnNewIntentListener(listener) }
+    }
     BackHandler(page !is Page.None) { page = Page.None }
     val saving = page is Page.Guest || page is Page.Billboard || page is Page.Card
     AdaptiveDockScaffold(tab, OwnerDock, onSelect = {
@@ -805,6 +827,8 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
                     Page.Account -> AccountScreen(store) { page = Page.Billing }
                     Page.Billing -> BillingScreen(store)
                     Page.Payments -> if (store.session?.isOwner == true) PaymentsPreviewScreen(store) else Scroll { Text("Owner access required.", color = Bad) }
+                    Page.BusinessTools -> MerchantBusinessToolsNative(store.session)
+                    Page.BusinessNotifications -> MerchantBusinessToolsNative(store.session,initialScreen="notification_center")
                     Page.Points -> PointsScreen()
                     Page.Cashiers -> CashiersScreen(store)
                     Page.Stamp -> StampScreen(store)
@@ -835,6 +859,8 @@ private fun pageTitle(page: Page, store: CounterStore): String = when (page) {
     Page.Account -> "Account"
     Page.Billing -> "Billing"
     Page.Payments -> "Payments"
+    Page.BusinessTools -> "Business Tools"
+    Page.BusinessNotifications -> "Notifications"
     Page.Points -> "LT Points"
     Page.Cashiers -> "Cashiers"
     Page.Stamp -> if (store.cardType == "points") "Add points" else "Add a stamp"
@@ -846,7 +872,7 @@ private fun pageTitle(page: Page, store: CounterStore): String = when (page) {
 }
 
 @Composable
-private fun LoginScreen(store: CounterStore) {
+private fun LoginScreen(store: CounterStore, openTeam: () -> Unit) {
     val context = LocalContext.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -872,6 +898,7 @@ private fun LoginScreen(store: CounterStore) {
                 }
             }
         }
+        TextButton(enabled = !store.loading, onClick = openTeam) { Text("LoyaltyTree Team sign-in", color = Forest) }
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(18.dp)) {
             Field("Email", email, { email = it })
@@ -2374,6 +2401,7 @@ private fun MoreScreen(store: CounterStore, open: (Page) -> Unit, openMenu: () -
             RowLink("Reservations", "Calendar and booking requests") { open(Page.Reservations) }
             if (store.session?.isOwner == true) {
                 RowLink("Payments", "Digital collections · preview") { open(Page.Payments) }
+                RowLink("Business Tools", "Support, weekly recaps and help") { open(Page.BusinessTools) }
             }
             RowLink("Analytics", "Last 30 days") { open(Page.Analytics) }
             RowLink("Notifications", "Birthday, churn, and announcements") { open(Page.Greetings) }
