@@ -9,13 +9,13 @@ class Repo:
         self.calls = []
     def principal(self, subject):
         return self.actor
-    def list_members(self):
+    def list_members(self,subject):
         return [{"id":"fixture","display_name":"Agent"}]
     def create_invitation(self, subject, draft):
         self.calls.append(("create",subject,draft))
         return "invite-fixture"
-    def revoke_failed_delivery(self, invite_id):
-        self.calls.append(("failed",invite_id))
+    def revoke_failed_delivery(self, subject, invite_id):
+        self.calls.append(("failed",subject,invite_id))
     def accept_invitation(self,digest,subject,email):
         self.calls.append(("accept",digest,subject,email))
         return "member-fixture"
@@ -63,7 +63,7 @@ def test_identity_injection_rejected():
 def test_failed_delivery():
     client,repo,_=setup(delivery_failure=True)
     assert client.post(BASE+"/invitations",json=BODY).status_code==503
-    assert repo.calls[-1]==("failed","invite-fixture")
+    assert repo.calls[-1]==("failed","admin","invite-fixture")
 
 def test_members_and_changes():
     client,repo,_=setup()
