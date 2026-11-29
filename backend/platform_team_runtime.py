@@ -7,7 +7,7 @@ from .platform_team_supabase_identity import build_supabase_team_identity
 from .platform_team_session_lookup import build_session_lookup
 from .platform_team_delivery import build_invitation_sender
 
-def register_platform_team(app, *, send_email, env=None, connect=None):
+def register_platform_team(app, *, send_email, env=None, connect=None, merchant_adapters=None):
     config = os.environ if env is None else env
     if config.get("LT_PLATFORM_TEAM_ENABLED") != "true":
         return False
@@ -28,4 +28,8 @@ def register_platform_team(app, *, send_email, env=None, connect=None):
     identity=build_verified_team_session(verify_identity=verifier,issuer=config["LT_TEAM_AUTH_URL"].rstrip("/")+"/auth/v1",audience="authenticated")
     sender=build_invitation_sender(portal_origin=config["LT_TEAM_PORTAL_ORIGIN"],send_email=send_email)
     app.include_router(build_team_router(verified_session=identity,repository=TeamRepository(db),send_invitation=sender))
+    if config.get("LT_MODULES_ENABLED")=="true":
+        if not merchant_adapters:raise RuntimeError("Verified merchant adapters required")
+        from .platform_module_runtime import register_modules
+        register_modules(app,config=config,connect=connect,team_session=identity,**merchant_adapters)
     return True
