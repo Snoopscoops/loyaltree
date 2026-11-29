@@ -18,7 +18,9 @@ def test_chat_lifecycle():
             ids={subject:str(id) for id,subject in cur.fetchall()}
             cur.execute("INSERT INTO public.lt_platform_member_roles(member_id,role) VALUES(%s,'support_lead'),(%s,'support_agent')",(ids["fixture-support-lead"],ids["fixture-agent"]))
     finally: conn.close()
-    repo=SupportRepository(connect)
+    def restricted():
+        return psycopg2.connect(dsn,options="-c role=lt_modules_api")
+    repo=SupportRepository(restricted)
     merchant=Merchant(991001,"fixture-merchant","branch-a")
     other=Merchant(991002,"fixture-merchant","branch-a")
     rid=str(uuid4())
