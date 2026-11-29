@@ -24,7 +24,7 @@ def test_recap_notification_lifecycle():
     owner=RecapOwner(992001,"owner:992001",frozenset(),True)
     other=RecapOwner(992002,"owner:992002",frozenset(),True)
     limited=RecapOwner(992001,"owner:992001",frozenset({"b"}))
-    week=date(2026,11,23)
+    week=date(2026,11,21)
     report={"business_id":992001,"branch_id":"a","completed_orders":2,"revenue_centavos":None}
     assert pub.publish(992001,"a",week,report)
     assert not pub.publish(992001,"a",week,report)
