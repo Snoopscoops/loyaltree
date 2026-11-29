@@ -2,6 +2,8 @@ name: POI isolated verification
 on:
   push:
     branches: [feature/poi-category-rewards-staff, feature/poi-intelligence-hub]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
