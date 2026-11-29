@@ -78,3 +78,53 @@ def register_category_earning_routes(app, *, db, owner_business):
         business = owner_business(public_id, authorization)
         # Do not expose active rule writes before the settlement engine is wired.
         raise HTTPException(503, "Category earning configuration is not enabled yet")
+
+
+def settled_earning_amounts(order, total, *, points_on, stamps_on):
+    """Use immutable completion-time rule snapshots, never today's settings.
+
+    Historical orders have no snapshot and retain their original earning rules.
+    Selected mode requires a complete canonical settled line payload. The
+    current cash-only checkout has no monetary discount allocation: line_total
+    is the net paid amount and the sum must match the finalized bill.
+    """
+    rules = order.get("earning_rules_snapshot")
+    if rules is None:
+        return total, stamps_on
+    if not isinstance(rules, dict) or any(
+        not isinstance(rules.get(k), dict) or rules[k].get("mode") not in ("all", "selected")
+        or not isinstance(rules[k].get("category_ids"), list) for k in ("points", "stamps")
+    ):
+        raise ValueError("Invalid earning rule snapshot")
+    selected = ((points_on and rules["points"]["mode"] == "selected")
+                or (stamps_on and rules["stamps"]["mode"] == "selected"))
+    if not selected:
+        return total, stamps_on
+    if order.get("payment_method") != "cash":
+        raise ValueError("Selected categories require supported cash settlement")
+    if order.get("batch_a_stock_tracked") and not order.get("checkout_reward_kind"):
+        lines = order.get("_settled_lines")
+    else:
+        lines = order.get("items")
+    if not isinstance(lines, list) or not lines:
+        raise ValueError("Canonical settled lines unavailable")
+    canonical = []
+    subtotal = Decimal("0")
+    for line in lines:
+        if not isinstance(line, dict):
+            raise ValueError("Invalid settled line")
+        if line.get("voided"):
+            continue
+        try:
+            net = Decimal(str(line["line_total"]))
+        except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("Invalid settled line amount") from exc
+        if not net.is_finite() or net < 0:
+            raise ValueError("Invalid settled line amount")
+        subtotal += net
+        canonical.append({**line, "net_line_total": net})
+    if subtotal != Decimal(str(total)):
+        raise ValueError("Settled lines do not reconcile to bill")
+    points_total = eligible_spending(canonical, rules["points"], total) if points_on else Decimal("0")
+    stamp_eligible = stamps_on and (rules["stamps"]["mode"] == "all" or eligible_spending(canonical, rules["stamps"], total) > 0)
+    return float(points_total), stamp_eligible
