@@ -2586,6 +2586,35 @@ private fun AnalyticsScreen(store: CounterStore) {
             }
         }
         if (store.insightRange.isNotBlank()) Text("Menu orders · ${store.insightRange} · Manila time", color = Muted, fontSize = 13.sp)
+        store.businessIntelligence?.let { report ->
+            val now = report.optJSONObject("current") ?: JSONObject()
+            val before = report.optJSONObject("previous") ?: JSONObject()
+            Text("Business Intelligence", color = Forest, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Card {
+                Info("Confirmed cash sales", peso(now.optDouble("cash_sales")))
+                Info("Previous comparable period", peso(before.optDouble("cash_sales")))
+                Info("Paid order rows", now.optInt("paid_order_rows").toString())
+                Info("Identified bills", now.optInt("identified_bills").toString())
+                Info("Loyalty-linked order share", if (now.isNull("linked_order_percent")) "—" else "${now.optDouble("linked_order_percent")}%")
+                Text("Linked order share is not new customer conversion. Add-ons are separate order rows.", color = Muted, fontSize = 12.sp)
+            }
+            val branches = report.optJSONArray("branches") ?: JSONArray()
+            Text("Branch performance", color = Forest, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (branches.length() == 0) Text("No confirmed cash sales in either period.", color = Muted)
+            for (i in 0 until branches.length()) {
+                val row = branches.optJSONObject(i) ?: continue
+                Card {
+                    Text(row.optString("name"), color = Ink, fontWeight = FontWeight.Bold)
+                    Info("Confirmed cash", peso(row.optDouble("cash_sales")))
+                    Info("Previous period", peso(row.optDouble("previous_cash_sales")))
+                    Info("Sales change", if (row.isNull("cash_change_percent")) "No comparable cash sales" else "${row.optDouble("cash_change_percent")}%")
+                    Info("Paid order rows", row.optInt("paid_order_rows").toString())
+                    Info("Linked order share", if (row.isNull("linked_order_percent")) "—" else "${row.optDouble("linked_order_percent")}%")
+                }
+            }
+            Text("Confirmed cash digital-menu orders only. Other analytics below may use a different order population.", color = Muted, fontSize = 12.sp)
+        }
+
 
         if (store.insightKpis.isNotEmpty()) {
             store.insightKpis.chunked(2).forEach { pair ->
