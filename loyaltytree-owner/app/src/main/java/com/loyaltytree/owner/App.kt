@@ -68,6 +68,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -147,6 +148,9 @@ private val Pill = RoundedCornerShape(12.dp)
 private sealed class Page {
     data object None : Page()
     data object Analytics : Page()
+    data object Intelligence : Page()
+    data class Native(val tool: MoreTool) : Page()
+    data class BusinessTool(val feature: String) : Page()
     data object Campaign : Page()
     data object Billboard : Page()
     data object Greetings : Page()
@@ -801,7 +805,7 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
                 when (val current = page) {
                     Page.None -> when (tab) {
                         0 -> HomeScreen(store,
-                            openAnalytics = { page = Page.Analytics },
+                            openAnalytics = { page = Page.Intelligence },
                             openCampaign = { page = Page.Campaign },
                             openReservations = { page = Page.Reservations },
                             openStamp = { page = Page.Stamp },
@@ -811,7 +815,8 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
                             openCustomers = { tab = 3; page = Page.None },
                             openAlerts = { page = Page.Alerts },
                             openAccount = { page = Page.Account },
-                            openPayments = { if (store.session?.isOwner == true) page = Page.Payments }
+                            openPayments = { if (store.session?.isOwner == true) page = Page.Payments },
+                            openBusinessNotifications = { page = Page.BusinessNotifications }
                         )
                         1 -> OrdersScreen(store)
                         2 -> MenuScreen(store)
@@ -819,6 +824,16 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
                         else -> MoreScreen(store, { page = it }) { tab = 2; page = Page.None }
                     }
                     Page.Analytics -> AnalyticsScreen(store)
+                    Page.Intelligence -> IntelligenceHub { page = it }
+                    is Page.Native -> {
+                        val session = store.session
+                        if (session?.isOwner == true) NativeMoreScreen(current.tool, session,
+                            openCustomer = { page = Page.Customer(it) }, openCard = { page = Page.Card },
+                            openCashiers = { page = Page.Cashiers }, openGreetings = { page = Page.Greetings },
+                            openCrm = { page = Page.Native(MoreTool.Crm) }, openCustomerEditor = { page = Page.Guest(it) })
+                        else Scroll { Text("Owner access required.", color = Bad) }
+                    }
+                    is Page.BusinessTool -> MerchantBusinessToolsNative(store.session, initialScreen = current.feature)
                     Page.Campaign -> CampaignScreen(store)
                     Page.Billboard -> BillboardScreen(store)
                     Page.Greetings -> GreetingsScreen(store)
@@ -846,6 +861,15 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
 
 private fun pageTitle(page: Page, store: CounterStore): String = when (page) {
     Page.Analytics -> "Analytics"
+    Page.Intelligence -> "Point of Intelligence"
+    is Page.Native -> page.tool.title
+    is Page.BusinessTool -> when (page.feature) {
+        "support_chat" -> "Support Chat"
+        "weekly_recaps" -> "Weekly Recaps"
+        "help_center" -> "Help Center"
+        "notification_center" -> "Notification Center"
+        else -> "Business Tools"
+    }
     Page.Campaign -> "Campaign"
     Page.Billboard -> "Billboard"
     Page.Greetings -> "Notifications"
@@ -926,14 +950,15 @@ private fun LoginScreen(store: CounterStore, openTeam: () -> Unit) {
 private fun HomeScreen(
     store: CounterStore, openAnalytics: () -> Unit, openCampaign: () -> Unit, openReservations: () -> Unit, openStamp: () -> Unit,
     openOrders: () -> Unit, openMenu: () -> Unit, openStock: () -> Unit, openCustomers: () -> Unit,
-    openAlerts: () -> Unit, openAccount: () -> Unit, openPayments: () -> Unit
+    openAlerts: () -> Unit, openAccount: () -> Unit, openPayments: () -> Unit, openBusinessNotifications: () -> Unit
 ) {
     var branchMenu by remember { mutableStateOf(false) }
     val shownOrders = store.orders.filter { store.ordersBranch.isBlank() || it.branchId == store.ordersBranch }
     val bills = groupCounterBills(shownOrders)
     val branchName = store.branches.firstOrNull { it.id == store.ordersBranch }?.name
         ?: if (store.branches.size == 1) store.branches[0].name else "All branches"
-    val metricReady = !store.loading && store.analyticsNote.isBlank() && store.analytics.isNotEmpty()
+    // Revenue tracking and unrelated dashboard fetches do not control loyalty metric availability.
+    val metricReady = store.analytics.isNotEmpty()
     val recent = shownOrders.sortedByDescending { it.createdAt }.take(3)
     val context = LocalContext.current
     val view = LocalView.current
@@ -983,16 +1008,22 @@ private fun HomeScreen(
         AdaptiveItems(listOf<@Composable () -> Unit>(
             { DashboardMetric("Confirmed cash today", store.daySummary?.settlement?.firstOrNull { it.id == "cash_confirmed" }?.detail?.substringAfter(" · ", "—") ?: "—", Icons.Default.Payments, Modifier.fillMaxWidth()) },
             { DashboardMetric("Active bills", if (store.loading || store.ordersNote.isNotBlank()) "—" else bills.count { it.active }.toString(), Icons.Default.ShoppingBag, Modifier.fillMaxWidth()) },
-            { DashboardMetric("Customers", if (metricReady) store.memberCount else "—", Icons.Default.Group, Modifier.fillMaxWidth()) },
-            { DashboardMetric("Rewards today", if (metricReady) store.todayRewards else "—", Icons.Default.Star, Modifier.fillMaxWidth(), reward = true) }
+            { DashboardMetric("Customers", store.homeCustomerCount, Icons.Default.Group, Modifier.fillMaxWidth()) },
+            { DashboardMetric("Rewards today", store.homeRewardsToday, Icons.Default.Star, Modifier.fillMaxWidth(), reward = true) }
         ), wideColumns = 4) { metric -> metric() }
-        Text("Customers and rewards cover the whole business.", color = Muted, fontSize = 12.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Whole business · Manila time", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(enabled = !store.homeMetricsLoading, onClick = { store.refreshHomeMetrics() }) {
+                Text(if (store.homeMetricsLoading) "Updating…" else "Refresh", color = Forest)
+            }
+        }
+        if (store.session?.isOwner == true) RowLink("Notification Center", "Business updates and support messages") { openBusinessNotifications() }
         Row(Modifier.fillMaxWidth().clip(Shape).background(Brush.horizontalGradient(listOf(DeepTeal, Forest))).clickable { openAnalytics() }.padding(18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(Icons.Default.BarChart, null, tint = Color.White, modifier = Modifier.size(34.dp))
             Column(Modifier.weight(1f)) {
-                Text("Analytics", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black)
-                Text("Sales, products & customer insights", color = Lime, fontSize = 12.sp)
+                Text("Point of Intelligence", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                Text("Customer, product, staff & business insights", color = Lime, fontSize = 12.sp)
             }
             Text("›", color = Color.White, fontSize = 26.sp)
         }
@@ -1794,6 +1825,10 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
         }
         if (store.menuStockItems.none { it.id == stockItem }) stockItem = ""
     }
+    LaunchedEffect(stockBranch, stockItem, stockVariant, stockRow) {
+        stockOpening = stockRow?.opening?.toString().orEmpty()
+        stockRepeat = stockRow?.repeatDaily ?: false
+    }
     LaunchedEffect(alwaysOpen, store.session?.slug, store.session?.branchId) {
         if (alwaysOpen) store.loadMenuStock()
     }
@@ -1872,12 +1907,20 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                                 }
                             }
                             if (stockRow != null) Text("${stockRow.remaining} left · ${stockRow.reserved} reserved · ${stockRow.consumed} consumed", color = Forest, fontSize = 13.sp)
-                            Field("Opening servings", stockOpening, { stockOpening = it }, hint = stockRow?.opening?.toString() ?: "e.g. 30", number = true)
+                            val committed = (stockRow?.reserved ?: 0) + (stockRow?.consumed ?: 0)
+                            val count = stockOpening.toIntOrNull() ?: (stockRow?.opening ?: 0)
+                            Text("Opening servings", color = Ink, fontWeight = FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                StepButton("−", enabled = !store.menuStockBusy && count > committed) { stockOpening = (count - 1).coerceAtLeast(committed).toString() }
+                                Box(Modifier.weight(1f)) { Field("Servings", stockOpening, { stockOpening = it.filter(Char::isDigit).take(6) }, hint = "0", number = true) }
+                                StepButton("+", enabled = !store.menuStockBusy && count < 100000) { stockOpening = (count + 1).coerceAtMost(100000).toString() }
+                            }
+                            if (stockOpening.toIntOrNull()?.let { it < committed } == true) Text("Cannot be less than $committed reserved or consumed.", color = Bad, fontSize = 12.sp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Repeat every day", modifier = Modifier.weight(1f), color = Ink)
                                 Switch(stockRepeat, { stockRepeat = it }, colors = switchColors(), enabled = !store.menuStockBusy)
                             }
-                            Primary(if (store.menuStockBusy) "Saving…" else "Save stock", enabled = !store.menuStockBusy && store.menuStockBranches.any { it.id == stockBranch } && (stockOpening.toIntOrNull()?.let { it in 0..100000 } == true)) {
+                            Primary(if (store.menuStockBusy) "Saving…" else "Save stock", enabled = !store.menuStockBusy && store.menuStockBranches.any { it.id == stockBranch } && (stockOpening.toIntOrNull()?.let { it in committed..100000 } == true)) {
                                 store.setMenuStock(stockBranch, stockItem, stockVariant, stockOpening, stockRepeat)
                             }
                         }
@@ -1904,18 +1947,6 @@ private fun MenuScreen(store: CounterStore) {
     var unavailable by remember { mutableStateOf<Set<String>>(emptySet()) }
     var shown by remember { mutableStateOf(true) }
     var inStock by remember { mutableStateOf(true) }
-    var stockVisible by remember { mutableStateOf(false) }
-    var stockBranch by remember { mutableStateOf("") }
-    var stockItem by remember { mutableStateOf("") }
-    var stockVariant by remember { mutableStateOf("*") }
-    var stockOpening by remember { mutableStateOf("") }
-    var stockRepeat by remember { mutableStateOf(true) }
-    val selectedStockItem = store.menuStockItems.find { it.id == stockItem }
-    val stockRow = store.menuStockRows.find { it.branchId == stockBranch && it.itemId == stockItem && it.variantKey == stockVariant }
-    LaunchedEffect(store.menuStockBranches,store.menuStockItems) {
-        if (store.menuStockBranches.none { it.id == stockBranch }) stockBranch = store.menuStockBranches.firstOrNull()?.id.orEmpty()
-        if (store.menuStockItems.none { it.id == stockItem }) stockItem = store.menuStockItems.firstOrNull()?.id.orEmpty()
-    }
     val view = LocalView.current
     fun go(next: Int) {
         forward = next >= step
@@ -1965,36 +1996,8 @@ private fun MenuScreen(store: CounterStore) {
                 Text("+", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Medium)
             }
         }
-        Card {
-            Text("Daily servings", color = Forest, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text("Prevent sold-out orders per branch and size. Set the opening count once, or repeat it every day.",color=Muted,fontSize=13.sp)
-            Secondary(if (stockVisible) "Hide daily stock" else "Manage daily stock") {
-                stockVisible = !stockVisible
-                if (stockVisible) store.loadMenuStock()
-            }
-            if (stockVisible) {
-                Text("${store.menuStockDay} · Philippine time", color=Muted,fontSize=12.sp)
-                if (store.menuStockBusy) Text("Loading…", color=Muted)
-                if (store.menuStockNote.isNotBlank()) Text(store.menuStockNote, color=Bad,fontSize=13.sp)
-                Text("Branch",fontWeight=FontWeight.SemiBold,color=Ink)
-                store.menuStockBranches.forEach { branch -> Choice(branch.name,stockBranch==branch.id) {stockBranch=branch.id;stockOpening=""} }
-                Text("Item",fontWeight=FontWeight.SemiBold,color=Ink)
-                store.menuStockItems.forEach { item -> Choice(item.name,stockItem==item.id) {stockItem=item.id;stockVariant="*";stockOpening=""} }
-                Text("Stock pool",fontWeight=FontWeight.SemiBold,color=Ink)
-                Choice("Shared item · all variants",stockVariant=="*") {stockVariant="*";stockOpening=""}
-                selectedStockItem?.variants?.forEach { option -> Choice(option.name,stockVariant==option.id) {stockVariant=option.id;stockOpening=""} }
-                if (stockRow != null) Text("${stockRow.remaining} remaining · ${stockRow.reserved} reserved · ${stockRow.consumed} consumed · ${stockRow.opening} opening",color=Forest,fontSize=13.sp)
-                Field("Initial servings",stockOpening,{stockOpening=it},hint=stockRow?.opening?.toString() ?: "e.g. 30",number=true)
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text("Repeat every day",modifier=Modifier.weight(1f),color=Ink,fontWeight=FontWeight.SemiBold)
-                    Switch(stockRepeat,{stockRepeat=it},colors=switchColors())
-                }
-                Primary(if (store.menuStockBusy) "Saving…" else "Save servings",enabled=!store.menuStockBusy) {
-                    store.setMenuStock(stockBranch,stockItem,stockVariant,stockOpening,stockRepeat)
-                }
-                Text("Shared stock and option stock are independent limits. The backend reserves quantities when orders are placed.",color=Muted,fontSize=12.sp)
-            }
-        }
+        DailyStockCard(store)
+        if (store.session?.isOwner == true) store.session?.let { MenuRewardsNative(it) }
         Card {
             Text("Hours", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text("One opening and one closing for the whole menu. Same every day.", color = Muted, fontSize = 13.sp)
@@ -2006,13 +2009,16 @@ private fun MenuScreen(store: CounterStore) {
             if (store.guestStatus.isNotBlank()) Text(store.guestStatus, color = Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
         if (store.setupStatus.isNotBlank() && sheet is MenuSheet.Closed) Text(store.setupStatus, color = if (store.setupStatus == "Saved.") Forest else Bad, fontWeight = FontWeight.SemiBold)
-        val categories = store.menuRows.map { it.category }.distinct()
-        if (categories.isEmpty()) Text("No items yet.", color = Muted)
+        var menuSearch by remember { mutableStateOf("") }
+        Field("Search menu items", menuSearch, { menuSearch = it }, hint = "Name or category")
+        val filteredMenu = store.menuRows.filter { it.name.contains(menuSearch.trim(), ignoreCase = true) || it.category.contains(menuSearch.trim(), ignoreCase = true) }
+        val categories = filteredMenu.map { it.category }.distinct()
+        if (categories.isEmpty()) Text(if (menuSearch.isBlank()) "No items yet." else "No matching menu items.", color = Muted)
         AdaptiveItems(categories) { category ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(category, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Column(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(horizontal = 14.dp)) {
-                store.menuRows.filter { it.category == category }.forEachIndexed { index, item ->
+                filteredMenu.filter { it.category == category }.forEachIndexed { index, item ->
                     if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).clickable {
@@ -2022,10 +2028,7 @@ private fun MenuScreen(store: CounterStore) {
                             Text(item.name, fontWeight = FontWeight.SemiBold, color = Ink)
                             Text(if (!item.shown) "Hidden · ${item.price}" else if (item.available) item.price else "Sold out · ${item.price}", color = if (item.available && item.shown) Muted else Bad, fontSize = 13.sp)
                         }
-                        Text("›", color = Muted, fontSize = 22.sp, modifier = Modifier.clickable {
-                            store.setupStatus = ""
-                            sheet = MenuSheet.Edit(item.id)
-                        }.padding(horizontal = 8.dp))
+                        TextButton(onClick = { store.setupStatus = ""; sheet = MenuSheet.Edit(item.id) }) { Text("Edit", color = Forest) }
                         Switch(item.available, { store.setMenuAvailable(item.id, it) }, colors = switchColors())
                     }
                 }
@@ -2381,6 +2384,19 @@ private fun CustomerScreen(store: CounterStore, id: String) {
 }
 
 @Composable
+private fun IntelligenceHub(open: (Page) -> Unit) {
+    Scroll {
+        Text("Understand your business beyond transactions.", color = Muted, fontSize = 15.sp)
+        Card {
+            RowLink("Business Intelligence", "Sales, orders and loyalty analytics") { open(Page.Analytics) }
+            RowLink("Customer Intelligence", "Visits, behavior and customer patterns") { open(Page.Native(MoreTool.Pulse)) }
+            RowLink("Product Intelligence", "Top products and purchasing patterns") { open(Page.Native(MoreTool.ProductIntelligence)) }
+            RowLink("Staff Intelligence", "Order ownership, activity and staff shifts") { open(Page.Native(MoreTool.StaffIntelligence)) }
+        }
+    }
+}
+
+@Composable
 private fun MoreScreen(store: CounterStore, open: (Page) -> Unit, openMenu: () -> Unit) {
     Scroll {
         Text("More", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
@@ -2401,9 +2417,18 @@ private fun MoreScreen(store: CounterStore, open: (Page) -> Unit, openMenu: () -
             RowLink("Reservations", "Calendar and booking requests") { open(Page.Reservations) }
             if (store.session?.isOwner == true) {
                 RowLink("Payments", "Digital collections · preview") { open(Page.Payments) }
-                RowLink("Business Tools", "Support, weekly recaps and help") { open(Page.BusinessTools) }
+                RowLink("Support Chat", "Chat with the LoyaltyTree team") { open(Page.BusinessTool("support_chat")) }
+                RowLink("Weekly Recaps", "Saturday business reports") { open(Page.BusinessTool("weekly_recaps")) }
+                RowLink("Help Center", "Guides and updates") { open(Page.BusinessTool("help_center")) }
+                RowLink("Notification Center", "Business messages and recap alerts") { open(Page.BusinessNotifications) }
             }
-            RowLink("Analytics", "Last 30 days") { open(Page.Analytics) }
+            RowLink("Point of Intelligence", "Business, customer, product and staff insights") { open(Page.Intelligence) }
+            RowLink("Analytics", "Sales and loyalty reports") { open(Page.Analytics) }
+            if (store.session?.isOwner == true) {
+                RowLink("Customer Intelligence", "Customer behavior and repeat visits") { open(Page.Native(MoreTool.Pulse)) }
+                RowLink("Product Intelligence", "Item demand and purchasing patterns") { open(Page.Native(MoreTool.ProductIntelligence)) }
+                RowLink("Staff Intelligence", "Order activity and shifts") { open(Page.Native(MoreTool.StaffIntelligence)) }
+            }
             RowLink("Notifications", "Birthday, churn, and announcements") { open(Page.Greetings) }
             RowLink("Digital billboard", if (store.billboardOn) "On · 150 m" else "Off") { open(Page.Billboard) }
             RowLink("Card setup", store.cardName) { open(Page.Card) }
@@ -2601,7 +2626,7 @@ private fun AnalyticsScreen(store: CounterStore) {
     Scroll {
         Text(store.analyticsProgram.ifBlank { "This business" }, color = Forest, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Track).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("Today" to "today", "This week" to "7d", "This month" to "30d", "3 months" to "90d").forEach { (label, id) ->
+            listOf("Today" to "today", "7 days" to "7d", "30 days" to "30d", "90 days" to "90d").forEach { (label, id) ->
                 val on = store.period == id
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (on) Forest else Color.Transparent).clickable { tick(view); store.selectRange(id) }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
                     Text(label, color = if (on) Color.White else Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -2620,11 +2645,11 @@ private fun AnalyticsScreen(store: CounterStore) {
             val before = report.optJSONObject("previous") ?: JSONObject()
             Text("Business Intelligence", color = Forest, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Card {
-                Info("Confirmed cash sales", peso(now.optDouble("cash_sales")))
-                Info("Previous comparable period", peso(before.optDouble("cash_sales")))
-                Info("Paid order rows", now.optInt("paid_order_rows").toString())
-                Info("Identified bills", now.optInt("identified_bills").toString())
-                Info("Loyalty-linked order share", if (now.isNull("linked_order_percent")) "—" else "${now.optDouble("linked_order_percent")}%")
+                AnalyticsInfo("Confirmed cash sales", peso(now.optDouble("cash_sales")))
+                AnalyticsInfo("Previous comparable period", peso(before.optDouble("cash_sales")))
+                AnalyticsInfo("Paid order rows", now.optInt("paid_order_rows").toString())
+                AnalyticsInfo("Identified bills", now.optInt("identified_bills").toString())
+                AnalyticsInfo("Loyalty-linked order share", if (now.isNull("linked_order_percent")) "—" else "${now.optDouble("linked_order_percent")}%")
                 Text("Linked order share is not new customer conversion. Add-ons are separate order rows.", color = Muted, fontSize = 12.sp)
             }
             val branches = report.optJSONArray("branches") ?: JSONArray()
@@ -2634,11 +2659,11 @@ private fun AnalyticsScreen(store: CounterStore) {
                 val row = branches.optJSONObject(i) ?: continue
                 Card {
                     Text(row.optString("name"), color = Ink, fontWeight = FontWeight.Bold)
-                    Info("Confirmed cash", peso(row.optDouble("cash_sales")))
-                    Info("Previous period", peso(row.optDouble("previous_cash_sales")))
-                    Info("Sales change", if (row.isNull("cash_change_percent")) "No comparable cash sales" else "${row.optDouble("cash_change_percent")}%")
-                    Info("Paid order rows", row.optInt("paid_order_rows").toString())
-                    Info("Linked order share", if (row.isNull("linked_order_percent")) "—" else "${row.optDouble("linked_order_percent")}%")
+                    AnalyticsInfo("Confirmed cash", peso(row.optDouble("cash_sales")))
+                    AnalyticsInfo("Previous period", peso(row.optDouble("previous_cash_sales")))
+                    AnalyticsInfo("Sales change", if (row.isNull("cash_change_percent")) "No comparable cash sales" else "${row.optDouble("cash_change_percent")}%")
+                    AnalyticsInfo("Paid order rows", row.optInt("paid_order_rows").toString())
+                    AnalyticsInfo("Linked order share", if (row.isNull("linked_order_percent")) "—" else "${row.optDouble("linked_order_percent")}%")
                 }
             }
             Text("Confirmed cash digital-menu orders only. Other analytics below may use a different order population.", color = Muted, fontSize = 12.sp)
@@ -2655,12 +2680,12 @@ private fun AnalyticsScreen(store: CounterStore) {
         store.purchaseFrequency?.let { frequency ->
             Text("Customer purchase frequency", color = Forest, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Card {
-                Info("Linked buyers", frequency.optInt("linked_buyers").toString())
-                Info("Repeat buyers", frequency.optInt("repeat_buyers").toString())
-                Info("Single-bill buyers", frequency.optInt("single_bill_buyers").toString())
-                Info("Repeat buyer rate", if (frequency.isNull("repeat_buyer_percent")) "—" else "${frequency.optDouble("repeat_buyer_percent")}%")
-                Info("Average bills per buyer", if (frequency.isNull("average_bills_per_buyer")) "—" else String.format(Locale.US, "%.2f", frequency.optDouble("average_bills_per_buyer")))
-                Info("Average cash spend per buyer", if (frequency.isNull("average_cash_spend_per_buyer")) "—" else peso(frequency.optDouble("average_cash_spend_per_buyer")))
+                AnalyticsInfo("Linked buyers", frequency.optInt("linked_buyers").toString())
+                AnalyticsInfo("Repeat buyers", frequency.optInt("repeat_buyers").toString())
+                AnalyticsInfo("Single-bill buyers", frequency.optInt("single_bill_buyers").toString())
+                AnalyticsInfo("Repeat buyer rate", if (frequency.isNull("repeat_buyer_percent")) "—" else "${frequency.optDouble("repeat_buyer_percent")}%")
+                AnalyticsInfo("Average bills per buyer", if (frequency.isNull("average_bills_per_buyer")) "—" else String.format(Locale.US, "%.2f", frequency.optDouble("average_bills_per_buyer")))
+                AnalyticsInfo("Average cash spend per buyer", if (frequency.isNull("average_cash_spend_per_buyer")) "—" else peso(frequency.optDouble("average_cash_spend_per_buyer")))
                 Text("Cash-confirmed linked bills in this period only. Excludes test payments and unlinked purchases.", color = Muted, fontSize = 12.sp)
             }
         }
@@ -2702,11 +2727,11 @@ private fun AnalyticsScreen(store: CounterStore) {
         Text("Birthdays this month", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text(if (birthdays.isEmpty()) "No birthdays this month." else "${birthdays.size} ${if (birthdays.size == 1) "member" else "members"}.", color = Forest, fontWeight = FontWeight.SemiBold)
         birthdays.take(6).forEach { member ->
-            Card { Info(member.name, "${months.getOrElse(member.birthdayMonth) { "" }} ${member.birthdayDay}") }
+            Card { AnalyticsInfo(member.name, "${months.getOrElse(member.birthdayMonth) { "" }} ${member.birthdayDay}") }
         }
         if (store.topMembers.isNotEmpty()) {
             Text("Most stamps on a card", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Card { store.topMembers.forEach { Info(it.name, it.detail) } }
+            Card { store.topMembers.forEach { AnalyticsInfo(it.name, it.detail) } }
         }
         if (store.hourBars.isNotEmpty() && store.period != "today") {
             Text("Card activity by hour", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -2731,15 +2756,15 @@ private val Amber = Color(0xFF8A5A00)
 @Composable
 private fun KpiCard(kpi: Kpi, previous: String, modifier: Modifier) {
     Column(modifier.clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(kpi.label, color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Text(kpi.value, color = Forest, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(kpi.label, color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(kpi.value, color = Forest, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val change = kpi.change
         if (change == null) {
             Text("No earlier data", color = Muted, fontSize = 11.sp)
         } else {
             val up = change >= 0
             val amount = if (kpi.inPoints) "${String.format(Locale.US, "%.0f", kotlin.math.abs(change))} pts" else "${String.format(Locale.US, "%.0f", kotlin.math.abs(change))}%"
-            Text("${if (up) "▲" else "▼"} $amount $previous", color = if (up) Gold else Bad, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${if (up) "▲" else "▼"} $amount $previous", color = if (up) Gold else Bad, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -2849,6 +2874,8 @@ private fun StampScreen(store: CounterStore) {
     var query by remember { mutableStateOf("") }
     var stampCount by remember { mutableIntStateOf(1) }
     var amount by remember { mutableStateOf("") }
+    var confirmPrize by remember { mutableStateOf<ScanPrize?>(null) }
+    var confirmStamp by remember { mutableStateOf(false) }
     fun scan() {
         store.clearScan()
         startCodeScan(context, { code -> stampCount = 1; amount = ""; store.lookupScan(code) }) { message -> store.scanFailed(message) }
@@ -2915,6 +2942,16 @@ private fun StampScreen(store: CounterStore) {
         if (store.scanDone.isNotBlank()) Text(store.scanDone, color = Forest, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         if (store.scanNote.isNotBlank()) Text(store.scanNote, color = Bad, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         if (customer.usesPoints) {
+            if (customer.redeemablePrizes.isNotEmpty()) {
+                Text("Redeem points", color = Forest, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                customer.redeemablePrizes.forEach { prize ->
+                    Card {
+                        Text(prize.name, fontWeight = FontWeight.SemiBold, color = Ink)
+                        Text("${prize.cost} points", color = Muted)
+                        Secondary("Redeem ${prize.name}") { if (!store.scanBusy) confirmPrize = prize }
+                    }
+                }
+            }
             Field("Amount spent (₱)", amount, { amount = it.filter { ch -> ch.isDigit() || ch == '.' } }, number = true)
             val spent = amount.toDoubleOrNull() ?: 0.0
             val earn = store.previewPoints(spent, customer)
@@ -2950,9 +2987,17 @@ private fun StampScreen(store: CounterStore) {
                 store.changeStamps(stampCount)
                 stampCount = 1
             }
-            if (customer.rewardReady) Secondary(if (store.scanBusy) "Saving" else "Redeem reward") { if (!store.scanBusy) store.redeemStampReward() }
+            if (customer.rewardReady) Secondary(if (store.scanBusy) "Saving" else "Redeem reward") { if (!store.scanBusy) confirmStamp = true }
         }
         Secondary("Scan next customer") { scan() }
+        val prize = confirmPrize
+        if (prize != null || confirmStamp) AlertDialog(
+            onDismissRequest = { confirmPrize = null; confirmStamp = false },
+            title = { Text("Confirm redemption") },
+            text = { Text(if (prize != null) "Redeem ${prize.name} for ${prize.cost} points?" else "Redeem the available stamp reward for ${customer.name}?") },
+            confirmButton = { TextButton(onClick = { confirmPrize = null; confirmStamp = false; if (prize != null) store.redeemPointsPrize(prize) else store.redeemStampReward() }) { Text("Redeem") } },
+            dismissButton = { TextButton(onClick = { confirmPrize = null; confirmStamp = false }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -3444,7 +3489,7 @@ private fun Scroll(content: @Composable () -> Unit) {
 
 @Composable
 private fun Mark(size: Int) {
-    Image(painterResource(R.drawable.lt_mark), "Loyalty Tree", modifier = Modifier.size(size.dp).clip(CircleShape))
+    Image(painterResource(R.drawable.lt_mark), "Loyalty Tree", modifier = Modifier.size(size.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
 }
 
 @Composable
@@ -3617,6 +3662,14 @@ private fun normalizeHex(raw: String): String? {
     val cleaned = raw.trim().removePrefix("#")
     if (cleaned.length != 6 || cleaned.any { it !in "0123456789abcdefABCDEF" }) return null
     return "#${cleaned.lowercase()}"
+}
+
+@Composable
+private fun AnalyticsInfo(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(label, color = Muted, modifier = Modifier.weight(1f).padding(end = 8.dp), fontSize = 13.sp, lineHeight = 18.sp)
+        Text(value, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End, lineHeight = 18.sp)
+    }
 }
 
 @Composable

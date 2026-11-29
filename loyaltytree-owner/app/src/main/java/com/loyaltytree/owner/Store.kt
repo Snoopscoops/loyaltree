@@ -41,7 +41,7 @@ data class Member(val id: String, val name: String, val phone: String, val email
 data class MenuStockOption(val id: String, val name: String)
 data class MenuStockItem(val id: String, val name: String, val variants: List<MenuStockOption>)
 data class MenuStockRow(val branchId: String, val itemId: String, val variantKey: String,
-                        val opening: Int, val reserved: Int, val consumed: Int, val remaining: Int)
+                        val opening: Int, val reserved: Int, val consumed: Int, val remaining: Int, val repeatDaily: Boolean? = null)
 data class MenuRow(val id: String, val categoryId: String, val category: String, val name: String, val price: String, val priceNumber: String, val detail: String, val available: Boolean, val shown: Boolean, val sortOrder: Int = 0, val directGroups: List<String> = emptyList(), val excludedGroups: List<String> = emptyList(), val unavailableBranches: List<String> = emptyList())
 data class OptionChoice(val id: String, val name: String, val price: String)
 data class OptionGroup(val id: String, val name: String, val required: Boolean, val appliesToAll: Boolean, val categoryIds: List<String>, val options: List<OptionChoice>) {
@@ -108,6 +108,7 @@ data class TrendBar(val label: String, val sales: Double, val orders: Int)
 data class RankedItem(val name: String, val quantity: Int, val sales: String)
 data class InsightGroup(val label: String, val orders: Int, val share: Double, val topItem: String)
 data class InsightCard(val id: String, val title: String, val note: String, val groups: List<InsightGroup>, val hiddenGroups: Int)
+data class ScanPrize(val id: String, val name: String, val cost: Int)
 data class ScanCustomer(
     val id: String,
     val name: String,
@@ -121,7 +122,8 @@ data class ScanCustomer(
     val nextPrize: String,
     val nextPrizeCost: Int,
     val pointsPer: Double,
-    val pesosPer: Double
+    val pesosPer: Double,
+    val redeemablePrizes: List<ScanPrize> = emptyList()
 ) {
     val usesPoints get() = cardType == "points"
 }
@@ -217,6 +219,13 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
     var todayNew by mutableStateOf("0")
     var cameBackRate by mutableStateOf(0.0)
     var memberCount by mutableStateOf("0")
+    var homeCustomerCount by mutableStateOf("—")
+        private set
+    var homeRewardsToday by mutableStateOf("—")
+        private set
+    var homeMetricsLoading by mutableStateOf(false)
+        private set
+    private var homeMetricsGeneration = 0
     var cardName by mutableStateOf("Loyalty card")
     var stampGoal by mutableStateOf(8)
     var rewardName by mutableStateOf("Free reward")
@@ -391,6 +400,15 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
         churnSettingsNote = ""
         churnSettingsBusy = false
         members = emptyList()
+        analytics = emptyList()
+        homeCustomerCount = "—"
+        homeRewardsToday = "—"
+        homeMetricsLoading = false
+        homeMetricsGeneration++
+        memberCount = "0"
+        todayRewards = "0"
+        todayStamps = "0"
+        todayNew = "0"
         menuRows = emptyList()
         orders = emptyList()
         daySummary = null
@@ -406,10 +424,12 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
             return
         }
         startOrderWatch()
+        refreshHomeMetrics()
         viewModelScope.launch {
             loading = true
             status = ""
             val stats = io { API.get("/api/v1/business/${current.slug}/stats", current.token) }
+            if (session != current) return@launch
             val people = io { API.get("/api/v1/business/${current.slug}/customers", current.token) }
             val board = io { API.get("/api/v1/business/${current.slug}/geofence", current.token) }
             if (stats == null || people == null) {
@@ -424,7 +444,8 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             registerPush(current)
-            memberCount = fact(stats.second, "total_customers") ?: "0"
+            if (session != current) { loading = false; return@launch }
+            memberCount = fact(stats.second, "total_customers") ?: "—"
             members = parseMembers(people.second)
             if (board != null) applyBoard(board.second, board.first)
             loadSetup(current)
@@ -575,6 +596,28 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
     fun openOrdersFromNotification() {
         openOrdersTick += 1
         loadOrders()
+    }
+
+    fun refreshHomeMetrics() {
+        val current = session?.takeIf { it.isOwner } ?: return
+        val generation = ++homeMetricsGeneration
+        homeMetricsLoading = true
+        viewModelScope.launch {
+            val result = io { API.get("/api/v1/business/${current.slug}/home-metrics", current.token) }
+            if (session != current || generation != homeMetricsGeneration) return@launch
+            val data = result?.second as? JSONObject
+            val localDay = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Manila")).toString()
+            val valid = result != null && result.first in 200..299 && data != null &&
+                data.optString("timezone") == "Asia/Manila" && data.optString("date") == localDay
+            fun metric(key: String): String {
+                if (!valid) return "—"
+                val value = data?.opt(key)
+                return if (value is Number && value.toLong() >= 0) API.plain(value) ?: "—" else "—"
+            }
+            homeCustomerCount = metric("customer_count")
+            homeRewardsToday = metric("rewards_today")
+            homeMetricsLoading = false
+        }
     }
 
     private suspend fun loadSetup(current: OwnerSession) {
@@ -987,7 +1030,17 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
                     nextCost = cost
                 }
             }
-            val rewardReady = if (type == "points") ready.isNotBlank() else (customer.optBoolean("reward_unlocked") || stamps >= goal)
+            val redeemablePrizes = buildList {
+                for (i in 0 until prizes.length()) {
+                    val prize = prizes.optJSONObject(i) ?: continue
+                    val prizeId = prize.optString("id")
+                    val cost = prize.optInt("points_cost")
+                    if (prizeId.isNotBlank() && cost > 0 && cost <= points)
+                        add(ScanPrize(prizeId, prize.optString("name").ifBlank { "Reward" }, cost))
+                }
+            }
+            // A stamp total alone cannot establish that a milestone is still unclaimed.
+            val rewardReady = if (type == "points") redeemablePrizes.isNotEmpty() else customer.optBoolean("reward_unlocked")
             scanCustomer = ScanCustomer(
                 id = customer.optString("public_id").ifBlank { id },
                 name = customer.optString("name").ifBlank { "Customer" },
@@ -997,11 +1050,12 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
                 goal = goal,
                 points = points,
                 rewardReady = rewardReady,
-                rewardName = if (type == "points") ready else program.optString("reward_name").ifBlank { rewardName },
+                rewardName = if (type == "points") redeemablePrizes.firstOrNull()?.name.orEmpty() else program.optString("reward_name").ifBlank { rewardName },
                 nextPrize = next,
                 nextPrizeCost = nextCost,
                 pointsPer = num(program.opt("points_per_amount")) ?: 0.0,
-                pesosPer = (num(program.opt("points_amount_pesos")) ?: 1.0).coerceAtLeast(1.0)
+                pesosPer = (num(program.opt("points_amount_pesos")) ?: 1.0).coerceAtLeast(1.0),
+                redeemablePrizes = redeemablePrizes
             )
             scanDone = done
         }
@@ -1076,20 +1130,51 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun redeemStampReward() {
+    fun redeemStampReward() = redeemReward(null)
+
+    fun redeemPointsPrize(prize: ScanPrize) = redeemReward(prize)
+
+    private val pendingRedemptions = mutableMapOf<String, Pair<String, String>>()
+
+    private fun redeemReward(prize: ScanPrize?) {
         val current = session ?: return
         val customer = scanCustomer ?: return
+        if (scanBusy) return
+        if (prize == null && (customer.usesPoints || !customer.rewardReady)) return
+        if (prize != null && (!customer.usesPoints || prize !in customer.redeemablePrizes)) return
+        val customerScope = "${current.slug}|${customer.id}"
+        val operation = prize?.id ?: "stamp"
+        val existing = pendingRedemptions[customerScope]
+        if (existing != null && existing.first != operation) {
+            scanNote = "An earlier redemption for this customer was not confirmed. Resolve that redemption before starting another."
+            return
+        }
+        val requestId = existing?.second ?: java.util.UUID.randomUUID().toString()
+        pendingRedemptions[customerScope] = operation to requestId
+        scanBusy = true
+        scanNote = ""
+        scanDone = ""
         viewModelScope.launch {
-            scanBusy = true
-            scanNote = ""
             val body = JSONObject().put("customer_public_id", customer.id).put("as_owner", current.isOwner)
-            val result = io { API.post("/api/v1/business/${current.slug}/reward/redeem", current.token, body) }
-            scanBusy = false
-            if (result == null || result.first >= 400) {
-                scanNote = if (result == null) "Could not reach the server." else API.message(result.second, "Could not redeem the reward.")
+            if (prize != null) body.put("prize_id", prize.id)
+            val path = if (prize == null) "reward/redeem" else "points-redeem"
+            val result = io { API.post("/api/v1/business/${current.slug}/$path", current.token, body, requestId) }
+            if (session != current) return@launch
+            val json = result?.second as? JSONObject
+            if (result != null && result.first in 200..299 && json?.optBoolean("success") == true) {
+                pendingRedemptions.remove(customerScope)
+                scanBusy = false
+                loadScanCustomer(customer.id, "Reward redeemed for ${customer.name}.")
+                refreshHomeMetrics()
                 return@launch
             }
-            loadScanCustomer(customer.id, "Reward redeemed for ${customer.name}.")
+            scanBusy = false
+            if (result != null && result.first in 400..499 && result.first != 409) {
+                pendingRedemptions.remove(customerScope)
+                scanNote = API.message(result.second, "Could not redeem the reward.")
+            } else {
+                scanNote = "Redemption not confirmed. Refresh this card and retry the same reward only if still available."
+            }
         }
     }
 
@@ -1404,7 +1489,7 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
                 val x = rows.optJSONObject(i) ?: continue
                 add(MenuStockRow(x.optString("branch_public_id"),x.optString("item_public_id"),
                     x.optString("variant_key","*"), x.optInt("initial_servings"),
-                    x.optInt("reserved"),x.optInt("consumed"),x.optInt("remaining")))
+                    x.optInt("reserved"),x.optInt("consumed"),x.optInt("remaining"),x.opt("repeat_daily") as? Boolean))
             } }
             menuStockNote = ""
         }

@@ -1,0 +1,36 @@
+name: Android owner compile verification
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'loyaltytree-owner/**'
+      - '.github/workflows/android-owner-verify.yml'
+      - 'ci/android-owner-compile/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Prepare compile-only project (no production assets or Firebase configuration)
+        run: |
+          set -euo pipefail
+          cp -R ci/android-owner-compile "$RUNNER_TEMP/owner-compile"
+          mkdir -p "$RUNNER_TEMP/owner-compile/app/src/main/java"
+          cp -R loyaltytree-owner/app/src/main/java/com "$RUNNER_TEMP/owner-compile/app/src/main/java/"
+      - name: Compile all Android owner Kotlin source
+        run: gradle --no-daemon -p "$RUNNER_TEMP/owner-compile" :app:compileDebugKotlin --stacktrace
