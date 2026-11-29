@@ -155,6 +155,7 @@ private sealed class Page {
     data object Account : Page()
     data object Billing : Page()
     data object Payments : Page()
+    data object BusinessTools : Page()
     data object Points : Page()
     data object Cashiers : Page()
     data object Stamp : Page()
@@ -805,6 +806,7 @@ private fun Shell(store: CounterStore, opening: Boolean, onOpeningFinished: () -
                     Page.Account -> AccountScreen(store) { page = Page.Billing }
                     Page.Billing -> BillingScreen(store)
                     Page.Payments -> if (store.session?.isOwner == true) PaymentsPreviewScreen(store) else Scroll { Text("Owner access required.", color = Bad) }
+                    Page.BusinessTools -> MerchantBusinessToolsNative(store.session)
                     Page.Points -> PointsScreen()
                     Page.Cashiers -> CashiersScreen(store)
                     Page.Stamp -> StampScreen(store)
@@ -835,6 +837,7 @@ private fun pageTitle(page: Page, store: CounterStore): String = when (page) {
     Page.Account -> "Account"
     Page.Billing -> "Billing"
     Page.Payments -> "Payments"
+    Page.BusinessTools -> "Business Tools"
     Page.Points -> "LT Points"
     Page.Cashiers -> "Cashiers"
     Page.Stamp -> if (store.cardType == "points") "Add points" else "Add a stamp"
@@ -2374,6 +2377,7 @@ private fun MoreScreen(store: CounterStore, open: (Page) -> Unit, openMenu: () -
             RowLink("Reservations", "Calendar and booking requests") { open(Page.Reservations) }
             if (store.session?.isOwner == true) {
                 RowLink("Payments", "Digital collections · preview") { open(Page.Payments) }
+                RowLink("Business Tools", "Support, weekly recaps and help") { open(Page.BusinessTools) }
             }
             RowLink("Analytics", "Last 30 days") { open(Page.Analytics) }
             RowLink("Notifications", "Birthday, churn, and announcements") { open(Page.Greetings) }
