@@ -1,7 +1,7 @@
 name: Support and team isolated verification
 on:
   push:
-    branches: [feature/support-weekly-recaps]
+    branches: [feature/support-weekly-recaps, feature/saturday-weekly-recaps]
   pull_request:
     branches: [main]
 permissions:
