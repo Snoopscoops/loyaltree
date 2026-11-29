@@ -184,6 +184,7 @@ private sealed class MenuSheet {
 fun LoyaltyTreeApp(store: CounterStore = viewModel()) {
     val current = store.session
     var login by remember { mutableStateOf(false) }
+    var teamLogin by remember { mutableStateOf(false) }
     // One opening per activity ViewModel, including a restored owner session.
     // A notification deep link must go straight to Orders instead of the intro.
     var opening by remember { mutableStateOf(!store.seenOpening) }
@@ -194,13 +195,15 @@ fun LoyaltyTreeApp(store: CounterStore = viewModel()) {
     LaunchedEffect(current?.slug, current?.isStaff, store.openOrdersTick) {
         if (current != null) {
             login = false
+            teamLogin = false
             if (current.isStaff || store.openOrdersTick > 0) finishOpening()
         }
     }
     when {
+        current == null && teamLogin -> PlatformTeamSignIn { teamLogin = false }
         current == null && login -> {
             BackHandler { login = false }
-            LoginScreen(store)
+            LoginScreen(store) { teamLogin = true }
         }
         current == null -> WelcomeScreen(opening, onFinished = { finishOpening() },
             onLogin = { finishOpening(); login = true })
@@ -849,7 +852,7 @@ private fun pageTitle(page: Page, store: CounterStore): String = when (page) {
 }
 
 @Composable
-private fun LoginScreen(store: CounterStore) {
+private fun LoginScreen(store: CounterStore, openTeam: () -> Unit) {
     val context = LocalContext.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -875,6 +878,7 @@ private fun LoginScreen(store: CounterStore) {
                 }
             }
         }
+        TextButton(enabled = !store.loading, onClick = openTeam) { Text("LoyaltyTree Team sign-in", color = Forest) }
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(18.dp)) {
             Field("Email", email, { email = it })
