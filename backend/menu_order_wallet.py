@@ -209,6 +209,17 @@ def make_menu_order_wallet(*, db, get_customer, get_program, uses_points, uses_s
         points_on, stamps_on = bool(uses_points(program)), bool(uses_stamps(program))
         if not points_on and not stamps_on:
             return {'skipped': 'card_has_no_purchase_earning'}
+        if order.get('earning_rules_snapshot') is not None:
+            try:
+                try:
+                    from .menu_category_earning import settled_earning_amounts
+                except ImportError:
+                    from menu_category_earning import settled_earning_amounts
+                total, stamps_on = settled_earning_amounts(
+                    order, total, points_on=points_on, stamps_on=stamps_on)
+            except ValueError as exc:
+                _log(f'category earning reconciliation failed: {exc}')
+                return {'skipped': 'category_reconciliation_failed'}
         if not await asyncio.to_thread(claim, order, customer, 'award', 'completed'):
             return {'skipped': 'already_awarded'}
         try:
