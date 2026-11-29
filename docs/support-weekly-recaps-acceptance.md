@@ -13,7 +13,7 @@ Development only. Do not deploy or apply production schema until verified.
 - Test concurrent assignment, unread cursor races, duplicate retries, internal note isolation, and reply attribution.
 
 ## Weekly recaps
-- Previous Monday–Sunday Asia/Manila; proposed publication Monday 08:00. Owner-only default.
+- Previous Saturday–Friday Asia/Manila; publication Saturday 08:00. Owner-only default.
 - Immutable versioned report per business/branch/week; idempotent generation, bounded batches, retries and publication after successful calculation.
 - Visual sales trend, top products, loyalty enrollments and redemption, linked repeat buyers, staff/order timing when available; previous-week comparison with denominators and explicit missing-data status.
 - Confirmed cash-only financial metrics until online settlement verified; no offline POS inference. No raw customer identities or small demographic cohorts.
