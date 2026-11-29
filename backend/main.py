@@ -52491,6 +52491,12 @@ except ImportError:
     from menu_order_access import register_menu_order_access_routes
 register_menu_order_access_routes(app, operator=_menu_order_operator)
 try:
+    from .menu_staff_intelligence import register_menu_staff_intelligence
+except ImportError:
+    from menu_staff_intelligence import register_menu_staff_intelligence
+register_menu_staff_intelligence(app, db=supabase, operator=_menu_order_operator)
+
+try:
     from .menu_order_push import register_menu_order_push_routes
 except ImportError:
     from menu_order_push import register_menu_order_push_routes
