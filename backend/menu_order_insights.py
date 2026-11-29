@@ -854,6 +854,23 @@ def register_menu_order_insight_routes(app, *, db, get_business, require_owner, 
                                 weekday=None if weekday == -1 else weekday,
                                 hour=None if hour == -1 else hour,
                                 today=datetime.now(MANILA).date())
+        # Names are display labels only; historical category IDs are never inferred
+        # from current product assignments.
+        revenue = report['product_revenue']
+        category_names = {}
+        try:
+            category_rows = db.table('order_ahead_categories').select('public_id,name').eq(
+                'business_id', business['id']).execute().data or []
+            category_names = {str(row['public_id']): row['name'] for row in category_rows}
+        except Exception:
+            pass  # Keep financial report available if catalog labels cannot load.
+        branch_names = {branch_key(row): branch_label(row) for row in reversed(scoped)}
+        for row in revenue['categories']:
+            key = row['category_id']
+            row['name'] = category_names.get(key) or ('Historical category · ' + key if key else 'Uncategorized')
+        for row in revenue['branches'] + revenue['branch_products']:
+            key = row['branch_id']
+            row['branch_name'] = branch_names.get(key) or ('Branch · ' + key if key else 'Unassigned branch')
         report['limited_to_max_orders'] = len(rows) >= MAX_ROWS
         if report['limited_to_max_orders']:
             report['notes'].append('Reporting source reached its row limit; reduce the date window for complete results.')
