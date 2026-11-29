@@ -88,6 +88,7 @@ internal fun CustomerPulseNativeScreen(session: OwnerSession, productOnly: Boole
                 PulseValue("Average per table visit", php(summary, "average_per_table_visit"), "Needs a seating/session ID")
                 PulseValue("Average per table-day", php(summary, "average_per_table_day"), "Table number within one branch and date, not per seating")
             }
+            if (productOnly) ProductRevenueNative(report.optJSONObject("product_revenue"))
             val products = report.optJSONArray("products") ?: JSONArray()
             StitchSurface {
                 StitchSectionTitle("Top purchased products", "Paid orders, by quantity")
@@ -202,3 +203,70 @@ private fun php(data: JSONObject, key: String): String {
 }
 
 private fun hourLabel(hour: Int): String = "${if (hour % 12 == 0) 12 else hour % 12} ${if (hour < 12) "AM" else "PM"}"
+
+
+@Composable
+private fun ProductRevenueNative(revenue: JSONObject?) {
+    if (revenue == null) {
+        StitchSurface {
+            Text("Revenue breakdown is unavailable. The updated reporting API is required.", color = StitchStyle.muted)
+        }
+        return
+    }
+    fun objects(key: String): List<JSONObject> {
+        val rows = revenue.optJSONArray(key) ?: JSONArray()
+        return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+    }
+    val products = objects("products")
+    val categories = objects("categories")
+    val branches = objects("branches")
+    val branchProducts = objects("branch_products")
+    var selectedBranch by remember(revenue) { mutableStateOf<String?>(null) }
+    StitchSurface {
+        StitchSectionTitle("Confirmed cash sales", "Selected date period · all products and times")
+        PulseValue("Recorded cash sales", php(revenue, "cash_sales"), "Confirmed cash order totals")
+        PulseValue("Allocated product revenue", php(revenue, "attributed_revenue"), "Proportional to recorded line totals")
+        PulseValue("Unattributed revenue", php(revenue, "unattributed_revenue"), "Missing or inconsistent line details")
+        Text("Allocated revenue is an estimate, not a settlement or accounting report. Other payment methods are excluded.", color = StitchStyle.muted, fontSize = 11.sp)
+    }
+    StitchSurface {
+        StitchSectionTitle("Category revenue", "Historical category IDs · current display names")
+        if (categories.isEmpty()) Text("No attributable category revenue.", color = StitchStyle.muted)
+        categories.forEach { row ->
+            PulseValue(row.optString("name").ifBlank { "Uncategorized" }, php(row, "revenue"), "Allocated confirmed cash sales")
+        }
+    }
+    StitchSurface {
+        StitchSectionTitle("Product sales contribution", "Top 100 products by allocated revenue")
+        if (products.isEmpty()) Text("No attributable product revenue.", color = StitchStyle.muted)
+        products.forEach { row ->
+            val share = if (row.isNull("sales_share_percent")) "—" else String.format(Locale.US, "%.1f%%", row.optDouble("sales_share_percent"))
+            PulseValue(row.optString("name"), php(row, "revenue"),
+                "${row.optInt("quantity")} units · $share of cash sales · ${row.optInt("distinct_bills")} distinct bills")
+            Text("${row.optInt("linked_repeat_buyers")} repeat linked buyers / ${row.optInt("linked_buyers")} linked buyers",
+                color = StitchStyle.muted, fontSize = 11.sp)
+        }
+    }
+    StitchSurface {
+        StitchSectionTitle("Branch comparison", "Confirmed cash sales by recorded branch")
+        if (branches.isEmpty()) Text("No recorded cash sales.", color = StitchStyle.muted)
+        branches.forEach { row ->
+            PulseValue(row.optString("branch_name"), php(row, "cash_sales"), "Confirmed cash")
+        }
+        if (branches.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                PulseChip("All branches", selectedBranch == null) { selectedBranch = null }
+                branches.forEach { row ->
+                    val id = row.optString("branch_id")
+                    PulseChip(row.optString("branch_name"), selectedBranch == id) { selectedBranch = id }
+                }
+            }
+            val shown = branchProducts.filter { selectedBranch == null || it.optString("branch_id") == selectedBranch }
+            if (shown.isEmpty()) Text("No matching products in the returned ranking.", color = StitchStyle.muted)
+            shown.forEach { row ->
+                PulseValue(row.optString("name"), php(row, "revenue"), row.optString("branch_name"))
+            }
+            Text("Branch-product ranking is limited to the top 100 combinations across the report; this is not a complete per-branch catalog.", color = StitchStyle.muted, fontSize = 11.sp)
+        }
+    }
+}
