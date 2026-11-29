@@ -25,5 +25,7 @@ DO $$ DECLARE t text; BEGIN
   EXECUTE format('CREATE POLICY lt_modules_insert ON public.%I FOR INSERT TO lt_modules_api WITH CHECK(true)',t);
  END LOOP;
 END $$;
+GRANT UPDATE(materialized_at) ON public.lt_notification_events TO lt_modules_api;
+CREATE POLICY lt_modules_events_materialize ON public.lt_notification_events FOR UPDATE TO lt_modules_api USING(true) WITH CHECK(true);
 CREATE POLICY lt_modules_recaps_read ON public.lt_weekly_recaps FOR SELECT TO lt_modules_api USING(true);
 COMMIT;
