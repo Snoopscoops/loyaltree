@@ -167,3 +167,46 @@ BEGIN
 END $function$;
 REVOKE EXECUTE ON FUNCTION public.menu_transition_counter_order(bigint,text,text,text,text,text,numeric) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.menu_transition_counter_order(bigint,text,text,text,text,text,numeric) TO service_role;
+
+-- Cover the legacy and checkout-reward status paths without rewriting the
+-- redemption engine. Lock and validate scope before changing the order.
+CREATE OR REPLACE FUNCTION public.menu_staff_legacy_transition(
+ p_business_id bigint,p_branch text,p_order_public_id text,p_target text,p_actor text)
+RETURNS jsonb LANGUAGE plpgsql SET search_path TO '' AS $function$
+DECLARE
+ v_order public.menu_counter_orders%ROWTYPE;
+ v_previous text;
+ v_result jsonb;
+BEGIN
+ IF p_target NOT IN ('preparing','ready','completed') OR p_target IS NULL THEN
+   RAISE EXCEPTION 'Invalid order transition' USING ERRCODE='22023';
+ END IF;
+ v_order := public.menu_lock_counter_order(p_business_id,p_branch,p_order_public_id);
+ v_previous := v_order.status;
+ IF v_previous=p_target THEN RETURN to_jsonb(v_order); END IF;
+ IF v_previous NOT IN ('new','preparing','ready')
+    OR (v_previous='ready' AND p_target='preparing') THEN
+   RAISE EXCEPTION 'Order cannot move to that status' USING ERRCODE='23514';
+ END IF;
+ IF v_order.payment_method IS DISTINCT FROM 'cash'
+    OR v_order.payment_status IS DISTINCT FROM 'paid' THEN
+   RAISE EXCEPTION 'Confirm cash payment first' USING ERRCODE='23514';
+ END IF;
+ IF v_order.batch_a_stock_tracked AND coalesce(v_order.checkout_reward_kind,'')='' THEN
+   RAISE EXCEPTION 'Use grouped order transition' USING ERRCODE='23514';
+ END IF;
+ IF coalesce(v_order.checkout_reward_kind,'')<>'' AND p_target='completed' THEN
+   v_result := public.menu_finalize_cash_reward_order(p_business_id::integer,p_order_public_id,p_target);
+ ELSE
+   UPDATE public.menu_counter_orders SET status=p_target
+    WHERE business_id=p_business_id AND public_id=p_order_public_id
+    AND branch_public_id IS NOT DISTINCT FROM p_branch RETURNING * INTO v_order;
+   v_result := to_jsonb(v_order);
+ END IF;
+ PERFORM public.menu_record_staff_transition(p_business_id,p_order_public_id,p_branch,p_actor,
+   CASE WHEN p_target='preparing' AND v_previous='new' THEN 'accepted' ELSE p_target END,
+   v_previous,p_target);
+ RETURN v_result;
+END $function$;
+REVOKE ALL ON FUNCTION public.menu_staff_legacy_transition(bigint,text,text,text,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.menu_staff_legacy_transition(bigint,text,text,text,text) TO service_role;
