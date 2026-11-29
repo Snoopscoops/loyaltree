@@ -52480,6 +52480,13 @@ except ImportError:
     from menu_order_access import register_menu_order_access_routes
 register_menu_order_access_routes(app, operator=_menu_order_operator)
 try:
+    from .menu_category_earning import register_category_earning_routes
+except ImportError:
+    from menu_category_earning import register_category_earning_routes
+register_category_earning_routes(app, db=supabase,
+    owner_business=lambda public_id, authorization: _oa_require_owner_business(public_id, authorization, catalog=True))
+
+try:
     from .menu_order_push import register_menu_order_push_routes
 except ImportError:
     from menu_order_push import register_menu_order_push_routes
