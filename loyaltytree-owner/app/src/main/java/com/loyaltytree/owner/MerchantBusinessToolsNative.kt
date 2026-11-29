@@ -41,7 +41,17 @@ internal fun MerchantBusinessToolsNative(session:OwnerSession?,initialScreen:Str
         Column(Modifier.fillMaxSize()){
             if(screen.isNotBlank())OutlinedButton(onClick={screen=""},modifier=Modifier.padding(8.dp)){Text("Back to business tools")}
             Box(Modifier.weight(1f).fillMaxWidth()){
-                when(if(!loading&&available[screen]==true)screen else ""){
+                when {
+                    screen=="help_center" && available[screen]!=true -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Text("Help Center",style=MaterialTheme.typography.headlineSmall)
+                        Text("Basic guides · available offline",style=MaterialTheme.typography.bodyMedium)
+                        Text("Scan rewards: open Scan to earn or Scan to stamp, scan the wallet card, then confirm the action.")
+                        Text("Menu: open Menu to edit items, manage daily stock and choose reward-eligible categories.")
+                        Text("Point of Intelligence: open the Home shortcut to view business, customer, product and staff reports.")
+                        Text("Live support and report notifications require server activation.",style=MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick={screen="support_chat"}){Text("Support Chat availability")}
+                    }
+                    else -> when(if(!loading&&available[screen]==true)screen else ""){
                     "support_chat"->SupportConversationNative(chat,false,available["support_chat"]==true)
                     "weekly_recaps"->WeeklyBusinessRecapNative(recap,enabled=available["weekly_recaps"]==true)
                     "notification_center"->PlatformNotificationCenter(notifications,enabled=available["notification_center"]==true,openTarget={type,_->
@@ -64,6 +74,7 @@ internal fun MerchantBusinessToolsNative(session:OwnerSession?,initialScreen:Str
                             }
                         }
                         OutlinedButton(enabled=!loading,onClick={refresh++}){Text("Refresh availability")}
+                    }
                     }
                 }
             }

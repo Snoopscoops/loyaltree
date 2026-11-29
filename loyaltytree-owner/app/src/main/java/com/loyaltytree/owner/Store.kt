@@ -1134,7 +1134,7 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
 
     fun redeemPointsPrize(prize: ScanPrize) = redeemReward(prize)
 
-    private var redeemPending: Pair<String, String>? = null
+    private val pendingRedemptions = mutableMapOf<String, Pair<String, String>>()
 
     private fun redeemReward(prize: ScanPrize?) {
         val current = session ?: return
@@ -1142,14 +1142,15 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
         if (scanBusy) return
         if (prize == null && (customer.usesPoints || !customer.rewardReady)) return
         if (prize != null && (!customer.usesPoints || prize !in customer.redeemablePrizes)) return
-        val operation = "${current.slug}|${customer.id}|${prize?.id ?: "stamp"}"
-        val existing = redeemPending
+        val customerScope = "${current.slug}|${customer.id}"
+        val operation = prize?.id ?: "stamp"
+        val existing = pendingRedemptions[customerScope]
         if (existing != null && existing.first != operation) {
-            scanNote = "An earlier redemption was not confirmed. Resolve that redemption before starting another."
+            scanNote = "An earlier redemption for this customer was not confirmed. Resolve that redemption before starting another."
             return
         }
         val requestId = existing?.second ?: java.util.UUID.randomUUID().toString()
-        redeemPending = operation to requestId
+        pendingRedemptions[customerScope] = operation to requestId
         scanBusy = true
         scanNote = ""
         scanDone = ""
@@ -1161,18 +1162,18 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
             if (session != current) return@launch
             val json = result?.second as? JSONObject
             if (result != null && result.first in 200..299 && json?.optBoolean("success") == true) {
-                redeemPending = null
+                pendingRedemptions.remove(customerScope)
                 scanBusy = false
                 loadScanCustomer(customer.id, "Reward redeemed for ${customer.name}.")
                 refreshHomeMetrics()
                 return@launch
             }
             scanBusy = false
-            if (result != null && result.first in 400..499) {
-                redeemPending = null
+            if (result != null && result.first in 400..499 && result.first != 409) {
+                pendingRedemptions.remove(customerScope)
                 scanNote = API.message(result.second, "Could not redeem the reward.")
             } else {
-                scanNote = "Redemption not confirmed. Retry the same reward to check the request; do not issue another reward."
+                scanNote = "Redemption not confirmed. Refresh this card and retry the same reward only if still available."
             }
         }
     }

@@ -2645,11 +2645,11 @@ private fun AnalyticsScreen(store: CounterStore) {
             val before = report.optJSONObject("previous") ?: JSONObject()
             Text("Business Intelligence", color = Forest, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Card {
-                Info("Confirmed cash sales", peso(now.optDouble("cash_sales")))
-                Info("Previous comparable period", peso(before.optDouble("cash_sales")))
-                Info("Paid order rows", now.optInt("paid_order_rows").toString())
-                Info("Identified bills", now.optInt("identified_bills").toString())
-                Info("Loyalty-linked order share", if (now.isNull("linked_order_percent")) "—" else "${now.optDouble("linked_order_percent")}%")
+                AnalyticsInfo("Confirmed cash sales", peso(now.optDouble("cash_sales")))
+                AnalyticsInfo("Previous comparable period", peso(before.optDouble("cash_sales")))
+                AnalyticsInfo("Paid order rows", now.optInt("paid_order_rows").toString())
+                AnalyticsInfo("Identified bills", now.optInt("identified_bills").toString())
+                AnalyticsInfo("Loyalty-linked order share", if (now.isNull("linked_order_percent")) "—" else "${now.optDouble("linked_order_percent")}%")
                 Text("Linked order share is not new customer conversion. Add-ons are separate order rows.", color = Muted, fontSize = 12.sp)
             }
             val branches = report.optJSONArray("branches") ?: JSONArray()
@@ -2659,11 +2659,11 @@ private fun AnalyticsScreen(store: CounterStore) {
                 val row = branches.optJSONObject(i) ?: continue
                 Card {
                     Text(row.optString("name"), color = Ink, fontWeight = FontWeight.Bold)
-                    Info("Confirmed cash", peso(row.optDouble("cash_sales")))
-                    Info("Previous period", peso(row.optDouble("previous_cash_sales")))
-                    Info("Sales change", if (row.isNull("cash_change_percent")) "No comparable cash sales" else "${row.optDouble("cash_change_percent")}%")
-                    Info("Paid order rows", row.optInt("paid_order_rows").toString())
-                    Info("Linked order share", if (row.isNull("linked_order_percent")) "—" else "${row.optDouble("linked_order_percent")}%")
+                    AnalyticsInfo("Confirmed cash", peso(row.optDouble("cash_sales")))
+                    AnalyticsInfo("Previous period", peso(row.optDouble("previous_cash_sales")))
+                    AnalyticsInfo("Sales change", if (row.isNull("cash_change_percent")) "No comparable cash sales" else "${row.optDouble("cash_change_percent")}%")
+                    AnalyticsInfo("Paid order rows", row.optInt("paid_order_rows").toString())
+                    AnalyticsInfo("Linked order share", if (row.isNull("linked_order_percent")) "—" else "${row.optDouble("linked_order_percent")}%")
                 }
             }
             Text("Confirmed cash digital-menu orders only. Other analytics below may use a different order population.", color = Muted, fontSize = 12.sp)
@@ -2680,12 +2680,12 @@ private fun AnalyticsScreen(store: CounterStore) {
         store.purchaseFrequency?.let { frequency ->
             Text("Customer purchase frequency", color = Forest, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Card {
-                Info("Linked buyers", frequency.optInt("linked_buyers").toString())
-                Info("Repeat buyers", frequency.optInt("repeat_buyers").toString())
-                Info("Single-bill buyers", frequency.optInt("single_bill_buyers").toString())
-                Info("Repeat buyer rate", if (frequency.isNull("repeat_buyer_percent")) "—" else "${frequency.optDouble("repeat_buyer_percent")}%")
-                Info("Average bills per buyer", if (frequency.isNull("average_bills_per_buyer")) "—" else String.format(Locale.US, "%.2f", frequency.optDouble("average_bills_per_buyer")))
-                Info("Average cash spend per buyer", if (frequency.isNull("average_cash_spend_per_buyer")) "—" else peso(frequency.optDouble("average_cash_spend_per_buyer")))
+                AnalyticsInfo("Linked buyers", frequency.optInt("linked_buyers").toString())
+                AnalyticsInfo("Repeat buyers", frequency.optInt("repeat_buyers").toString())
+                AnalyticsInfo("Single-bill buyers", frequency.optInt("single_bill_buyers").toString())
+                AnalyticsInfo("Repeat buyer rate", if (frequency.isNull("repeat_buyer_percent")) "—" else "${frequency.optDouble("repeat_buyer_percent")}%")
+                AnalyticsInfo("Average bills per buyer", if (frequency.isNull("average_bills_per_buyer")) "—" else String.format(Locale.US, "%.2f", frequency.optDouble("average_bills_per_buyer")))
+                AnalyticsInfo("Average cash spend per buyer", if (frequency.isNull("average_cash_spend_per_buyer")) "—" else peso(frequency.optDouble("average_cash_spend_per_buyer")))
                 Text("Cash-confirmed linked bills in this period only. Excludes test payments and unlinked purchases.", color = Muted, fontSize = 12.sp)
             }
         }
@@ -2727,11 +2727,11 @@ private fun AnalyticsScreen(store: CounterStore) {
         Text("Birthdays this month", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text(if (birthdays.isEmpty()) "No birthdays this month." else "${birthdays.size} ${if (birthdays.size == 1) "member" else "members"}.", color = Forest, fontWeight = FontWeight.SemiBold)
         birthdays.take(6).forEach { member ->
-            Card { Info(member.name, "${months.getOrElse(member.birthdayMonth) { "" }} ${member.birthdayDay}") }
+            Card { AnalyticsInfo(member.name, "${months.getOrElse(member.birthdayMonth) { "" }} ${member.birthdayDay}") }
         }
         if (store.topMembers.isNotEmpty()) {
             Text("Most stamps on a card", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Card { store.topMembers.forEach { Info(it.name, it.detail) } }
+            Card { store.topMembers.forEach { AnalyticsInfo(it.name, it.detail) } }
         }
         if (store.hourBars.isNotEmpty() && store.period != "today") {
             Text("Card activity by hour", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -3665,10 +3665,18 @@ private fun normalizeHex(raw: String): String? {
 }
 
 @Composable
-private fun Info(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+private fun AnalyticsInfo(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Text(label, color = Muted, modifier = Modifier.weight(1f).padding(end = 8.dp), fontSize = 13.sp, lineHeight = 18.sp)
         Text(value, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End, lineHeight = 18.sp)
+    }
+}
+
+@Composable
+private fun Info(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Muted, modifier = Modifier.weight(0.9f), fontSize = 13.sp)
+        Text(value, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1.4f), lineHeight = 18.sp)
     }
 }
 
