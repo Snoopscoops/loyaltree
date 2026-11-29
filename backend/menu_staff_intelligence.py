@@ -4,6 +4,39 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Header, HTTPException, Query
 
 
+def activity_metrics(events):
+    """Summarize observed events only; never impute missing durations."""
+    accounts = {}
+    orders = {}
+    def parse(value):
+        try:
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return stamp if stamp.tzinfo else None
+        except (AttributeError, TypeError, ValueError):
+            return None
+    for event in events:
+        actor = event.get("actor")
+        operation = event.get("operation")
+        if actor:
+            row = accounts.setdefault(actor, {"actor": actor, "name": event.get("staff_name") or actor,
+                                               "actions": 0, "completed": 0})
+            row["actions"] += 1
+            row["completed"] += int(operation == "completed")
+        stamp = parse(event.get("created_at"))
+        order = event.get("order_public_id")
+        if stamp and order and operation in ("preparing", "ready", "completed"):
+            stages = orders.setdefault(order, {})
+            stages[operation] = min(stamp, stages.get(operation, stamp))
+    def duration(target):
+        seconds = [(row[target] - row["preparing"]).total_seconds()
+                   for row in orders.values()
+                   if target in row and "preparing" in row and row[target] >= row["preparing"]]
+        return {"sample_size": len(seconds),
+                "average_seconds": round(sum(seconds) / len(seconds), 1) if seconds else None}
+    return {"preparation": duration("ready"), "completion": duration("completed"),
+            "accounts": sorted(accounts.values(), key=lambda row: (-row["completed"], -row["actions"], row["actor"]))}
+
+
 def register_menu_staff_intelligence(app, *, db, operator):
     @app.get("/api/v1/business/{public_id}/menu-orders/staff-intelligence")
     def staff_intelligence(public_id: str, days: int = Query(7, ge=1, le=90),
@@ -26,4 +59,4 @@ def register_menu_staff_intelligence(app, *, db, operator):
         for event in events:
             totals[event["operation"]] += 1
         return {"events": events, "recent_action_counts": dict(totals),
-                "days": days, "limit": 200, "truncated": len(events) >= 200}
+                "metrics": activity_metrics(events), "days": days, "limit": 200, "truncated": len(events) >= 200}
