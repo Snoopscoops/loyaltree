@@ -509,6 +509,39 @@ def period_report(rows, previous_rows, customers, period, today, branch=''):
     except ImportError:
         from menu_customer_pulse_v192 import purchase_frequency
     report['purchase_frequency'] = purchase_frequency(scoped)
+    def confirmed(rows):
+        return [r for r in rows if r.get('status') != 'cancelled'
+                and r.get('payment_status') == 'paid' and r.get('payment_method') == 'cash']
+    def cash_metrics(rows):
+        bills = {(branch_key(r), str(r.get('parent_order_public_id') or r.get('public_id') or ''))
+                 for r in rows if r.get('parent_order_public_id') or r.get('public_id')}
+        linked = sum(bool(r.get('member_customer_public_id')) for r in rows)
+        sales = round(sum(_money(r.get('total')) for r in rows), 2)
+        return {'cash_sales': sales, 'paid_order_rows': len(rows), 'identified_bills': len(bills),
+                'linked_order_rows': linked,
+                'linked_order_percent': round(100 * linked / len(rows), 1) if rows else None}
+    paid_now, paid_before = confirmed(scoped), confirmed(earlier)
+    branch_rows = defaultdict(list)
+    for row in paid_now:
+        branch_rows[branch_key(row)].append(row)
+    prior_rows = defaultdict(list)
+    for row in paid_before:
+        prior_rows[branch_key(row)].append(row)
+    comparison = []
+    for key in sorted(set(branch_rows) | set(prior_rows)):
+        current_rows, previous_rows_for_branch = branch_rows[key], prior_rows[key]
+        metrics = cash_metrics(current_rows)
+        before_metrics = cash_metrics(previous_rows_for_branch)
+        base = before_metrics['cash_sales']
+        comparison.append({'branch_id': key, 'name': branch_label((current_rows or previous_rows_for_branch)[0]),
+                           **metrics, 'previous_cash_sales': base,
+                           'cash_change_percent': round(100 * (metrics['cash_sales'] - base) / base, 1) if base > 0 else None})
+    report['business_intelligence'] = {
+        'current': cash_metrics(paid_now), 'previous': cash_metrics(paid_before),
+        'branches': sorted(comparison, key=lambda r: (-r['cash_sales'], r['name'])),
+        'source': 'confirmed_cash_menu_orders',
+        'note': 'Linked-order share is not customer conversion. Add-ons count as order rows, and only recorded bill IDs count as identified bills.'}
+
     current, before = kpis(scoped), kpis(earlier)
     unit, trend = sales_trend(scoped, period, start, today)
     report.update({
