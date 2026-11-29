@@ -174,3 +174,22 @@ def register_menu_staff_intelligence(app, *, db, operator):
         if not isinstance(result, dict) or not result.get("id"):
             raise HTTPException(503, "Shift update could not be confirmed.")
         return {"shift": result}
+
+
+    @app.get("/api/v1/business/{public_id}/staff-shifts/report")
+    def shift_report(public_id: str, days: int = Query(7, ge=1, le=90),
+                     branch: str = "", authorization: str = Header(default="")):
+        business, scope = operator(public_id, authorization, allow=("owner", "manager"))
+        locked = scope.get("branch") or ""
+        if locked and branch and locked != branch:
+            raise HTTPException(403, "You can only see your own branch.")
+        try:
+            result = db.rpc("menu_staff_shift_report", {
+                "p_business_id": business["id"], "p_branch": locked or branch or None,
+                "p_since": (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            }).execute().data
+        except Exception as exc:
+            raise HTTPException(503, "Shift report is temporarily unavailable.") from exc
+        if not isinstance(result, dict) or not isinstance(result.get("shifts"), list):
+            raise HTTPException(503, "Shift report is temporarily unavailable.")
+        return result
