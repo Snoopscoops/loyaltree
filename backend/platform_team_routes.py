@@ -51,6 +51,10 @@ def build_team_router(*, verified_session: Callable, repository, send_invitation
         if not s.fresh_auth:
             raise HTTPException(403,"Reauthentication required")
 
+    @router.get("/me")
+    def me(s=Depends(session)):
+        return repository.current_member(s.subject)
+
     @router.get("/members")
     def members(s=Depends(session)):
         administrator(s,"team.roles")
