@@ -59,6 +59,11 @@ def register_modules(app, *, config, connect, team_session, require_owner, verif
         return NotificationViewer("merchant","owner:"+str(business))
     app.include_router(build_notification_router(repository=NotificationRepository(db),viewer_session=viewer,
         authorize=lambda cur,s,event:authorized(cur,s.audience,s.subject,event)))
+    def team_viewer(s=Depends(team_session)):
+        check("notification_center","team")
+        return NotificationViewer("team",s.subject)
+    app.include_router(build_notification_router(repository=NotificationRepository(db),viewer_session=team_viewer,
+        authorize=lambda cur,s,event:authorized(cur,s.audience,s.subject,event),prefix="/api/v1/platform/notifications"))
     app.include_router(build_feature_router(features,team_session))
     app.include_router(build_support_router(repository=SupportRepository(db),merchant_session=merchant_support,team_session=team_support))
     app.include_router(build_recap_router(owner_session=owner_recap,repository=RecapArchive(db)))
