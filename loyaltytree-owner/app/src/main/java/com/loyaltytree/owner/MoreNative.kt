@@ -562,7 +562,24 @@ internal fun StaffIntelligenceContent(session: OwnerSession) {
                 MorePanel {
                     StitchSectionTitle("Activity by account", "Authenticated operators")
                     accounts.forEach { account ->
-                        MoreRow(account.optString("name"), "${account.optInt("actions")} actions · ${account.optInt("completed")} completed")
+                        androidx.compose.runtime.key(account.optString("actor")) {
+                            var expanded by remember { mutableStateOf(false) }
+                            MoreRow(account.optString("name"), "${account.optInt("actions")} actions · ${account.optInt("completed")} completed")
+                            MoreAction(if (expanded) "Hide breakdown" else "View breakdown") { expanded = !expanded }
+                            if (expanded) {
+                                if (account.has("distinct_orders")) MoreRow("Distinct orders", account.optInt("distinct_orders").toString())
+                                val counts = account.optJSONObject("action_counts")
+                                if (counts != null) listOf("preparing" to "Accepted / preparing", "ready" to "Marked ready", "completed" to "Completed", "paid" to "Payment recorded", "cancelled" to "Cancelled", "void" to "Voided items", "add" to "Added items").forEach { (key, label) ->
+                                    MoreRow(label, counts.optInt(key).toString())
+                                }
+                                listOf("same_account_preparation" to "Start to ready", "same_account_completion" to "Start to complete").forEach { (key, label) ->
+                                    val metric = account.optJSONObject(key)
+                                    val seconds = metric?.optDouble("average_seconds") ?: Double.NaN
+                                    MoreRow(label, if (seconds.isFinite()) String.format(java.util.Locale.US, "%.1f min · %d orders", seconds / 60, metric?.optInt("sample_size") ?: 0) else "Insufficient recorded data")
+                                }
+                                Text("Same-account timings only. Elapsed time is not a measure of individual productivity.", color = MoreMuted, fontSize = 12.sp)
+                            }
+                        }
                     }
                     if (accounts.isEmpty()) Text("No recorded staff activity.", color = MoreMuted)
                 }
