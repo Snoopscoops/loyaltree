@@ -6,6 +6,7 @@ CREATE TABLE public.lt_notification_events (
  kind text NOT NULL CHECK(kind IN ('support_message','support_assignment','weekly_recap')),
  target_id uuid NOT NULL,
  dedupe_key text NOT NULL UNIQUE,
+ materialized_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  CHECK(length(dedupe_key) BETWEEN 1 AND 255)
 );
@@ -30,6 +31,7 @@ CREATE TABLE public.lt_notification_push (
  sent_at timestamptz,
  UNIQUE(inbox_id,device_key)
 );
+CREATE INDEX lt_notification_pending_events ON public.lt_notification_events(created_at,id) WHERE materialized_at IS NULL;
 CREATE INDEX lt_notification_inbox_recipient ON public.lt_notification_inbox(audience,recipient_subject,created_at DESC);
 CREATE INDEX lt_notification_push_due ON public.lt_notification_push(state,next_attempt_at);
 ALTER TABLE public.lt_notification_events ENABLE ROW LEVEL SECURITY;
@@ -37,5 +39,6 @@ ALTER TABLE public.lt_notification_inbox ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.lt_notification_push ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.lt_notification_events,public.lt_notification_inbox,public.lt_notification_push FROM PUBLIC,anon,authenticated,service_role;
 GRANT SELECT,INSERT ON public.lt_notification_events TO service_role;
+GRANT UPDATE(materialized_at) ON public.lt_notification_events TO service_role;
 GRANT SELECT,INSERT,UPDATE ON public.lt_notification_inbox,public.lt_notification_push TO service_role;
 COMMIT;
