@@ -37,6 +37,12 @@ def register_modules(app, *, config, connect, team_session, require_owner, verif
         business=owner_identity(authorization)
         check("weekly_recaps","merchant",business)
         return RecapOwner(business,"owner:"+str(business),frozenset(),True)
+    @app.get("/api/v1/business-tools/status")
+    def merchant_tools_status(authorization:str=Header(default="")):
+        business=owner_identity(authorization)
+        return {"features":{feature:features.effective(feature,"merchant",business,
+            ready=config.get("LT_READY_"+feature.upper())=="true")
+            for feature in ("support_chat","weekly_recaps","help_center")}}
     # team dependency uses the same verified individual identity as Team Management.
     from fastapi import Depends
     def team_support(s=Depends(team_session)):
