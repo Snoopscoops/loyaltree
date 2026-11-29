@@ -42,3 +42,9 @@ def test_chat_lifecycle():
     with pytest.raises(HTTPException): repo.merchant_message(merchant,tid,"Again",str(uuid4()))
     repo.set_resolved("fixture-agent",tid,False)
     assert repo.merchant_message(merchant,tid,"Again",str(uuid4()))["id"]>public["id"]
+    conn=connect()
+    try:
+        with conn,conn.cursor() as cur:
+            cur.execute("SELECT kind,count(*) FROM public.lt_notification_events WHERE target_id=%s GROUP BY kind",(tid,))
+            assert dict(cur.fetchall())=={"support_message":3,"support_assignment":1}
+    finally: conn.close()
