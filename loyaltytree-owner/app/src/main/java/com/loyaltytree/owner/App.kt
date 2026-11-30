@@ -1904,18 +1904,6 @@ private fun MenuScreen(store: CounterStore) {
     var unavailable by remember { mutableStateOf<Set<String>>(emptySet()) }
     var shown by remember { mutableStateOf(true) }
     var inStock by remember { mutableStateOf(true) }
-    var stockVisible by remember { mutableStateOf(false) }
-    var stockBranch by remember { mutableStateOf("") }
-    var stockItem by remember { mutableStateOf("") }
-    var stockVariant by remember { mutableStateOf("*") }
-    var stockOpening by remember { mutableStateOf("") }
-    var stockRepeat by remember { mutableStateOf(true) }
-    val selectedStockItem = store.menuStockItems.find { it.id == stockItem }
-    val stockRow = store.menuStockRows.find { it.branchId == stockBranch && it.itemId == stockItem && it.variantKey == stockVariant }
-    LaunchedEffect(store.menuStockBranches,store.menuStockItems) {
-        if (store.menuStockBranches.none { it.id == stockBranch }) stockBranch = store.menuStockBranches.firstOrNull()?.id.orEmpty()
-        if (store.menuStockItems.none { it.id == stockItem }) stockItem = store.menuStockItems.firstOrNull()?.id.orEmpty()
-    }
     val view = LocalView.current
     fun go(next: Int) {
         forward = next >= step
@@ -1963,36 +1951,6 @@ private fun MenuScreen(store: CounterStore) {
             }
             Box(Modifier.size(40.dp).clip(CircleShape).background(Forest).clickable { openAdd() }, contentAlignment = Alignment.Center) {
                 Text("+", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-        Card {
-            Text("Daily servings", color = Forest, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text("Prevent sold-out orders per branch and size. Set the opening count once, or repeat it every day.",color=Muted,fontSize=13.sp)
-            Secondary(if (stockVisible) "Hide daily stock" else "Manage daily stock") {
-                stockVisible = !stockVisible
-                if (stockVisible) store.loadMenuStock()
-            }
-            if (stockVisible) {
-                Text("${store.menuStockDay} · Philippine time", color=Muted,fontSize=12.sp)
-                if (store.menuStockBusy) Text("Loading…", color=Muted)
-                if (store.menuStockNote.isNotBlank()) Text(store.menuStockNote, color=Bad,fontSize=13.sp)
-                Text("Branch",fontWeight=FontWeight.SemiBold,color=Ink)
-                store.menuStockBranches.forEach { branch -> Choice(branch.name,stockBranch==branch.id) {stockBranch=branch.id;stockOpening=""} }
-                Text("Item",fontWeight=FontWeight.SemiBold,color=Ink)
-                store.menuStockItems.forEach { item -> Choice(item.name,stockItem==item.id) {stockItem=item.id;stockVariant="*";stockOpening=""} }
-                Text("Stock pool",fontWeight=FontWeight.SemiBold,color=Ink)
-                Choice("Shared item · all variants",stockVariant=="*") {stockVariant="*";stockOpening=""}
-                selectedStockItem?.variants?.forEach { option -> Choice(option.name,stockVariant==option.id) {stockVariant=option.id;stockOpening=""} }
-                if (stockRow != null) Text("${stockRow.remaining} remaining · ${stockRow.reserved} reserved · ${stockRow.consumed} consumed · ${stockRow.opening} opening",color=Forest,fontSize=13.sp)
-                Field("Initial servings",stockOpening,{stockOpening=it},hint=stockRow?.opening?.toString() ?: "e.g. 30",number=true)
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text("Repeat every day",modifier=Modifier.weight(1f),color=Ink,fontWeight=FontWeight.SemiBold)
-                    Switch(stockRepeat,{stockRepeat=it},colors=switchColors())
-                }
-                Primary(if (store.menuStockBusy) "Saving…" else "Save servings",enabled=!store.menuStockBusy) {
-                    store.setMenuStock(stockBranch,stockItem,stockVariant,stockOpening,stockRepeat)
-                }
-                Text("Shared stock and option stock are independent limits. The backend reserves quantities when orders are placed.",color=Muted,fontSize=12.sp)
             }
         }
         Card {
@@ -2189,6 +2147,7 @@ private fun ItemEditor(store: CounterStore, item: MenuRow) {
             Text("In stock now", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = Ink)
             Switch(inStock, { inStock = it }, colors = switchColors())
         }
+        ProductInventoryEditor(store, item.id)
         Text("Branches that can sell it", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         if (store.branches.isEmpty()) Text("No branches yet. This item is available everywhere.", color = Muted, fontSize = 14.sp)
         store.branches.forEach { branch ->
@@ -2206,6 +2165,62 @@ private fun ItemEditor(store: CounterStore, item: MenuRow) {
         if (store.setupStatus.isNotBlank()) Text(store.setupStatus, color = Bad, fontWeight = FontWeight.SemiBold)
         Primary(if (store.loading) "Saving" else "Save item", enabled = !store.loading) {
             store.saveMenuItem(item.id, name, price, detail, categoryId, shown, inStock, selected, unavailable.toList(), item.sortOrder)
+        }
+    }
+}
+
+
+@Composable
+private fun ProductInventoryEditor(store: CounterStore, itemId: String) {
+    var expanded by remember(itemId) { mutableStateOf(false) }
+    var branchId by remember(itemId) { mutableStateOf("") }
+    var variant by remember(itemId) { mutableStateOf("*") }
+    var opening by remember(itemId) { mutableStateOf("") }
+    var repeatDaily by remember(itemId) { mutableStateOf(true) }
+    val stockItem = store.menuStockItems.firstOrNull { it.id == itemId }
+    val row = store.menuStockRows.firstOrNull { it.branchId == branchId && it.itemId == itemId && it.variantKey == variant }
+    LaunchedEffect(expanded, store.menuStockBranches) {
+        if (expanded && store.menuStockBranches.none { it.id == branchId }) {
+            branchId = store.menuStockBranches.firstOrNull()?.id.orEmpty()
+            opening = ""
+        }
+    }
+    Card {
+        Text("Inventory", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Secondary(if (expanded) "Hide stock controls" else "Manage item stock") {
+            expanded = !expanded
+            if (expanded) store.loadMenuStock()
+        }
+        if (expanded) {
+            if (store.menuStockBusy) Text("Updating stock…", color = Muted)
+            if (store.menuStockNote.isNotBlank()) Text(store.menuStockNote, color = Bad)
+            if (stockItem == null && !store.menuStockBusy) Text("Stock settings unavailable for this item.", color = Muted)
+            if (stockItem != null) {
+                Text("Branch", color = Muted, fontSize = 12.sp)
+                store.menuStockBranches.forEach { branch ->
+                    Choice(branch.name, branch.id == branchId) { branchId = branch.id; opening = "" }
+                }
+                Text("Stock pool", color = Muted, fontSize = 12.sp)
+                Choice("All variants", variant == "*") { variant = "*"; opening = "" }
+                stockItem.variants.forEach { option ->
+                    Choice(option.name, variant == option.id) { variant = option.id; opening = "" }
+                }
+                Text(row?.let { "${it.remaining} available · ${it.reserved} reserved · ${it.consumed} sold" } ?: "No limit configured", color = Forest, fontWeight = FontWeight.SemiBold)
+                val minimum = (row?.reserved ?: 0) + (row?.consumed ?: 0)
+                val amount = opening.toIntOrNull() ?: row?.opening ?: minimum
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(enabled = !store.menuStockBusy && amount > minimum, onClick = { opening = (amount - 1).toString() }) { Text("−") }
+                    Box(Modifier.weight(1f)) { Field("Opening stock", opening, { opening = it }, hint = row?.opening?.toString() ?: "0", number = true) }
+                    TextButton(enabled = !store.menuStockBusy && amount < 100000, onClick = { opening = (amount + 1).toString() }) { Text("+") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Repeat every day", Modifier.weight(1f), color = Ink)
+                    Switch(repeatDaily, { repeatDaily = it }, colors = switchColors())
+                }
+                Primary("Save stock", enabled = !store.menuStockBusy && branchId.isNotBlank() && opening.toIntOrNull()?.let { it in minimum..100000 } == true) {
+                    store.setMenuStock(branchId, itemId, variant, opening, repeatDaily)
+                }
+            }
         }
     }
 }
