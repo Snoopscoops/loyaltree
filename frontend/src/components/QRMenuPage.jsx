@@ -360,7 +360,7 @@ function CheckoutRewards({ snapshot, loading, error, paymentMethod, selectedRewa
     })}</ul> : <p>No rewards are available yet. Keep earning with your card!</p>}
     {selectedReward && paymentMethod === 'cash' && <button type="button" className="lt-menu-reward-clear" disabled={disabled} onClick={() => onSelect(null)}>Remove selected reward</button>}
     <small className="lt-menu-rewards-footnote">{paymentMethod === 'cash'
-      ? 'Select one eligible Points or Stamp reward. The counter fulfills it after confirmed payment and completion. No online price discounts.'
+      ? 'Select one eligible Points or Stamp reward. The counter fulfills it after confirmed payment and completion. Configured discounts are verified before your order is sent.'
       : 'Select Pay at counter to use an eligible reward. Card and QR Ph methods are test-only and cannot redeem real rewards.'}</small>
   </section>
 }
@@ -414,6 +414,8 @@ export function QRMenuBrowser({ data, preview = false, initialBranch, onBranchCh
   const [checkingCard, setCheckingCard] = useState(false)
   const [checkoutRewards, setCheckoutRewards] = useState(null)
   const [selectedReward, setSelectedReward] = useState(null)
+  const [rewardQuoteState, setRewardQuoteState] = useState(null)
+  const [rewardQuoteRetry, setRewardQuoteRetry] = useState(0)
   const [rewardsLoading, setRewardsLoading] = useState(false)
   const [rewardsError, setRewardsError] = useState('')
   const rewardsRequest = useRef(0)
@@ -669,6 +671,30 @@ export function QRMenuBrowser({ data, preview = false, initialBranch, onBranchCh
   }
 
   const cardToken = () => { try { return localStorage.getItem(`lt-menu-card:${business.public_id}`) || '' } catch { return '' } }
+  // Quote amounts come from the live catalog and the linked member's rewards.
+  const quoteCardToken = selectedReward ? cardToken() : ''
+  const rewardQuoteKey = selectedReward && paymentMethod === 'cash' && payStep === 'payment' && apiBase && quoteCardToken
+    ? JSON.stringify({branch_public_id: branchId, reward_selection: selectedReward, items: buildMenuOrder({merchantId: business.public_id, cart, orderId: ''}).items}) : ''
+  useEffect(() => {
+    if (!rewardQuoteKey) { setRewardQuoteState(null); return }
+    const controller = new AbortController()
+    let current = true
+    setRewardQuoteState({ key: rewardQuoteKey, loading: true })
+    fetch(`${apiBase}/api/v1/public/menu/${encodeURIComponent(business.public_id)}/card/checkout-quote-v6`, {
+      method: 'POST', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${quoteCardToken}`},
+      body: rewardQuoteKey, signal: controller.signal, cache: 'no-store',
+    }).then(async response => {
+      const quote = await response.json()
+      if (!response.ok || typeof quote.quote_token !== 'string' || !Number.isFinite(quote.total) || !Number.isFinite(quote.discount))
+        throw new Error(typeof quote.detail === 'string' ? quote.detail : 'Reward quote could not be verified.')
+      if (current) setRewardQuoteState({key: rewardQuoteKey, quote})
+    }).catch(error => { if (current) setRewardQuoteState({key: rewardQuoteKey, error: error.message || 'Reward quote unavailable.'}) })
+    return () => { current = false; controller.abort() }
+  }, [rewardQuoteKey, quoteCardToken, apiBase, business.public_id, rewardQuoteRetry])
+  const rewardQuote = rewardQuoteState?.key === rewardQuoteKey ? rewardQuoteState?.quote : null
+  const rewardQuoteError = rewardQuoteState?.key === rewardQuoteKey ? rewardQuoteState?.error : ''
+  const displayedTotal = rewardQuote ? rewardQuote.total : total
+
 
   async function submitOrder() {
     if (submittingRef.current) return
@@ -677,6 +703,7 @@ export function QRMenuBrowser({ data, preview = false, initialBranch, onBranchCh
     if (service !== 'dine-in') { setSubmitError('Pick up and delivery require verified online payment and are not available yet.'); return }
     if (paymentMethod !== 'cash') { setSubmitError('Card and QRPH are in test mode. Please select cash.'); return }
     if (!apiBase) { setSubmitError('Ordering is not available in preview.'); return }
+    if (selectedReward && !rewardQuote) { setSubmitError('Verify or remove the selected reward before placing your order.'); return }
     if (!pendingIds.current) {
       const stamp = Date.now().toString(36).toUpperCase()
       pendingIds.current = { order_id: `LT-${stamp}`, payment_reference: `REF-${stamp.slice(-6)}` }
@@ -699,6 +726,7 @@ export function QRMenuBrowser({ data, preview = false, initialBranch, onBranchCh
       card_token: cardToken(),
       payment_method: paymentMethod,
       ...checkoutRewardSelectionPayload(selectedReward, paymentMethod),
+      ...(selectedReward && rewardQuote ? {reward_quote_token: rewardQuote.quote_token} : {}),
     }
     submittingRef.current = true
     setSubmitting(true)
@@ -936,11 +964,14 @@ export function QRMenuBrowser({ data, preview = false, initialBranch, onBranchCh
             <dl className="lt-qr-totals">
               <div><dt>Subtotal</dt><dd>{money(total)}</dd></div>
               {service === 'delivery' && <div><dt>Delivery fee</dt><dd>Not calculated yet</dd></div>}
-              <div className="is-total"><dt>{service === 'delivery' ? 'Items total' : 'Total'}</dt><dd>{money(total)}</dd></div>
+              {rewardQuote?.discount > 0 && <div><dt>Loyalty reward</dt><dd>−{money(rewardQuote.discount)}</dd></div>}
+              <div className="is-total"><dt>{service === 'delivery' ? 'Items total' : 'Total'}</dt><dd>{selectedReward && !rewardQuote ? 'Verifying…' : money(displayedTotal)}</dd></div>
             </dl>
             {!isOnlinePreview && <CheckoutRewards snapshot={checkoutRewards} loading={rewardsLoading} error={rewardsError}
               paymentMethod={paymentMethod} selectedReward={selectedReward} disabled={submitting}
               onSelect={choice => { setSelectedReward(choice); pendingIds.current = null; setSubmitError('') }} />}
+            {selectedReward && rewardQuoteError && <div role="alert"><p>{rewardQuoteError}</p><button type="button" onClick={()=>setRewardQuoteRetry(n=>n+1)}>Refresh reward quote</button></div>}
+            {selectedReward && !rewardQuote && !rewardQuoteError && <p role="status">Verifying reward and final total…</p>}
             <fieldset className="lt-qr-pay-methods">
               <legend>How will you pay?</legend>
               {Object.entries({ ...(!isOnlinePreview ? {cash: PAYMENT_METHODS.cash} : {}), card: { label: 'Card · TEST', detail: 'Debit or credit card · live payment unavailable' }, qrph: { label: 'QRPH · TEST', detail: 'Supported QRPH apps · live payment unavailable' } }).map(([value, method]) => <label key={value} className={paymentMethod === value ? 'is-on' : ''}>
@@ -1003,7 +1034,7 @@ export function QRMenuBrowser({ data, preview = false, initialBranch, onBranchCh
             <button type="button" className="lt-qr-back-button" onClick={() => setPayStep('')}>Back to cart</button>
           </>}
           {step === 'payment' && <>
-            {isOnlinePreview ? <button type="button" className="lt-qr-primary lt-qr-wide" disabled>Online payment coming soon</button> : <button type="button" className="lt-qr-primary lt-qr-wide" disabled={submitting || paymentMethod !== 'cash'} aria-busy={submitting} onClick={submitOrder}>{submitting ? <><span className="lt-qr-spinner" aria-hidden="true" />Sending order…</> : submitError ? 'Try again' : payButtonLabel(paymentMethod, money(total))}</button>}
+            {isOnlinePreview ? <button type="button" className="lt-qr-primary lt-qr-wide" disabled>Online payment coming soon</button> : <button type="button" className="lt-qr-primary lt-qr-wide" disabled={submitting || paymentMethod !== 'cash' || (!!selectedReward && !rewardQuote)} aria-busy={submitting} onClick={submitOrder}>{submitting ? <><span className="lt-qr-spinner" aria-hidden="true" />Sending order…</> : submitError ? 'Try again' : payButtonLabel(paymentMethod, money(displayedTotal))}</button>}
             <button type="button" className="lt-qr-back-button" disabled={submitting} onClick={() => { setSubmitError(''); setPayStep('service') }}>Back</button>
           </>}
           {step === 'done' && <>{canAdd && <button type="button" className="lt-qr-primary lt-qr-wide" onClick={beginAddon}>＋ Add Order</button>}{order?.status === 'completed' && <button type="button" className="lt-qr-primary lt-qr-wide" onClick={orderAgain}>Order again · review cart</button>}<button type="button" className={order?.status === 'completed' ? 'lt-qr-back-button' : 'lt-qr-primary lt-qr-wide'} onClick={closeCart}>Back to menu</button></>}

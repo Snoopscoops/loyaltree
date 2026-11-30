@@ -169,6 +169,7 @@ export function menuOrderRequest(order) {
     payment_method: PAYMENT_METHODS[order?.payment_method] ? order.payment_method : '',
     payment_status: paymentStatusFor(order?.payment_method),
     ...checkoutRewardSelectionPayload(order?.reward_selection, order?.payment_method),
+    ...(order?.payment_method === 'cash' && order?.reward_selection && typeof order?.reward_quote_token === 'string' && /^[a-f0-9]{64}$/.test(order.reward_quote_token) ? {reward_quote_token: order.reward_quote_token} : {}),
     items: (order?.items || []).map(line => ({
       item_id: line.item_id || '',
       name: line.name,

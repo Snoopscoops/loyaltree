@@ -19061,11 +19061,12 @@ async def public_place_menu_order(public_id: str, request: Request, background_t
             raise HTTPException(status_code=400, detail='A qualifying purchase is required to redeem checkout rewards.')
         if len(clean_items) >= 40:
             raise HTTPException(status_code=400, detail='Remove one item to apply your loyalty reward.')
-        # The existing reward RPC compares the entire line snapshot on replay.
-        # Reward orders cannot be adjusted, so omit their fresh line IDs.
-        for item in clean_items:
-            item.pop('line_id', None)
-        clean_items.append(_menu_reward_line(selected_checkout_reward))
+        # Stable purchased line identifiers make retries safe for the existing reward reservation RPC.
+        for _v6_index, _v6_line in enumerate(clean_items):
+            _v6_line['line_id'] = uuid.uuid5(uuid.NAMESPACE_URL, f"lt-reward:{business.get('id')}:{order_number}:{_v6_index}").hex
+        clean_items, total = _price_public_reward_v6(supabase, business, selected_customer, selected_program,
+            selected_checkout_reward, clean_items, total, _oa_menu_snapshot(business), branch_public_id,
+            payload.get('reward_quote_token'))
     note = str(payload.get('customer_note') or '').strip()[:500]
     row = {
         'public_id': uuid.uuid4().hex,
@@ -19145,6 +19146,7 @@ def _menu_counter_order_public(row: dict, *, staff: bool = False) -> dict:
         'is_member': bool(row.get('member_customer_public_id')),
         'reward': ({'kind': row.get('checkout_reward_kind'),
                     'name': row.get('checkout_reward_name'),
+                    'discount': _order_reward_discount_v6(row),
                     'status': ('pending' if (row.get('status') or 'new') not in ('completed','cancelled')
                                else 'redeemed' if row.get('status') == 'completed' else 'released')}
                    if row.get('checkout_reward_kind') else None),
@@ -52563,6 +52565,17 @@ register_menu_card_routes(app, db=supabase, get_business=safe_get_business,
     get_customer_by_public_id=safe_get_customer, get_program=safe_get_customer_program,
     get_redeemables=get_current_card_redeemables,
     uses_points=program_reward_uses_points, uses_stamps=program_reward_uses_stamps)
+# LoyaltyTree V6: merchant-owned reward rules and verified cash checkout quotes.
+try:
+    from .menu_reward_routes_v6 import register_menu_reward_v6_routes, price_public_reward as _price_public_reward_v6, order_reward_discount as _order_reward_discount_v6
+except ImportError:
+    from menu_reward_routes_v6 import register_menu_reward_v6_routes, price_public_reward as _price_public_reward_v6, order_reward_discount as _order_reward_discount_v6
+register_menu_reward_v6_routes(app, db=supabase, operator=_menu_order_operator,
+    get_business=safe_get_business, get_customer=safe_get_customer, get_program=safe_get_customer_program,
+    get_redeemables=get_current_card_redeemables, get_stamp_rewards=get_stamp_rewards,
+    uses_points=program_reward_uses_points, uses_stamps=program_reward_uses_stamps,
+    menu_snapshot=_oa_menu_snapshot, resolve_branch=_menu_order_resolve_branch,
+    price_items=_menu_price_counter_items, read_card_token=_menu_card_read_token)
 # v16: card-scoped and owner-authorized linked digital-menu order history.
 try:
     from .menu_customer_history import register_customer_order_history_routes
