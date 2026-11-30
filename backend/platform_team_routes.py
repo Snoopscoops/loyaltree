@@ -29,7 +29,7 @@ class MemberRequest(BaseModel):
     roles: set[str] = Field(min_length=1,max_length=8)
     active: bool
 
-def build_team_router(*, verified_session: Callable, repository, send_invitation: Callable):
+def build_team_router(*, verified_session: Callable, repository, send_invitation: Callable, invitations_enabled: bool = True):
     """Repository must enforce permissions atomically and return sanitized records.
     verified_session must verify issuer, audience, expiry, revocation and freshness.
     Never mount with a mock provider or a client-supplied identity.
@@ -67,6 +67,8 @@ def build_team_router(*, verified_session: Callable, repository, send_invitation
         roles=frozenset(body.roles)
         if not isinstance(p,Principal) or p.subject != s.subject or not can_invite(p,roles,fresh_auth=s.fresh_auth):
             raise HTTPException(403,"Access denied")
+        if not invitations_enabled:
+            raise HTTPException(503,"Team invitations are temporarily paused")
         try:
             draft, raw = create_invite(p,body.email,body.display_name,roles,fresh_auth=True,now=datetime.now(timezone.utc))
         except ValueError as exc:
@@ -84,6 +86,8 @@ def build_team_router(*, verified_session: Callable, repository, send_invitation
     @router.post("/invitations/accept")
     def accept(body: AcceptRequest,s=Depends(session)):
         fresh(s)
+        if not invitations_enabled:
+            raise HTTPException(503,"Team invitations are temporarily paused")
         try:
             digest=token_digest(body.token)
             email=normalized_email(s.email)

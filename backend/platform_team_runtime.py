@@ -12,7 +12,8 @@ def register_platform_team(app, *, send_email, env=None, connect=None, merchant_
     if config.get("LT_PLATFORM_TEAM_ENABLED") != "true":
         return False
     keys = ("LT_TEAM_AUTH_URL","LT_TEAM_AUTH_PUBLISHABLE_KEY","LT_TEAM_IDENTITY_DSN","LT_TEAM_DATABASE_DSN","LT_TEAM_PORTAL_ORIGIN")
-    if any(not config.get(k) for k in keys) or config.get("LT_TEAM_EMAIL_LINK_TRACKING_DISABLED") != "true":
+    invitations_enabled = config.get("LT_TEAM_INVITATIONS_DISABLED") != "true"
+    if any(not config.get(k) for k in keys) or (invitations_enabled and config.get("LT_TEAM_EMAIL_LINK_TRACKING_DISABLED") != "true"):
         raise RuntimeError("Team configuration incomplete")
     if config["LT_TEAM_IDENTITY_DSN"] == config["LT_TEAM_DATABASE_DSN"]:
         raise RuntimeError("Identity and membership connections must be separate")
@@ -36,8 +37,10 @@ def register_platform_team(app, *, send_email, env=None, connect=None, merchant_
     @app.get("/api/v1/platform/team/sign-in-config")
     def sign_in_config():
         return {"auth_origin":origin,"publishable_key":config["LT_TEAM_AUTH_PUBLISHABLE_KEY"]}
-    sender=build_invitation_sender(portal_origin=config["LT_TEAM_PORTAL_ORIGIN"],send_email=send_email)
-    app.include_router(build_team_router(verified_session=identity,repository=TeamRepository(db),send_invitation=sender))
+    def paused_sender(*args, **kwargs):
+        raise RuntimeError("Team invitations are paused")
+    sender=build_invitation_sender(portal_origin=config["LT_TEAM_PORTAL_ORIGIN"],send_email=send_email) if invitations_enabled else paused_sender
+    app.include_router(build_team_router(verified_session=identity,repository=TeamRepository(db),send_invitation=sender,invitations_enabled=invitations_enabled))
     if config.get("LT_MODULES_ENABLED")=="true":
         if not merchant_adapters:raise RuntimeError("Verified merchant adapters required")
         from .platform_module_runtime import register_modules
