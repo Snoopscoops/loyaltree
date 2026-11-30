@@ -1,6 +1,11 @@
 package com.loyaltytree.owner
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -66,7 +71,10 @@ internal class SupportChatApi(private val team: Boolean, private val accessToken
 @Composable
 internal fun SupportConversationNative(api: SupportChatApi?, team: Boolean, enabled: Boolean = false,
     assignable: List<PlatformTeamMember> = emptyList()) {
-    if (!enabled || api == null) { Text("Support access is not enabled."); return }
+    if (!enabled || api == null) { Text("Support access is not enabled.", modifier = Modifier.padding(20.dp)); return }
+    val teal = Color(0xFF0F766E)
+    val ink = Color(0xFF173A36)
+    val pale = Color(0xFFE6F4EF)
     val scope=rememberCoroutineScope()
     var tickets by remember(api) { mutableStateOf(emptyList<JSONObject>()) }
     var messages by remember(api) { mutableStateOf(emptyList<JSONObject>()) }
@@ -94,7 +102,7 @@ internal fun SupportConversationNative(api: SupportChatApi?, team: Boolean, enab
                 }
             } catch(cancel: CancellationException) { throw cancel }
             catch(_:Exception) { error="Could not refresh conversations." }
-            delay(10000)
+            delay(if(id==null) 30000 else 15000)
         }
     }
     fun open(id:String?) {
@@ -120,14 +128,22 @@ internal fun SupportConversationNative(api: SupportChatApi?, team: Boolean, enab
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide=maxWidth>=720.dp
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text(if(team) "Support Inbox" else "Chat with LoyaltyTree Team",style=MaterialTheme.typography.headlineSmall)
+            Surface(color=teal, shape=RoundedCornerShape(20.dp), modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text("LOYALTYTREE", color=Color.White.copy(alpha=0.85f), fontSize=11.sp, fontWeight=FontWeight.Bold)
+                    Text(if(team) "Support inbox" else "How can we help?", color=Color.White, fontSize=24.sp, fontWeight=FontWeight.Bold)
+                    Text(if(team) "Manage merchant conversations" else "Chat with the LoyaltyTree team", color=Color.White.copy(alpha=0.9f), fontSize=14.sp)
+                }
+            }
             if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             val inbox:@Composable ()->Unit = {
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(!team) OutlinedButton(enabled=!busy,onClick={open(null)}) { Text("New chat") }
+                    if(!team) Button(modifier=Modifier.fillMaxWidth(), enabled=!busy,onClick={open(null)}, colors=ButtonDefaults.buttonColors(containerColor=teal, contentColor=Color.White), shape=RoundedCornerShape(12.dp)) { Text("+  New conversation") }
+                    Text("Conversations", color=ink, fontWeight=FontWeight.SemiBold, fontSize=16.sp)
+                    if(tickets.isEmpty()) Text("No conversations yet.", color=ink.copy(alpha=0.65f), fontSize=13.sp)
                     tickets.forEach { row ->
-                        OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={open(row.getString("id"))}) {
+                        OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={open(row.getString("id"))},shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.outlinedButtonColors(containerColor=if(selected==row.optString("id")) pale else Color.White,contentColor=ink)) {
                             Column(Modifier.fillMaxWidth()) {
                                 Text(row.optString("subject"))
                                 Text(row.optString("status")+" · "+row.optInt("unread")+" unread",style=MaterialTheme.typography.bodySmall)
@@ -142,9 +158,9 @@ internal fun SupportConversationNative(api: SupportChatApi?, team: Boolean, enab
                     val current=tickets.firstOrNull { it.optString("id")==id }
                     Text(current?.optString("subject") ?: if(team) "Select a conversation" else "New conversation",style=MaterialTheme.typography.titleLarge)
                     messages.forEach { row ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text(row.optString("sender_name") + if(row.optBoolean("internal_note")) " · Internal note" else "")
+                        Card(Modifier.fillMaxWidth(), shape=RoundedCornerShape(14.dp), colors=CardDefaults.cardColors(containerColor=if(row.optBoolean("internal_note")) Color(0xFFFFF2D8) else pale, contentColor=ink)) {
+                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                                Text(row.optString("sender_name") + if(row.optBoolean("internal_note")) " · Internal note" else "",fontWeight=FontWeight.SemiBold,color=teal,fontSize=12.sp)
                                 Text(row.optString("body"))
                                 Text(row.optString("created_at"),style=MaterialTheme.typography.bodySmall)
                             }
@@ -182,7 +198,7 @@ internal fun SupportConversationNative(api: SupportChatApi?, team: Boolean, enab
                         }
                         if(team) Row { Checkbox(note,{note=it},enabled=!busy);Text("Internal note",Modifier.padding(top=12.dp)) }
                         OutlinedTextField(body,{body=it.take(6000)},label={Text("Message")},enabled=!busy,modifier=Modifier.fillMaxWidth())
-                        Button(enabled=!busy&&body.isNotBlank(),onClick={send()}) { Text("Send message") }
+                        Button(modifier=Modifier.fillMaxWidth(),enabled=!busy&&body.isNotBlank()&&(id!=null||(!team&&subject.isNotBlank())),onClick={send()},shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.buttonColors(containerColor=teal,contentColor=Color.White)) { Text("Send message") }
                     }
                 }
             }
