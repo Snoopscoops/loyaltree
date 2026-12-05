@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from backend.manual_winback import register_manual_winback
+from backend.manual_winback import register_manual_winback, resume_queued_notifications
 
 TOKEN = "a" * 32
 OFFER = {"reward_kind":"percent_discount", "discount_percent": 10, "inactivity_days": 30, "validity_days": 7}
@@ -79,6 +79,24 @@ class ManualWinbackTests(TestCase):
         self.db.rpc.return_value.execute.return_value.data["issued"] = 0
         self.assertEqual(self.post("approve", {**OFFER, "approval": TOKEN}).status_code, 200)
         process.assert_not_called()
+
+    @patch.dict("os.environ", {"MANUAL_WINBACK_COUPONS_ENABLED": "true"})
+    @patch("backend.manual_winback.process_notifications")
+    def test_recovery_covers_all_tiers_once_per_approved_batch(self, process):
+        q = self.db.table.return_value.select.return_value
+        q.eq.return_value = q
+        q.gte.return_value = q
+        q.in_.return_value = q
+        q.order.return_value = q
+        b1 = {"id": 7, "name": "Starter", "plan": "starter", "status": "ACTIVE"}
+        b2 = {"id": 8, "name": "Growth", "plan": "growth", "status": "ACTIVE"}
+        r1 = {"business_id": 7, "batch_key": "a", "businesses": b1}
+        r2 = {"business_id": 8, "batch_key": "b", "businesses": b2}
+        q.limit.return_value.execute.return_value.data = [r1, r1, r2]
+        resume_queued_notifications(self.db, self.notify, date.today)
+        q.in_.assert_called_once_with("businesses.plan", ["starter", "growth", "pro"])
+        self.assertEqual([call.args[1:3] for call in process.call_args_list], [(b1,"a"),(b2,"b")])
+        self.db.rpc.assert_not_called()  # recovery can never issue additional coupons
 
     def test_receipt_counts_provider_acceptance_separately(self):
         q = self.db.table.return_value.select.return_value

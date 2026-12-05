@@ -1,6 +1,6 @@
 # Main site · manual Win-Back coupons
 
-Owner Dashboard → Notifications → Automations. Active Pro businesses can
+Owner Dashboard → Notifications → Automations. Active Starter, Growth, and Pro businesses can
 preview either a percentage discount or one named free item, and choose its validity. A free item is a staff-confirmed counter handover without a purchase requirement or automatic POS line-item adjustment. One approval issues single-use
 campaign coupons, then queues individual Google Wallet messages. The legacy
 scheduled coupon issuance remains disabled. The existing text-only nudges are
@@ -21,7 +21,7 @@ Google's acceptance of a message is not proof of phone delivery.
 
 ## Release order
 1. In staging verify pre-existing enterprise campaigns and churn migrations
-   v1–v4; apply churn_discount_manual_v5.sql there.
+   v1–v4; apply churn_discount_manual_v5.sql and then churn_discount_manual_all_tiers_v6.sql there.
 2. Deploy the backend and frontend to staging. Keep
    MANUAL_WINBACK_COUPONS_ENABLED unset/false by default.
 3. On a dedicated staging business, use an explicitly opted-in test member

@@ -92,17 +92,21 @@ def process_notifications(db, business, batch, notify, today):
         list(pool.map(one, items))
 
 
-def resume_queued_notifications(db, business, notify, today):
-    """Recover jobs that never started; never retry jobs with uncertain delivery."""
+def resume_queued_notifications(db, notify, today):
+    """Recover queued jobs across all supported plans without issuing new coupons."""
     if not manual_issuance_enabled():
         return
     try:
-        rows = (db.table("winback_coupon_notifications").select("batch_key")
-                .eq("business_id", business["id"]).eq("status", "queued")
+        rows = (db.table("winback_coupon_notifications")
+                .select("business_id,batch_key,businesses!inner(id,name,status,plan)")
+                .eq("status", "queued").gte("expires_at", today().isoformat())
+                .eq("businesses.status", "ACTIVE")
+                .in_("businesses.plan", ["starter", "growth", "pro"])
                 .order("created_at").limit(25).execute().data or [])
     except Exception:
         return
-    for batch in dict.fromkeys(row["batch_key"] for row in rows):
+    batches = {(row["business_id"], row["batch_key"]): row["businesses"] for row in rows}
+    for (_, batch), business in batches.items():
         process_notifications(db, business, batch, notify, today)
 
 
@@ -124,7 +128,7 @@ def register_manual_winback(app, *, db, business_for, notify, today):
         business = business_for(public_id, authorization)
         result = run(business, terms(payload))
         if result.get("status") != "preview":
-            raise HTTPException(403, "Win-Back coupons require an active Pro business.")
+            raise HTTPException(403, "Win-Back coupons require an active Starter, Growth, or Pro plan.")
         return {**result, "issuance_ready": manual_issuance_enabled()}
 
     @app.post(path + "/approve")
@@ -138,7 +142,7 @@ def register_manual_winback(app, *, db, business_for, notify, today):
         if result.get("status") == "stale":
             raise HTTPException(409, "The recipient list or coupon date changed. Preview again before approving.")
         if result.get("status") != "processed":
-            raise HTTPException(403, "Win-Back coupons require an active Pro business.")
+            raise HTTPException(403, "Win-Back coupons require an active Starter, Growth, or Pro plan.")
         if result["issued"]:
             background_tasks.add_task(process_notifications, db, business, result["batch_id"], notify, today)
         return result

@@ -95,5 +95,25 @@ assert.equal((await redeemFree(100,true)).status,'unavailable')
 assert.deepEqual(await redeemFree(null,true),{status:'redeemed',discount:null,net:null})
 assert.equal((await redeemFree(null,true)).status,'unavailable')
 assert.equal(await value("select metadata->>'free_item' v from campaign_activity where business_id=2 and activity_type='coupon_redeemed'"),'Iced latte')
+await db.exec(await readFile(new URL('../churn_discount_manual_all_tiers_v6.sql', import.meta.url),'utf8'))
+await db.exec(`
+UPDATE businesses SET plan='growth' WHERE id=2;
+INSERT INTO businesses VALUES(4,'SUSPENDED','starter');
+INSERT INTO loyalty_programs VALUES(3,3,true,'points'),(4,4,true,'stamp');
+INSERT INTO customers VALUES(31,3,3,'starter','starter@example.invalid'),(41,4,4,'suspended','suspended@example.invalid');
+INSERT INTO churn_marketing_consent(business_id,customer_id,verified_email,allowed,notice_version) VALUES
+  (3,31,'starter@example.invalid',true,'winback-v1'),(4,41,'suspended@example.invalid',true,'winback-v1');
+INSERT INTO points_events VALUES(31,3,now()-interval '70 days'),(21,2,now()-interval '45 days');
+INSERT INTO stamp_events VALUES(41,4,now()-interval '90 days');
+`)
+assert.equal((await preview(4)).status,'ineligible_business')
+const starter = await preview(3)
+assert.equal(starter.eligible,1)
+assert.equal((await approve(3,10,starter.approval)).issued,1)
+const growth = await free('Iced latte')
+assert.equal(growth.eligible,1)
+assert.equal((await free('Iced latte',growth.approval)).issued,1)
+assert.equal((await preview(1)).status,'preview')
+assert.equal(await count('winback_coupon_notifications'),4)
 await db.close()
 console.log('PASS: preview-only, business/consent scope, recent activity, stale offers, atomic rollback, duplicate prevention, outbox, signed-role access and single-use percentage and free-item redemption, plus offer-type/label binding.')

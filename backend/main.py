@@ -41362,11 +41362,12 @@ async def run_win_back(_: bool = Depends(require_cron)):
     except ImportError:
         import churn_discount_worker as churn_worker
     coupons_issued, coupon_errors = 0, 0
+    # Only recover notifications for previously approved coupons across all plans.
+    # The existing automatic reminder loop below remains Pro-only.
+    await asyncio.to_thread(resume_queued_notifications, supabase,
+                            _manual_winback_wallet_notify, _loyalty_today)
     for business in businesses:
         biz_id = business.get('id')
-        # Recovery only: this cannot generate coupons or restart ambiguous sends.
-        await asyncio.to_thread(resume_queued_notifications, supabase, business,
-                                _manual_winback_wallet_notify, _loyalty_today)
         try:
             result = await asyncio.to_thread(churn_worker.scheduled_winback_run, supabase, biz_id)
             coupons_issued += int(result.get('issued', 0))
