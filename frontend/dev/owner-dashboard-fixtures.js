@@ -119,7 +119,14 @@ export function createFixtureTransport({ scenario = 'stamp', onRequest = () => {
     if(path==='/loyalty-config'&&['PATCH','PUT','POST'].includes(method)){Object.assign(config,body);return done(config)}
     if(path==='/wallet-class'&&method==='POST')return done({...config,google_wallet_class_id:'local-preview-class',simulated:true})
     if(path==='/retention-settings'&&method==='PUT'){Object.assign(settings,body);return done(settings)}
-    if(path==='/winback-coupons/preview'&&method==='POST')return done({status:'preview',eligible:3,reward_label:body.reward_kind==='free_item'?'Free '+body.free_item:body.discount_percent+'% off',expires_at:date(Number(body.validity_days)-1).slice(0,10),approval:'abcdef0123456789abcdef0123456789',issuance_ready:true})
+    if(path==='/winback-coupons/preview'&&method==='POST'){
+      const old=Number(body.inactivity_days)>=60
+      const inactive=old ? 8 : 18
+      return done({status:'preview',eligible:0,daily_remaining:25,
+        inactivity:{inactive_total:inactive,previously_active:old?6:13,never_active:old?2:5,inactive_without_opt_in:inactive,eligible_before_daily_limit:0},
+        reward_label:body.reward_kind==='free_item'?'Free '+body.free_item:body.discount_percent+'% off',
+        expires_at:date(Number(body.validity_days)-1).slice(0,10),approval:'abcdef0123456789abcdef0123456789',issuance_ready:true})
+    }
     if(path==='/winback-coupons/approve'&&method==='POST')return done({status:'processed',issued:3,skipped:0,batch_id:'abcdef0123456789abcdef0123456789'})
     if(path==='/winback-coupons/batches/abcdef0123456789abcdef0123456789'&&method==='GET')return done({issued:3,submitted:2,skipped:1,failed:0,queued:0,processing:0})
 

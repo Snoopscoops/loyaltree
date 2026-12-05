@@ -7,7 +7,8 @@ scheduled coupon issuance remains disabled. The existing text-only nudges are
 unchanged. Apple Wallet can refresh the coupon display, not send the promotion.
 
 Eligibility is based on supported, recorded activity and explicit promotional
-consent from the existing verified-email preference. The preview is capped at
+consent from the existing verified-email preference. The inactivity breakdown counts every customer record in the business who meets the selected window, including older signups with no recorded activity. Coupon eligibility and verified promo consent remain separate. Activity uses recorded visits and paid linked orders; staff balance adjustments and new signups alone are not visits.
+The preview is capped at
 25 per business per day (or the configured lower cap); approval cannot expand
 the preview. A new activity episode can qualify again. Coupon dates use the
 existing Manila loyalty-date basis. Keep issuance disabled if the deployment's
@@ -21,7 +22,7 @@ Google's acceptance of a message is not proof of phone delivery.
 
 ## Release order
 1. In staging verify pre-existing enterprise campaigns and churn migrations
-   v1–v4; apply churn_discount_manual_v5.sql and then churn_discount_manual_all_tiers_v6.sql there.
+   v1–v4; apply churn_discount_manual_v5.sql and then churn_discount_manual_all_tiers_v6.sql and churn_discount_inactivity_visibility_v7.sql there.
 2. Deploy the backend and frontend to staging. Keep
    MANUAL_WINBACK_COUPONS_ENABLED unset/false by default.
 3. On a dedicated staging business, use an explicitly opted-in test member

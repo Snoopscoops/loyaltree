@@ -115,5 +115,48 @@ assert.equal(growth.eligible,1)
 assert.equal((await free('Iced latte',growth.approval)).issued,1)
 assert.equal((await preview(1)).status,'preview')
 assert.equal(await count('winback_coupon_notifications'),4)
+// An owner needs to see all inactive records, not just people in the coupon queue.
+await db.exec(`
+ALTER TABLE customers ADD COLUMN created_at timestamp;
+UPDATE customers SET created_at=current_timestamp - interval '90 days';
+CREATE TABLE membership_events(business_id bigint,customer_id bigint,created_at timestamptz,service_date date);
+CREATE TABLE multipass_events(business_id bigint,customer_id bigint,created_at timestamptz,action text);
+CREATE TABLE vip_events(business_id bigint,customer_id bigint,created_at timestamptz,action text);
+CREATE TABLE employee_attendance_events(business_id bigint,customer_id bigint,created_at timestamptz,action text);
+INSERT INTO loyalty_programs VALUES(5,1,true,'membership');
+INSERT INTO customers VALUES
+ (16,1,1,'old-no-activity','old@example.invalid',now()-interval '80 days'),
+ (17,1,1,'new-no-activity','new@example.invalid',now()-interval '2 days'),
+ (18,1,5,'membership-old','club@example.invalid',now()-interval '90 days'),
+ (19,1,5,'membership-current','club2@example.invalid',now()-interval '90 days');
+INSERT INTO membership_events VALUES(1,18,now()-interval '50 days',NULL),(1,19,now()-interval '1 day',NULL);
+INSERT INTO menu_counter_orders VALUES(1,'d','completed','paid','visa',now()-interval '2 days');
+-- Staff corrections and issue/clock-out events are not visits.
+INSERT INTO vip_events VALUES(1,12,now(),'manual_adjustment');
+INSERT INTO multipass_events VALUES(1,12,now(),'issued');
+INSERT INTO employee_attendance_events VALUES(1,12,now(),'time_out');
+-- A different business's event must not change this business's metrics.
+INSERT INTO stamp_events VALUES(12,2,now());
+`)
+const visibilitySQL = await readFile(new URL('../churn_discount_inactivity_visibility_v7.sql', import.meta.url),'utf8')
+await db.exec(visibilitySQL)
+const result = await preview()
+assert.deepEqual(result.inactivity,{
+  inactive_total:5,previously_active:4,never_active:1,
+  inactive_without_opt_in:4,eligible_before_daily_limit:0,
+})
+assert.equal(result.eligible,0)
+assert.equal(await count('coupons'),4)
+await db.exec(`UPDATE churn_marketing_consent SET allowed=true WHERE business_id=1 AND customer_id=12`)
+const actionable = await preview()
+assert.equal(actionable.eligible,1)
+assert.equal(actionable.inactivity.inactive_total,5)
+assert.equal(actionable.inactivity.inactive_without_opt_in,3)
+await db.exec(`INSERT INTO menu_counter_orders VALUES(1,'b','completed','paid','visa',now()-interval '1 day')`)
+assert.equal((await approve(1,10,actionable.approval)).status,'stale')
+assert.equal((await preview()).inactivity.inactive_total,4)
+assert.equal((await preview()).eligible,0)
+assert.equal(await count('coupons'),4)
+assert.equal(await value("select has_function_privilege('authenticated','winback_recorded_activity(bigint,bigint,date)','execute') v"),false)
 await db.close()
 console.log('PASS: preview-only, business/consent scope, recent activity, stale offers, atomic rollback, duplicate prevention, outbox, signed-role access and single-use percentage and free-item redemption, plus offer-type/label binding.')

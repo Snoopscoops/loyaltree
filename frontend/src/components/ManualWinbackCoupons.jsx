@@ -90,7 +90,7 @@ export default function ManualWinbackCoupons({ API_BASE, user, inactivityDays })
     <p>Offer a single-use discount or free item to opted-in members after {inactivityDays} days without recorded loyalty activity.</p>
     <div className="lt-winback-fields">
       <label>Reward type<select value={kind} disabled={!!pending} onChange={update(setKind)}>
-        <option value="percent_discount">Percentage discount</option><option value="free_item">Free item</option>
+        <option value="percent_discount">Discount (%)</option><option value="free_item">Free item</option>
       </select></label>
       {kind === 'free_item' ?
         <label>Free item name<input type="text" value={freeItem} maxLength={80} placeholder="e.g. Iced latte" disabled={!!pending} onChange={update(setFreeItem)} /></label> :
@@ -99,7 +99,15 @@ export default function ManualWinbackCoupons({ API_BASE, user, inactivityDays })
       <button type="button" disabled={!valid || !!pending} onClick={() => act('preview')}>{pending === 'preview' ? 'Checking…' : 'Preview recipients'}</button>
     </div>
     {preview && <div className="lt-winback-review">
-      <div className="lt-winback-summary"><strong>{preview.eligible} eligible {preview.eligible === 1 ? 'member' : 'members'}</strong><span>{preview.reward_label} · Valid through {preview.expires_at}</span></div>
+      {preview.inactivity && <div className="lt-winback-activity-totals" aria-label="Customer inactivity breakdown">
+        <div><strong>{preview.inactivity.inactive_total}</strong><span>No recorded activity in {inactivityDays} days</span></div>
+        <div><strong>{preview.eligible}</strong><span>Eligible for this coupon batch</span></div>
+        <p>Includes {preview.inactivity.previously_active} previously active and {preview.inactivity.never_active} with no activity since signup.
+          {' '}{preview.inactivity.inactive_without_opt_in} of these customers haven’t opted in to promos.</p>
+        {preview.inactivity.eligible_before_daily_limit > preview.eligible &&
+          <p>{preview.inactivity.eligible_before_daily_limit} meet the coupon rules; the remaining daily limit is {preview.daily_remaining}.</p>}
+      </div>}
+      <div className="lt-winback-summary"><strong>{preview.inactivity ? 'Coupon preview' : `${preview.eligible} eligible ${preview.eligible === 1 ? 'member' : 'members'}`}</strong><span>{preview.reward_label} · Valid through {preview.expires_at}</span></div>
       <p>One coupon per eligible member for this period of inactivity. {kind === 'free_item' && 'Staff confirm and hand over one listed item at the counter. '}After issuance, Google Wallet notifications are attempted for members with a saved pass. Apple Wallet does not send this promotion.</p>
       {!preview.issuance_ready && <p role="status">Preview only. Live coupon issuance is not enabled.</p>}
       <button type="button" className="lt-winback-approve" disabled={!!pending || !preview.issuance_ready || !preview.eligible}
