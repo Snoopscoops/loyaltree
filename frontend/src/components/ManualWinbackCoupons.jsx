@@ -87,7 +87,7 @@ export default function ManualWinbackCoupons({ API_BASE, user, inactivityDays })
       <div><span>MANUAL CAMPAIGN</span><h4>Win-Back coupons</h4></div>
       <strong>Owner approval required</strong>
     </div>
-    <p>Offer a single-use discount or free item to opted-in members after {inactivityDays} days without recorded loyalty activity.</p>
+    <p>Offer a single-use discount or free item to qualifying inactive members after {inactivityDays} days without recorded loyalty activity.</p>
     <div className="lt-winback-fields">
       <label>Reward type<select value={kind} disabled={!!pending} onChange={update(setKind)}>
         <option value="percent_discount">Discount (%)</option><option value="free_item">Free item</option>
@@ -108,7 +108,11 @@ export default function ManualWinbackCoupons({ API_BASE, user, inactivityDays })
           <p>{preview.inactivity.eligible_before_daily_limit} meet the coupon rules; the remaining daily limit is {preview.daily_remaining}.</p>}
       </div>}
       <div className="lt-winback-summary"><strong>{preview.inactivity ? 'Coupon preview' : `${preview.eligible} eligible ${preview.eligible === 1 ? 'member' : 'members'}`}</strong><span>{preview.reward_label} · Valid through {preview.expires_at}</span></div>
-      <p>One coupon per eligible member for this period of inactivity. {kind === 'free_item' && 'Staff confirm and hand over one listed item at the counter. '}After issuance, Google Wallet notifications are attempted for members with a saved pass. Apple Wallet does not send this promotion.</p>
+      <p>One coupon per eligible member for this period of inactivity. {kind === 'free_item' && 'Staff confirm and hand over one listed item at the counter. '}</p>
+      {typeof preview.inactivity?.notifications_opted_in === 'number' && <p role="status">
+        <strong>{preview.inactivity.notifications_opted_in} of {preview.eligible}</strong> in this batch have opted in to promo notifications.
+      </p>}
+      <p>Members can get the coupon without a notification. Promo alerts are only attempted for opted-in members with a saved Google Wallet pass. Apple Wallet does not send this promo alert.</p>
       {!preview.issuance_ready && <p role="status">Preview only. Live coupon issuance is not enabled.</p>}
       <button type="button" className="lt-winback-approve" disabled={!!pending || !preview.issuance_ready || !preview.eligible}
         onClick={() => act('approve')}>{pending === 'approve' ? 'Approving…' : 'Approve & issue coupons'}</button>

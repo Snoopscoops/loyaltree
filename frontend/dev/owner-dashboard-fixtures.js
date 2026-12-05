@@ -122,13 +122,13 @@ export function createFixtureTransport({ scenario = 'stamp', onRequest = () => {
     if(path==='/winback-coupons/preview'&&method==='POST'){
       const old=Number(body.inactivity_days)>=60
       const inactive=old ? 8 : 18
-      return done({status:'preview',eligible:0,daily_remaining:25,
-        inactivity:{inactive_total:inactive,previously_active:old?6:13,never_active:old?2:5,inactive_without_opt_in:inactive,eligible_before_daily_limit:0},
+      return done({status:'preview',eligible:old?6:13,daily_remaining:25,
+        inactivity:{inactive_total:inactive,previously_active:old?6:13,never_active:old?2:5,inactive_without_opt_in:inactive,eligible_before_daily_limit:old?6:13,notifications_opted_in:0},
         reward_label:body.reward_kind==='free_item'?'Free '+body.free_item:body.discount_percent+'% off',
         expires_at:date(Number(body.validity_days)-1).slice(0,10),approval:'abcdef0123456789abcdef0123456789',issuance_ready:true})
     }
-    if(path==='/winback-coupons/approve'&&method==='POST')return done({status:'processed',issued:3,skipped:0,batch_id:'abcdef0123456789abcdef0123456789'})
-    if(path==='/winback-coupons/batches/abcdef0123456789abcdef0123456789'&&method==='GET')return done({issued:3,submitted:2,skipped:1,failed:0,queued:0,processing:0})
+    if(path==='/winback-coupons/approve'&&method==='POST')return done({status:'processed',issued:13,skipped:0,batch_id:'abcdef0123456789abcdef0123456789'})
+    if(path==='/winback-coupons/batches/abcdef0123456789abcdef0123456789'&&method==='GET')return done({issued:13,submitted:0,skipped:13,failed:0,queued:0,processing:0})
 
     if(path==='/help/question-event'&&method==='POST')return done({ok:true,simulated:true})
     if(path==='/subscription/checkout')return done({detail:'Payments are disabled in this local test workspace. No charge was created.'},403)

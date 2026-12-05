@@ -158,5 +158,34 @@ assert.equal((await preview()).inactivity.inactive_total,4)
 assert.equal((await preview()).eligible,0)
 assert.equal(await count('coupons'),4)
 assert.equal(await value("select has_function_privilege('authenticated','winback_recorded_activity(bigint,bigint,date)','execute') v"),false)
+// V8: a coupon can be saved without consent, but no pass update or notify job is sent.
+const v8 = await readFile(new URL('../churn_discount_coupon_notice_split_v8.sql', import.meta.url),'utf8')
+await db.exec(v8)
+await db.exec(`
+INSERT INTO customers VALUES
+  (51,1,1,'no-consent','silent@example.invalid',now()-interval '90 days'),
+  (52,1,1,'will-revoke','revoke@example.invalid',now()-interval '90 days'),
+  (53,1,1,'has-consent','yes@example.invalid',now()-interval '90 days');
+INSERT INTO stamp_events VALUES (51,1,now()-interval '50 days'),(52,1,now()-interval '51 days'),(53,1,now()-interval '52 days');
+INSERT INTO churn_marketing_consent(business_id,customer_id,verified_email,allowed,notice_version) VALUES
+  (1,52,'revoke@example.invalid',true,'winback-v1'),(1,53,'yes@example.invalid',true,'winback-v1');
+`)
+const beforeWallet = await count('wallet_sync_jobs')
+const splitPreview = await preview()
+assert.equal(splitPreview.eligible,4) // three new + prior stale-email customer
+assert.equal(splitPreview.inactivity.notifications_opted_in,2)
+assert.equal(await count('coupons'),4)
+await db.exec("UPDATE churn_marketing_consent SET allowed=false WHERE business_id=1 AND customer_id=52")
+const splitIssue = await approve(1,10,splitPreview.approval)
+assert.equal(splitIssue.issued,4) // revocation did not invalidate coupon approval
+assert.equal(await count('coupons'),8)
+const notifications = (await db.query('select customer_id,status from winback_coupon_notifications where batch_key=$1 order by customer_id',[splitIssue.batch_id])).rows
+assert.deepEqual(notifications,[{customer_id:15,status:'skipped'},{customer_id:51,status:'skipped'},
+  {customer_id:52,status:'skipped'},{customer_id:53,status:'queued'}])
+assert.equal(await count('wallet_sync_jobs'),beforeWallet+1)
+assert.equal((await approve(1,10,splitPreview.approval)).status,'stale')
+const lateCoupon = await value('select public_id v from coupons where customer_id=51')
+assert.deepEqual(await value("select churn_redeem_manual_coupon(1,51,$1,null,null,220) v",[lateCoupon]),
+  {status:'redeemed',discount:22,net:198})
 await db.close()
-console.log('PASS: preview-only, business/consent scope, recent activity, stale offers, atomic rollback, duplicate prevention, outbox, signed-role access and single-use percentage and free-item redemption, plus offer-type/label binding.')
+console.log('PASS: preview-only, business/consent scope, recent activity, stale offers, atomic rollback, duplicate prevention, outbox, signed-role access and single-use percentage and free-item redemption, plus offer-type/label binding and account-only coupons without promotional permissions.')
