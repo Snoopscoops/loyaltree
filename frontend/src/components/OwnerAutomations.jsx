@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import './owner-automations.css'
+import ManualWinbackCoupons from './ManualWinbackCoupons.jsx'
 
 function parseMapPoint(raw) {
   const text = String(raw || '').trim()
@@ -509,6 +510,9 @@ export default function OwnerAutomations({ API_BASE, user, active = true }) {
             />
             <span style={styles.mutedText}>days without loyalty activity</span>
           </div>
+          {settingsLoaded && <ManualWinbackCoupons key={user.business_slug} API_BASE={API_BASE}
+            user={user} inactivityDays={Number(retentionSettings.churn_days || 30)} />}
+
           {retentionSettingsMessage && <div style={{marginTop:10,fontSize:13,fontWeight:700,color:retentionSettingsMessage.includes('Saved')?'#166534':'#b91c1c'}}>{retentionSettingsMessage}</div>}
 
           </div>

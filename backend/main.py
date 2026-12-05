@@ -3427,6 +3427,7 @@ class CouponRedeem(BaseModel):
     # Set only after the cashier/owner explicitly confirms the customer's
     # birthday/ID when this particular birthday reward requires verification.
     birthday_verified: Optional[bool] = False
+    free_item_confirmed: bool = False
 
 
 class PointsBalanceAdjustRequest(BaseModel):
@@ -5847,7 +5848,7 @@ def safe_get_active_coupons(customer_id: int) -> list:
         if coupon_ids:
             try:
                 campaign_issues = (supabase.table('campaign_coupon_issues')
-                                   .select('coupon_public_id,campaign_id,starts_at,expires_at,reward_type,reward_value,min_redemption_spend,applicable_product_text')
+                                   .select('coupon_public_id,campaign_id,starts_at,expires_at,reward_type,reward_value,min_redemption_spend,applicable_product_text,source_transaction_id')
                                    .in_('coupon_public_id', coupon_ids).execute().data or [])
                 campaign_ids = list({row.get('campaign_id') for row in campaign_issues if row.get('campaign_id') is not None})
                 campaign_names = {}
@@ -5856,8 +5857,9 @@ def safe_get_active_coupons(customer_id: int) -> list:
                         campaign_names[row.get('id')] = row
                 for issue in campaign_issues:
                     campaign = campaign_names.get(issue.get('campaign_id')) or {}
+                    is_manual_winback = str(issue.pop('source_transaction_id', '') or '').startswith('manual-winback:')
                     campaign_by_coupon[str(issue.get('coupon_public_id'))] = {
-                        **issue,
+                        **issue, 'manual_winback': is_manual_winback,
                         'campaign_public_id': campaign.get('public_id'),
                         'campaign_name': campaign.get('name'),
                     }
@@ -5931,6 +5933,8 @@ def _campaign_reward_text(row: dict) -> str:
         base = f'{value:g}% OFF'
     elif reward_type == 'fixed_discount':
         base = f'PHP {value:,.2f} OFF'
+    elif reward_type == 'free_item':
+        base = f"Free {str((row or {}).get('applicable_product_text') or 'item')}"
     else:
         base = 'BUY 1 TAKE 1'
     name = str((row or {}).get('name') or '').strip()
@@ -33846,46 +33850,65 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
         )
 
     redeemed_at = datetime.utcnow().isoformat()
-    try:
-        supabase.table("coupons").update({
-            'status': 'redeemed',
-            'redeemed_at': redeemed_at,
-            'redeemed_by_staff_id': redeeming_staff_id,
-        }).eq("id", coupon.get("id")).execute()
+    if campaign_row and campaign_row.get('automation_kind') == 'winback' and str(campaign_issue.get('source_transaction_id') or '').startswith('manual-winback:'):
         try:
-            supabase.table('birthday_reward_issues').update({
-                'status':'redeemed','redeemed_at':redeemed_at,'updated_at':redeemed_at
-            }).eq('coupon_public_id', coupon.get('public_id')).execute()
-        except Exception:
-            pass
-        if campaign_issue:
-            campaign_patch = {
+            result = supabase.rpc('churn_redeem_manual_coupon', {
+                'p_business_id': business.get('id'), 'p_customer_id': customer.get('id'),
+                'p_coupon_id': coupon.get('public_id'), 'p_branch_id': redeeming_branch_id,
+                'p_staff_id': redeeming_staff_id, 'p_gross': req.gross_amount,
+                'p_free_item_confirmed': req.free_item_confirmed,
+            }).execute().data
+        except Exception as exc:
+            raise HTTPException(503, 'Could not confirm coupon redemption. Check the coupon before trying again.') from exc
+        if not isinstance(result, dict) or result.get('status') != 'redeemed':
+            if isinstance(result, dict) and result.get('status') == 'invalid_total':
+                raise HTTPException(400, 'Enter a valid bill total to apply this coupon.')
+            if isinstance(result, dict) and result.get('status') == 'confirm_free_item':
+                raise HTTPException(400, 'Confirm the listed free item before redeeming this coupon.')
+            raise HTTPException(409, 'This win-back coupon is no longer available.')
+        campaign_discount_amount = result['discount']
+        campaign_net_amount = result['net']
+    else:
+        try:
+            supabase.table("coupons").update({
                 'status': 'redeemed',
-                'redemption_branch_id': redeeming_branch_id,
                 'redeemed_at': redeemed_at,
-                'redemption_gross_amount': req.gross_amount,
-                'discount_amount': campaign_discount_amount,
-                'redemption_net_amount': campaign_net_amount,
-            }
-            supabase.table('campaign_coupon_issues').update(campaign_patch).eq('id', campaign_issue.get('id')).execute()
+                'redeemed_by_staff_id': redeeming_staff_id,
+            }).eq("id", coupon.get("id")).execute()
             try:
-                supabase.table('campaign_activity').insert({
-                    'campaign_id': campaign_issue.get('campaign_id'),
-                    'campaign_issue_id': campaign_issue.get('id'),
-                    'business_id': business.get('id'),
-                    'customer_id': customer.get('id'),
-                    'branch_id': redeeming_branch_id,
-                    'activity_type': 'coupon_redeemed',
-                    'gross_amount': req.gross_amount,
-                    'discount_amount': campaign_discount_amount,
-                    'source_transaction_id': None,
-                    'metadata': {'coupon_public_id': coupon.get('public_id'), 'net_amount': campaign_net_amount},
-                    'created_at': redeemed_at,
-                }).execute()
+                supabase.table('birthday_reward_issues').update({
+                    'status':'redeemed','redeemed_at':redeemed_at,'updated_at':redeemed_at
+                }).eq('coupon_public_id', coupon.get('public_id')).execute()
             except Exception:
                 pass
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=friendly_db_error(e))
+            if campaign_issue:
+                campaign_patch = {
+                    'status': 'redeemed',
+                    'redemption_branch_id': redeeming_branch_id,
+                    'redeemed_at': redeemed_at,
+                    'redemption_gross_amount': req.gross_amount,
+                    'discount_amount': campaign_discount_amount,
+                    'redemption_net_amount': campaign_net_amount,
+                }
+                supabase.table('campaign_coupon_issues').update(campaign_patch).eq('id', campaign_issue.get('id')).execute()
+                try:
+                    supabase.table('campaign_activity').insert({
+                        'campaign_id': campaign_issue.get('campaign_id'),
+                        'campaign_issue_id': campaign_issue.get('id'),
+                        'business_id': business.get('id'),
+                        'customer_id': customer.get('id'),
+                        'branch_id': redeeming_branch_id,
+                        'activity_type': 'coupon_redeemed',
+                        'gross_amount': req.gross_amount,
+                        'discount_amount': campaign_discount_amount,
+                        'source_transaction_id': None,
+                        'metadata': {'coupon_public_id': coupon.get('public_id'), 'net_amount': campaign_net_amount},
+                        'created_at': redeemed_at,
+                    }).execute()
+                except Exception:
+                    pass
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=friendly_db_error(e))
 
     # A coupon redemption is a real loyalty redemption. Record it in the
     # same redemption stream used by analytics and branch/cashier reporting.
@@ -41341,6 +41364,9 @@ async def run_win_back(_: bool = Depends(require_cron)):
     coupons_issued, coupon_errors = 0, 0
     for business in businesses:
         biz_id = business.get('id')
+        # Recovery only: this cannot generate coupons or restart ambiguous sends.
+        await asyncio.to_thread(resume_queued_notifications, supabase, business,
+                                _manual_winback_wallet_notify, _loyalty_today)
         try:
             result = await asyncio.to_thread(churn_worker.scheduled_winback_run, supabase, biz_id)
             coupons_issued += int(result.get('issued', 0))
@@ -52479,6 +52505,44 @@ except ImportError:
     from menu_order_insights import register_menu_order_insight_routes
 register_menu_order_insight_routes(app, db=supabase, get_business=safe_get_business,
     require_owner=require_owner_session, friendly_error=friendly_db_error, operator=_menu_order_operator)
+try:
+    from .manual_winback import register_manual_winback, resume_queued_notifications
+except ImportError:
+    from manual_winback import register_manual_winback, resume_queued_notifications
+
+
+def _manual_winback_business(public_id, authorization):
+    require_owner_session(public_id, authorization)
+    business = safe_get_business(public_id)
+    if not business:
+        raise HTTPException(404, 'Business not found.')
+    return business
+
+
+def _manual_winback_wallet_notify(business, customer, job):
+    """Google accepts an individual pass message; device delivery isn't reported."""
+    token = get_google_access_token()
+    if not token or not GOOGLE_WALLET_ISSUER_ID:
+        return 'failed'
+    object_id = f"{GOOGLE_WALLET_ISSUER_ID}.{customer['public_id']}"
+    with pooled_client(timeout=10) as client:
+        resp = client.get(f'https://walletobjects.googleapis.com/walletobjects/v1/loyaltyObject/{object_id}',
+                          headers={'Authorization': f'Bearer {token}'})
+    if resp.status_code == 404 or (resp.status_code == 200 and resp.json().get('hasUsers') is not True):
+        return 'skipped'
+    if resp.status_code != 200:
+        return 'failed'
+    accepted = send_wallet_object_message(
+        object_id, header='You have a new loyalty coupon',
+        body=f"{business.get('name') or 'Your loyalty program'} added a coupon to your loyalty card: {job['reward_label']}. Valid through {job['expires_at']}.",
+        message_id=f"manual-winback-{job['coupon_public_id']}",
+    )
+    return 'submitted' if accepted else 'failed'
+
+
+register_manual_winback(app, db=supabase, business_for=_manual_winback_business,
+                        notify=_manual_winback_wallet_notify, today=_loyalty_today)
+
 try:
     from .menu_order_access import register_menu_order_access_routes
 except ImportError:

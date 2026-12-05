@@ -1,0 +1,19 @@
+.lt-winback-coupon{margin-top:20px;padding:18px;border:1px solid #cbded1;border-radius:14px;background:#f5faf6;color:#173f35}
+.lt-winback-heading,.lt-winback-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.lt-winback-heading h4{font-size:20px;line-height:1.25;margin:4px 0 0}
+.lt-winback-heading div>span{font-size:10px;letter-spacing:.13em;font-weight:800;color:#526b5d}
+.lt-winback-heading>strong{font-size:11px;padding:5px 9px;border-radius:999px;background:#e4efe5}
+.lt-winback-coupon p{font-size:13px;color:#435d51;line-height:1.5;margin:9px 0 12px}
+.lt-winback-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:10px;align-items:end}
+.lt-winback-fields label{display:grid;gap:5px;font-size:12px;font-weight:700}
+.lt-winback-fields input,.lt-winback-fields select,.lt-winback-coupon button{height:39px;padding:0 10px;border:1px solid #b3c9bb;border-radius:8px;background:white;color:#173f35;font:inherit;font-size:13px}
+.lt-winback-coupon button{font-weight:800;cursor:pointer}
+.lt-winback-coupon button:disabled{opacity:.52;cursor:not-allowed}
+.lt-winback-coupon :focus-visible{outline:2px solid #25694e;outline-offset:2px}
+.lt-winback-review{margin-top:12px;border:1px solid #d4e3d8;border-radius:10px;padding:12px;background:white}
+.lt-winback-summary span{font-size:12px;font-weight:700;color:#435d51}
+.lt-winback-coupon .lt-winback-approve{background:#176346;color:white;border-color:#176346}
+.lt-winback-coupon .lt-winback-error{color:#9b2525;font-weight:700}
+@media(max-width:580px){.lt-winback-fields{grid-template-columns:1fr 1fr}.lt-winback-fields button{grid-column:1/-1}.lt-winback-approve{width:100%}}
+
+.lt-winback-fields input,.lt-winback-fields select{min-width:0;width:100%;box-sizing:border-box}

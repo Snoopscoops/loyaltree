@@ -119,6 +119,10 @@ export function createFixtureTransport({ scenario = 'stamp', onRequest = () => {
     if(path==='/loyalty-config'&&['PATCH','PUT','POST'].includes(method)){Object.assign(config,body);return done(config)}
     if(path==='/wallet-class'&&method==='POST')return done({...config,google_wallet_class_id:'local-preview-class',simulated:true})
     if(path==='/retention-settings'&&method==='PUT'){Object.assign(settings,body);return done(settings)}
+    if(path==='/winback-coupons/preview'&&method==='POST')return done({status:'preview',eligible:3,reward_label:body.reward_kind==='free_item'?'Free '+body.free_item:body.discount_percent+'% off',expires_at:date(Number(body.validity_days)-1).slice(0,10),approval:'abcdef0123456789abcdef0123456789',issuance_ready:true})
+    if(path==='/winback-coupons/approve'&&method==='POST')return done({status:'processed',issued:3,skipped:0,batch_id:'abcdef0123456789abcdef0123456789'})
+    if(path==='/winback-coupons/batches/abcdef0123456789abcdef0123456789'&&method==='GET')return done({issued:3,submitted:2,skipped:1,failed:0,queued:0,processing:0})
+
     if(path==='/help/question-event'&&method==='POST')return done({ok:true,simulated:true})
     if(path==='/subscription/checkout')return done({detail:'Payments are disabled in this local test workspace. No charge was created.'},403)
     if(/^\/customers\/demo-member-\d+$/.test(path)&&['PATCH','PUT'].includes(method)){const customer=customers.find(c=>c.public_id===path.split('/')[2]);Object.assign(customer,body);return done(customer)}

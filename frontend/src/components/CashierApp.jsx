@@ -144,6 +144,7 @@ function CashierApp({ API_BASE }) {
   const [verifying, setVerifying] = useState(false)
   const [staffName, setStaffName] = useState(isOwner ? (ownerState?.ownerName || 'Owner') : (restoredCashierSession?.staffName || ''))
   const [saleAmount, setSaleAmount] = useState('')
+  const [couponTotals, setCouponTotals] = useState({})
   const [vipSaleAmount, setVipSaleAmount] = useState('')
   const [customSessionCount, setCustomSessionCount] = useState('')
   const [entrySource, setEntrySource] = useState(hasPendingGiftScan ? 'gift_qr' : (hasPendingNfcTap ? 'nfc' : 'qr'))
@@ -886,6 +887,14 @@ function CashierApp({ API_BASE }) {
 
   const redeemCoupon = async (coupon = null) => {
     if (!customerData || !businessSlug || (!isOwner && !staffPin && !sessionToken)) return
+    const isWinback = coupon?.campaign?.manual_winback === true
+    const freeItem = isWinback && coupon.campaign.reward_type === 'free_item'
+    const total = Number(couponTotals[coupon?.public_id])
+    if (freeItem && !window.confirm(`Confirm one free item: ${coupon.campaign.applicable_product_text || coupon.reward_text}?`)) return
+    if (isWinback && !freeItem && (!Number.isFinite(total) || total <= 0)) {
+      setMessage('Enter the bill total before redeeming this coupon.')
+      return
+    }
     setLoading(true)
     setMessage('Redeeming coupon...')
 
@@ -901,13 +910,17 @@ function CashierApp({ API_BASE }) {
           ...(coupon?.public_id ? { coupon_public_id: coupon.public_id } : {}),
           ...(sessionToken ? {} : { staff_pin: staffPin }),
           as_owner: ownerAction,
+          ...(freeItem ? {free_item_confirmed:true} : isWinback ? {gross_amount:total} : {}),
         })
       })
 
       const data = await res.json()
 
       if (res.ok) {
-        setMessage('🎟️ Coupon redeemed!')
+        const net = data.campaign?.net_amount
+        setMessage(freeItem ? `🎟️ Free item redeemed: ${coupon.campaign.applicable_product_text}` :
+          isWinback && Number.isFinite(net) ? `🎟️ Coupon redeemed. New bill total: ${Number(net).toFixed(2)}` : '🎟️ Coupon redeemed!')
+        setCouponTotals(prev => { const next = {...prev}; delete next[coupon?.public_id]; return next })
         fetchCustomer(customerData.public_id)
       } else {
         setMessage(`❌ ${data.detail || 'No coupon to redeem'}`)
@@ -1773,7 +1786,15 @@ function CashierApp({ API_BASE }) {
                     <div style={{fontSize:13,fontWeight:850,color:'#0f766e'}}>🎟️ {coupon.reward_text}</div>
                     {coupon.expires_at && <div style={{fontSize:10.5,color:'#64748b',marginTop:3}}>Valid until {coupon.expires_at}</div>}
                   </div>
-                  <button type="button" style={{...styles.actionBtn,background:'#0d9488',flex:'0 0 auto',padding:'9px 12px',fontSize:11}} onClick={()=>redeemCoupon(coupon)} disabled={loading}>Redeem</button>
+                  <div style={{display:'grid',gap:6,minWidth:0}}>
+                    {coupon.campaign?.manual_winback && coupon.campaign.reward_type === 'percent_discount' &&
+                      <input type="number" min="0.01" step="0.01" inputMode="decimal" aria-label="Bill total before Win-Back discount"
+                        placeholder="Bill total" style={{...styles.input,width:112}} value={couponTotals[coupon.public_id] || ''}
+                        onChange={e=>setCouponTotals(prev=>({...prev,[coupon.public_id]:e.target.value}))} />}
+                    <button type="button" style={{...styles.actionBtn,background:'#0d9488',flex:'0 0 auto',padding:'9px 12px',fontSize:11}} onClick={()=>redeemCoupon(coupon)} disabled={loading}>
+                      {coupon.campaign?.manual_winback && coupon.campaign.reward_type === 'free_item' ? 'Redeem free item' : 'Redeem'}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

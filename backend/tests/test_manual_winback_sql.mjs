@@ -1,0 +1,99 @@
+// Run with PGLITE_MODULE set to the resolved module, or install @electric-sql/pglite.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
+const { PGlite } = await import(process.env.PGLITE_MODULE ? pathToFileURL(process.env.PGLITE_MODULE) : '@electric-sql/pglite')
+const db = new PGlite()
+await db.exec(`
+CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+CREATE TABLE businesses(id bigint PRIMARY KEY,status text,plan text);
+CREATE TABLE staff(id bigint PRIMARY KEY);
+CREATE TABLE branches(id bigint PRIMARY KEY,name text);
+CREATE TABLE customers(id bigint PRIMARY KEY,business_id bigint,program_id bigint,public_id text,email text);
+CREATE TABLE loyalty_programs(id bigint PRIMARY KEY,business_id bigint,is_active boolean,card_type text);
+CREATE TABLE stamp_events(customer_id bigint,business_id bigint,created_at timestamptz);
+CREATE TABLE points_events(customer_id bigint,business_id bigint,created_at timestamptz);
+CREATE TABLE menu_counter_orders(business_id bigint,member_customer_public_id text,status text,payment_status text,payment_method text,created_at timestamptz);
+CREATE TABLE pos_transactions(business_id bigint,customer_id bigint,transaction_type text,status text,transacted_at timestamptz);
+CREATE TABLE coupons(id bigserial PRIMARY KEY,public_id text UNIQUE,business_id bigint,customer_id bigint,reward_text text,status text,expires_at date,created_at timestamptz,redeemed_at timestamptz,redeemed_by_staff_id bigint);
+CREATE TABLE wallet_sync_jobs(business_id bigint,customer_id bigint,reason text,status text,attempts int,next_attempt_at timestamptz);
+`)
+for (const file of ['enterprise_campaigns.sql','churn_discount_policy_v1.sql','churn_discount_issuance_v4.sql','churn_discount_manual_v5.sql']) {
+  await db.exec(await readFile(new URL('../'+file, import.meta.url),'utf8'))
+}
+const value = async (s,p=[]) => (await db.query(s,p)).rows[0].v
+await db.exec(`
+INSERT INTO businesses VALUES(1,'ACTIVE','pro'),(2,'ACTIVE','pro'),(3,'ACTIVE','starter');
+INSERT INTO loyalty_programs VALUES(1,1,true,'stamp'),(2,2,true,'points');
+INSERT INTO customers VALUES
+(11,1,1,'a','a@example.invalid'),(12,1,1,'b','b@example.invalid'),
+(13,1,1,'c','c@example.invalid'),(14,1,1,'d','d@example.invalid'),
+(15,1,1,'e','e@example.invalid'),(21,2,2,'other','other@example.invalid');
+INSERT INTO churn_marketing_consent (business_id,customer_id,verified_email,allowed,notice_version) VALUES
+(1,11,'a@example.invalid',true,'winback-v1'),(1,12,'b@example.invalid',false,'winback-v1'),
+(1,13,'c@example.invalid',true,'winback-v1'),(1,14,'d@example.invalid',true,'winback-v1'),
+(1,15,'outdated@example.invalid',true,'winback-v1'),(2,21,'other@example.invalid',true,'winback-v1');
+INSERT INTO stamp_events VALUES
+(11,1,now()-interval '50 days'),(12,1,now()-interval '45 days'),(13,1,now()-interval '55 days'),
+(14,1,now()-interval '60 days'),(15,1,now()-interval '60 days');
+INSERT INTO points_events VALUES(21,2,now()-interval '60 days');
+INSERT INTO menu_counter_orders VALUES(1,'c','completed','paid','cash',now()-interval '2 days');
+`)
+const preview = async (id=1,p=10) => value('select churn_manual_coupon_batch($1,$2,7,30,\'percent_discount\',null) v',[id,p])
+const approve = async (id,p,key) => value('select churn_manual_coupon_batch($1,$2,7,30,\'percent_discount\',null,$3) v',[id,p,key])
+const count = async t => Number(await value('select count(*) v from '+t))
+const first = await preview()
+assert.equal(first.eligible,2)
+assert.equal(await count('coupons'),0)
+assert.equal(await count('winback_coupon_notifications'),0)
+assert.equal((await preview(3)).status,'ineligible_business')
+assert.equal((await approve(2,10,first.approval)).status,'stale')
+assert.equal((await approve(1,20,first.approval)).status,'stale')
+await db.exec('update churn_marketing_consent set allowed=false where customer_id=14')
+assert.equal((await approve(1,10,first.approval)).status,'stale')
+const narrowed=await preview()
+assert.equal(narrowed.eligible,1)
+await db.exec("alter table winback_coupon_notifications add constraint reject_job check (reward_label<>'10% off')")
+await assert.rejects(approve(1,10,narrowed.approval))
+assert.equal(await count('coupons'),0)
+assert.equal(await count('churn_discount_claims'),0)
+await db.exec('alter table winback_coupon_notifications drop constraint reject_job')
+const issued = await approve(1,10,narrowed.approval)
+assert.equal(issued.issued,1)
+assert.equal(await count('coupons'),1)
+assert.equal(await count('campaign_coupon_issues'),1)
+assert.equal(await count('winback_coupon_notifications'),1)
+assert.equal(await count('wallet_sync_jobs'),1)
+assert.equal((await approve(1,10,narrowed.approval)).status,'stale')
+assert.equal((await preview()).eligible,0)
+const cid = await value('select public_id v from coupons')
+const redeem = async (biz,total) => value('select churn_redeem_manual_coupon($1,11,$2,null,null,$3) v',[biz,cid,total])
+assert.equal((await redeem(2,200)).status,'unavailable')
+assert.equal((await redeem(1,null)).status,'invalid_total')
+assert.deepEqual(await redeem(1,217.18),{status:'redeemed',discount:21.72,net:195.46})
+assert.equal((await redeem(1,217.18)).status,'unavailable')
+assert.equal(await value("select status v from campaign_coupon_issues"),'redeemed')
+assert.equal(await value("select has_function_privilege('authenticated','churn_manual_coupon_batch(bigint,integer,integer,integer,text,text,text)','execute') v"),false)
+// Reapply the migration without touching existing issued records.
+await db.exec(await readFile(new URL('../churn_discount_manual_v5.sql', import.meta.url),'utf8'))
+const free = async (item, approval=null) => value("select churn_manual_coupon_batch(2,null,7,30,'free_item',$1,$2) v",[item,approval])
+const ip = await free('Iced latte')
+assert.equal(ip.reward_label,'Free Iced latte')
+assert.equal(ip.eligible,1)
+assert.equal(await count('coupons'),1)
+assert.equal((await free('Espresso',ip.approval)).status,'stale')
+assert.equal((await free('Iced latte',ip.approval)).issued,1)
+assert.equal((await preview(2)).eligible,0)
+const freeId = await value('select public_id v from coupons where business_id=2')
+assert.equal(await value('select reward_type v from coupons where business_id=2'),'free_item')
+assert.equal(await value('select applicable_product_text v from campaign_coupon_issues where business_id=2'),'Iced latte')
+assert.equal(await value('select reward_label v from winback_coupon_notifications where business_id=2'),'Free Iced latte')
+const redeemFree = async (gross, confirmed) =>
+  value('select churn_redeem_manual_coupon(2,21,$1,null,null,$2,$3) v',[freeId,gross,confirmed])
+assert.equal((await redeemFree(null,false)).status,'confirm_free_item')
+assert.equal((await redeemFree(100,true)).status,'unavailable')
+assert.deepEqual(await redeemFree(null,true),{status:'redeemed',discount:null,net:null})
+assert.equal((await redeemFree(null,true)).status,'unavailable')
+assert.equal(await value("select metadata->>'free_item' v from campaign_activity where business_id=2 and activity_type='coupon_redeemed'"),'Iced latte')
+await db.close()
+console.log('PASS: preview-only, business/consent scope, recent activity, stale offers, atomic rollback, duplicate prevention, outbox, signed-role access and single-use percentage and free-item redemption, plus offer-type/label binding.')
