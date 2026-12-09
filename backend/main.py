@@ -9628,7 +9628,7 @@ def _oa_apple_order_status_field(customer: dict, business: dict) -> Optional[dic
         'value': f"{order_no} · {labels.get(status, status.upper())}",
     }
     if status == 'ready':
-        field['changeMessage'] = f"Your order from {business.get('name') or 'this business'} is ready."
+        field['changeMessage'] = 'Your order is ready: %@'
     return field
 
 
