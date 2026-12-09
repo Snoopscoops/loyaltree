@@ -36,7 +36,7 @@ def register_platform_team(app, *, send_email, env=None, connect=None, merchant_
         raise RuntimeError("Invalid dedicated team identity origin")
     @app.get("/api/v1/platform/team/sign-in-config")
     def sign_in_config():
-        return {"auth_origin":origin,"publishable_key":config["LT_TEAM_AUTH_PUBLISHABLE_KEY"]}
+        return {"auth_origin":origin,"publishable_key":config["LT_TEAM_AUTH_PUBLISHABLE_KEY"],"modules_enabled":config.get("LT_MODULES_ENABLED")=="true","monitoring_enabled":monitoring_source is not None and config.get("LT_PHASE5_MONITORING_ENABLED")=="true"}
     def paused_sender(*args, **kwargs):
         raise RuntimeError("Team invitations are paused")
     sender=build_invitation_sender(portal_origin=config["LT_TEAM_PORTAL_ORIGIN"],send_email=send_email) if invitations_enabled else paused_sender
