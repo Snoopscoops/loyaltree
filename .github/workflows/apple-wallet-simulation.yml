@@ -1,0 +1,22 @@
+name: Apple Wallet isolated simulation
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [fix/apple-wallet-phase1-20261209]
+permissions:
+  contents: read
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: python3 -m pip install fastapi==0.115.12 cryptography==44.0.3
+      - name: Compile backend
+        run: python3 -m py_compile backend/main.py backend/apple_builds.py backend/apple_delivery.py backend/tools/apple_certificate_check.py
+      - name: Simulate Wallet requests and APNs outcomes
+        run: python3 -m unittest -v backend.tests.test_apple_phase1_regression backend.tests.test_apple_builds backend.tests.test_apple_delivery
