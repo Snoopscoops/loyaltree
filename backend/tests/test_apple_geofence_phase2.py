@@ -56,4 +56,20 @@ class GeofenceTests(unittest.TestCase):
         self.assertEqual(result['test_mode'],'dry_run')
         self.assertEqual(result['apple_pushes_sent'],0)
         self.assertFalse(result['google_class_notified'])
+    def test_plan_region_branch_and_duplicate_filters(self):
+        business={'id':1,'public_id':'one','geo_region':'Manila','name':'Shop'}
+        pins=[dict(branch_public_id='valid',latitude=14.5,longitude=121),
+              dict(branch_public_id='valid',latitude=14.50000001,longitude=121),
+              dict(branch_public_id='stale',latitude=14.6,longitude=121),
+              dict(branch_public_id='remote',latitude=15,longitude=120)]
+        cfg={'enabled':True,'pins':pins}
+        env=load(['_geofence_public','_apple_nearby_text','_apple_location','_clean_region','_region_key','_pin_region','apple_geofence_locations'],
+            {**base(),'business_has_plan_feature':lambda *args:True,'_geofence_load':lambda _:cfg,
+            '_branch_region_rows':lambda _:[{'public_id':'valid','geo_region':'Manila'},{'public_id':'remote','geo_region':'Other'}],
+            '_customer_geo_region':lambda *args:'Manila','_highlighted_businesses':lambda _:[]})
+        result=env['apple_geofence_locations'](business)
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]['latitude'],14.5)
+        env['business_has_plan_feature']=lambda *args:False
+        self.assertEqual(env['apple_geofence_locations'](business),[])
 if __name__=='__main__':unittest.main()
