@@ -6,6 +6,7 @@ import json
 import os
 import re
 import threading
+import time
 import traceback
 import uuid
 from collections import Counter
@@ -17,7 +18,7 @@ from shared_http import shared_http
 from runtime_profiling import profiler
 
 request_context = contextvars.ContextVar('monitor_request', default=None)
-PERSISTED = {'error', 'push', 'wallet_sync', 'hourly_summary', 'apple_push_summary', 'google_push_summary', 'wallet_refresh_summary', 'notification_worker_delivery'}
+PERSISTED = {'error', 'push', 'wallet_sync', 'hourly_summary', 'apple_push_summary', 'google_push_summary', 'wallet_refresh_summary', 'notification_worker_delivery', 'notification_worker_tick', 'notification_worker_preflight', 'geofence_rearm'}
 SENSITIVE = re.compile(r'email|phone|token|secret|password|authorization|cookie', re.I)
 
 
@@ -54,6 +55,7 @@ class Monitor:
         self.loop = None
         self.tasks = []
         self.pending = 0
+        self.last_persisted_tick = None
 
     def reset(self):
         self.counts = Counter()
@@ -77,6 +79,11 @@ class Monitor:
             with self.lock:
                 if self.pending >= 1000:
                     return
+                if event == 'notification_worker_tick':
+                    now = time.monotonic()
+                    if fields.get('outcome') in ('inbox_only','enabled') and self.last_persisted_tick is not None and now-self.last_persisted_tick<300:
+                        return item
+                    self.last_persisted_tick=now
                 self.pending += 1
             def enqueue():
                 self.queue.put_nowait(item)

@@ -3,6 +3,7 @@ import PlatformTeamManagement from './PlatformTeamManagement'
 import SupportConversation from './SupportConversation'
 import PlatformFeatureAdmin from './PlatformFeatureAdmin'
 import PlatformHelpCenter from './PlatformHelpCenter'
+import PlatformAdminMonitoring from './PlatformAdminMonitoring'
 
 const authOrigin = (import.meta.env.VITE_LT_TEAM_AUTH_URL || '').replace(/\/$/, '')
 const publicKey = import.meta.env.VITE_LT_TEAM_AUTH_PUBLISHABLE_KEY || ''
@@ -45,6 +46,7 @@ export default function PlatformTeamPortal({API_BASE}) {
   },[modules,access,API_BASE])
   const supportRequest=useCallback((path,opts)=>moduleRequest('/api/v1/support',path,opts),[moduleRequest])
   const featureRequest=useCallback((path,opts)=>moduleRequest('/api/v1/platform/features',path,opts),[moduleRequest])
+  const monitoringRequest=useCallback((path,opts)=>moduleRequest('/api/v1/platform/monitoring',path,opts),[moduleRequest])
   const reauthenticate = useCallback(async()=>Date.now()<freshUntil,[freshUntil])
   const signOut = async()=>{
     const token=access
@@ -86,10 +88,11 @@ export default function PlatformTeamPortal({API_BASE}) {
     {modules&&<nav style={{display:'flex',gap:8,padding:16,flexWrap:'wrap'}}>
       <button onClick={()=>setTab('account')}>Team account</button>
       {member.roles.some(r=>['super_admin','operations_admin','finance_admin','technical_admin','support_lead','support_agent','sales_accounts'].includes(r))&&<button onClick={()=>setTab('support')}>Chats</button>}
-      {member.roles.includes('super_admin')&&<button onClick={()=>setTab('features')}>Feature Controls</button>}
+      {member.roles.includes('super_admin')&&<><button onClick={()=>setTab('features')}>Feature Controls</button><button onClick={()=>setTab('monitoring')}>Business & Notification Health</button></>}
       <button onClick={()=>setTab('help')}>Help Center</button>
     </nav>}
     {modules&&tab==='support'&&member.roles.some(r=>['super_admin','operations_admin','finance_admin','technical_admin','support_lead','support_agent','sales_accounts'].includes(r))?<SupportConversation mode="team" request={supportRequest} enabled/>:
+    modules&&tab==='monitoring'&&member.roles.includes('super_admin')?<PlatformAdminMonitoring request={monitoringRequest} sessionKey={access}/>: 
     modules&&tab==='features'&&member.roles.includes('super_admin')?<PlatformFeatureAdmin request={featureRequest} reauthenticate={reauthenticate} enabled/>:
     modules&&tab==='help'?<PlatformHelpCenter audience="team" enabled/>:
     member.roles.includes('super_admin')?<PlatformTeamManagement request={request} reauthenticate={reauthenticate} selfId={member.id} enabled/>:
