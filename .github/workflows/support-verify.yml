@@ -66,6 +66,12 @@ jobs:
           psql -d staff_notice_test -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.businesses(id integer PRIMARY KEY);'
           psql -d staff_notice_test -v ON_ERROR_STOP=1 -f backend/tests/staff_notifications_test.sql
           psql -d staff_notice_test -v ON_ERROR_STOP=1 -f backend/tests/geofence_schedule_sync_test.sql
+      - name: Campaign coupon hold transaction and role checks
+        run: |
+          set -euo pipefail
+          export PGHOST="$RUNNER_TEMP/support-pg-socket" PGPORT=55433
+          createdb campaign_coupon_test
+          psql -d campaign_coupon_test -v ON_ERROR_STOP=1 -f backend/tests/menu_campaign_coupon_holds_test.sql
       - name: Stop disposable database
         if: always()
         run: |
