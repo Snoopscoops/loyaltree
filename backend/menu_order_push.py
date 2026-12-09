@@ -215,7 +215,7 @@ def order_message(business, order):
     }
 
 
-def recipients(db, business_id, branch_public_id):
+def recipients(db, business_id, branch_public_id, *, event_logger=None):
     """Device rows that should ring for an order of this branch."""
     devices = _rows(db.table(TABLE).select('*').eq('business_id', business_id).limit(MAX_DEVICES).execute())
     if not devices:
@@ -234,7 +234,12 @@ def recipients(db, business_id, branch_public_id):
                 branch_map = {b.get('id'): b for b in branch_rows}
             fresh = True
         except Exception as e:
-            _log(f'staff lookup failed, using saved branch scope: {e}')
+            if event_logger:
+                try:
+                    event_logger('order_notification_summary','warning',business_id=business_id,
+                                 branch_id=branch_public_id,outcome='staff_scope_unavailable',error_type=type(e).__name__)
+                except Exception:
+                    pass
     wanted = str(branch_public_id or '')
     picked = []
     for device in devices:
@@ -242,14 +247,16 @@ def recipients(db, business_id, branch_public_id):
         if role == 'owner':
             picked.append(device)
             continue
-        if role not in ('manager', 'cashier'):
+        if role not in ('manager', 'cashier') or not fresh:
             continue
         branch = str(device.get('branch_public_id') or '')
         if fresh:
             staff = staff_map.get(device.get('staff_id'))
             if not staff or staff.get('is_active') is False:
                 continue
-            role = str(staff.get('role') or role).lower()
+            role = str(staff.get('role') or '').lower()
+            if role not in ('manager','cashier'):
+                continue
             if staff.get('branch_id') is None:
                 branch = ''
             else:
@@ -302,7 +309,7 @@ def make_order_pusher(*, db, environ=None, sender_factory=None, event_logger=Non
             if fcm is None or not business or not order:
                 audit('skipped', reason='provider_unavailable' if fcm is None else 'missing_context')
                 return {'sent': 0, 'removed': 0, 'skipped': True}
-            devices = recipients(db, business.get('id'), order.get('branch_public_id'))
+            devices = recipients(db, business.get('id'), order.get('branch_public_id'), event_logger=event_logger)
             if not devices:
                 audit('no_recipients', targets=0)
                 return {'sent': 0, 'removed': 0, 'skipped': False}
