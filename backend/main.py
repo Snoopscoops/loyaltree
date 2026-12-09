@@ -11363,6 +11363,7 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
     geofence_locations = apple_geofence_locations(business, customer)
     if geofence_locations:
         pass_dict['locations'] = geofence_locations
+        pass_dict['maxDistance'] = _geofence_public(_geofence_load(business))['radius_meters']
     return _apply_apple_alert_preferences(lt_wallet.apply_apple(pass_dict, customer, lt_benefits_wallet_action(customer, business)), program)
 
 
@@ -52074,6 +52075,8 @@ def _geofence_public(config, branches=None) -> dict:
             lng = float(pin.get('longitude'))
         except (TypeError, ValueError):
             continue
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            continue
         pins.append({'branch_public_id': pin.get('branch_public_id'), 'label': pin.get('label') or '', 'message': str(pin.get('message') or '')[:120], 'latitude': lat, 'longitude': lng})
     try:
         radius = int(raw.get('radius_meters') or 150)
@@ -52178,7 +52181,6 @@ def _apple_location(pin, config, label):
         "latitude": float(pin["latitude"]),
         "longitude": float(pin["longitude"]),
         "relevantText": _apple_nearby_text(pin.get("message") or config.get("message"), label),
-        "maxDistance": int(config.get("radius_meters") or GEOFENCE_MIN_RADIUS_METERS),
     }
 
 
@@ -52243,7 +52245,7 @@ def _geofence_branch_rows(business_id) -> list:
         rows = supabase.table('branches').select('id,public_id,name,address,is_active').eq('business_id', business_id).execute().data or []
     except Exception:
         rows = []
-    return [{'public_id': row.get('public_id'), 'name': row.get('name'), 'address': row.get('address')} for row in rows]
+    return [{'public_id': row.get('public_id'), 'name': row.get('name'), 'address': row.get('address')} for row in rows if row.get('is_active') is not False]
 
 
 @app.get('/api/v1/business/{public_id}/geofence')
@@ -52296,12 +52298,16 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         raise HTTPException(status_code=400, detail=f'This business can save {pin_cap} location{"s" if pin_cap != 1 else ""}, one per branch. Apple Wallet also caps a pass at {GEOFENCE_APPLE_LOCATION_CAP}.')
     seen = set()
     pins = []
+    allowed_branches = {row.get('public_id') for row in branches if row.get('public_id')}
     for pin in payload.pins:
         branch_id = pin.branch_public_id or ''
-        if branch_id and branch_id in seen:
+        if branch_id and branch_id not in allowed_branches:
+            raise HTTPException(status_code=400, detail='Choose an active branch belonging to this business.')
+        if not branch_id and len(allowed_branches) > 1:
+            raise HTTPException(status_code=400, detail='Select a branch for each nearby location.')
+        if branch_id in seen:
             raise HTTPException(status_code=400, detail='Each branch can have only one nearby location.')
-        if branch_id:
-            seen.add(branch_id)
+        seen.add(branch_id)
         pins.append({
             'branch_public_id': pin.branch_public_id,
             'label': (pin.label or '').strip()[:80],
@@ -52318,9 +52324,13 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         'pins': pins,
         'updated_at': datetime.utcnow().isoformat(),
     }
-    was_on = bool(_geofence_load(business).get('enabled'))
+    previous = _geofence_public(_geofence_load(business))
+    current = _geofence_public(config)
+    relevant_keys = ('enabled', 'message', 'radius_meters', 'pins')
+    apple_changed = any(previous.get(key) != current.get(key) for key in relevant_keys)
+    should_refresh = apple_changed and (previous['enabled'] or current['enabled'])
     try:
-        supabase.table('businesses').update({'geofence_config': config}).eq('id', business.get('id')).execute()
+        supabase.table('businesses').update({'geofence_config': config, 'updated_at': config['updated_at']}).eq('id', business.get('id')).execute()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f'Run geofence_notifications.sql first. {friendly_db_error(exc)}')
     business['geofence_config'] = config
@@ -52328,7 +52338,7 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         sync_google_geofence_locations(business)
     except Exception as exc:
         print(f'GEOFENCE Google class update warning: {exc}')
-    if was_on != bool(config.get('enabled')):
+    if should_refresh:
         _refresh_saved_geofence_passes(business)
     return _geofence_public(config, branches)
 
