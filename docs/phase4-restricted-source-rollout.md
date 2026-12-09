@@ -1,0 +1,9 @@
+# Phase 4 dedicated source rollout (review only)
+- This draft SQL follows the existing backend draft convention; it is not an applied Supabase migration.
+- Dedicated group is NOLOGIN; provision a separate LOGIN lt_notification_source_runtime with a unique secret via an approved secure admin workflow, only membership in lt_notification_source_read. Use TLS-verified separate LT_NOTIFICATION_SOURCE_DSN in Render. Never copy the broad service key or queue/team DSN. No credentials in GitHub/chat.
+- RLS limits source to unmuted Android owner devices, and business IDs/public IDs only for businesses visible through that device policy. Explicit column grants exclude staff and unrelated data. Queue authorization and feature gates still apply.
+- Before activation: approve migration, review effective grants including inherited PUBLIC grants, test role identity and exact source reads in production (aggregate only), verify existing feature controls through authenticated super-admin UI and enroll a confirmed internal test device. Keep merchant push disabled until then.
+- Notification Center: use existing audited feature administration API/UI with fresh verified super-admin session. Team-only rollout first; no merchant-wide enable until test device and delivery verified. Weekly recap scheduling is separate.
+- Rollback: keep merchant push false; if needed revert code and remove dedicated role/policies/grants via separately approved rollback. Do not disable live inbox worker casually.
+- Free Render real idle/sleep and wake test requires an observed idle period; do not suspend production or artificially create keep-alive traffic. Restart recovery already passed with empty queue.
+- Inbox-only events do not automatically backfill push jobs. Any production backfill requires a separate scoped, deduplicated plan.

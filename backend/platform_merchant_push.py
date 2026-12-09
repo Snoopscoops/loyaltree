@@ -4,7 +4,7 @@ No FCM credentials or device token stored in the notification queue.
 from .platform_notification_access import authorized
 from .menu_order_push import FcmSender,load_credentials
 
-def build_merchant_device_resolver(db,feature_ready):
+def build_merchant_device_resolver(lookup,feature_ready):
     def eligible(cur,audience,subject,event):
         business=event["business_id"]
         feature="weekly_recaps" if event["kind"]=="weekly_recap" else "support_chat"
@@ -13,11 +13,10 @@ def build_merchant_device_resolver(db,feature_ready):
             and feature_ready(feature,business)
             and authorized(cur,audience,subject,event))
     def rows(business):
-        response=(db.table("owner_app_devices").select("id,business_id,role,platform,token")
-            .eq("business_id",business).eq("role","owner").eq("platform","android").limit(200).execute())
-        if not isinstance(response.data,list):raise RuntimeError("Device lookup unavailable")
-        return [r for r in response.data if r.get("business_id")==business and r.get("role")=="owner"
-                and r.get("platform")=="android" and r.get("token") and r.get("id") is not None]
+        response=lookup(business)
+        if not isinstance(response,list):raise RuntimeError("Device lookup unavailable")
+        return [r for r in response if r.get("business_id")==business and r.get("role")=="owner"
+                and r.get("platform")=="android" and r.get("token") and r.get("public_id") and r.get("id") is not None]
     def devices(cur,audience,subject,event):
         if not eligible(cur,audience,subject,event):return ()
         return tuple(str(r["id"]) for r in rows(event["business_id"]))
@@ -25,9 +24,7 @@ def build_merchant_device_resolver(db,feature_ready):
         if not eligible(cur,audience,subject,event):return None
         found=[r for r in rows(event["business_id"]) if str(r["id"])==key]
         if len(found)!=1:return None
-        businesses=db.table("businesses").select("public_id").eq("id",event["business_id"]).limit(1).execute().data
-        if not businesses or not businesses[0].get("public_id"):return None
-        return {"token":found[0]["token"],"business":str(businesses[0]["public_id"])}
+        return {"token":found[0]["token"],"business":str(found[0]["public_id"])}
     return devices,authorize_device
 
 def build_merchant_sender(environ,*,sender_factory=FcmSender):

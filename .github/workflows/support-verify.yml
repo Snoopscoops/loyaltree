@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Syntax verification
-        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py backend/platform_team_runtime.py backend/platform_team_delivery.py backend/platform_team_bootstrap.py backend/platform_entry.py backend/support_team_policy.py backend/weekly_recap.py backend/support_repository.py backend/support_routes.py backend/weekly_recap_routes.py backend/weekly_recap_publisher.py backend/platform_notifications.py backend/platform_notification_worker.py backend/platform_notification_routes.py backend/platform_feature_controls.py backend/platform_feature_repository.py backend/platform_module_runtime.py backend/weekly_recap_source.py backend/weekly_recap_scheduler.py backend/weekly_recap_runtime.py backend/platform_notification_runtime.py backend/platform_merchant_push.py backend/platform_notification_access.py backend/main.py backend/monitoring.py
+        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py backend/platform_team_runtime.py backend/platform_team_delivery.py backend/platform_team_bootstrap.py backend/platform_entry.py backend/support_team_policy.py backend/weekly_recap.py backend/support_repository.py backend/support_routes.py backend/weekly_recap_routes.py backend/weekly_recap_publisher.py backend/platform_notifications.py backend/platform_notification_worker.py backend/platform_notification_routes.py backend/platform_feature_controls.py backend/platform_feature_repository.py backend/platform_module_runtime.py backend/weekly_recap_source.py backend/weekly_recap_scheduler.py backend/weekly_recap_runtime.py backend/platform_notification_runtime.py backend/platform_merchant_push.py backend/platform_notification_access.py backend/platform_notification_source.py backend/main.py backend/monitoring.py
       - name: Install pytest
         run: python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2 PyJWT==2.15.1
       - name: Run isolated support and permission tests
@@ -50,6 +50,14 @@ jobs:
           python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 psycopg2-binary==2.9.13 httpx==0.28.1 httpx2
           export LT_DISPOSABLE_SUPPORT_DSN="host=$RUNNER_TEMP/support-pg-socket port=55433 dbname=postgres"
           python3 -m pytest -q backend/tests/test_support_repository_integration.py backend/tests/test_recap_notification_postgres.py backend/tests/test_platform_module_api.py
+      - name: Restricted notification source security tests
+        run: |
+          set -euo pipefail
+          export LT_DISPOSABLE_SUPPORT_DSN="host=$RUNNER_TEMP/support-pg-socket port=55433 dbname=postgres"
+          psql "$LT_DISPOSABLE_SUPPORT_DSN" -v ON_ERROR_STOP=1 -f backend/tests/notification_source_fixture.sql
+          psql "$LT_DISPOSABLE_SUPPORT_DSN" -v ON_ERROR_STOP=1 -f backend/platform_notification_source_grants.draft.sql
+          psql "$LT_DISPOSABLE_SUPPORT_DSN" -v ON_ERROR_STOP=1 -c 'CREATE ROLE lt_notification_source_runtime LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT lt_notification_source_read TO lt_notification_source_runtime;'
+          python3 -m pytest -q backend/tests/test_notification_source_postgres.py
       - name: Stop disposable database
         if: always()
         run: |

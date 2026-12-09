@@ -7,6 +7,7 @@ from .platform_notification_worker import NotificationWorker
 from .platform_notification_access import resolve_recipients
 from .platform_merchant_push import build_merchant_device_resolver,build_merchant_sender,run_notification_batch
 from .platform_feature_repository import FeatureRepository
+from .platform_notification_source import build_restricted_source
 
 def run(config,*,connect=None,source_db=None,sender_factory=None,limit=20,log=None):
     if config.get("LT_NOTIFICATION_WORKER_ENABLED")!="true":
@@ -23,12 +24,12 @@ def run(config,*,connect=None,source_db=None,sender_factory=None,limit=20,log=No
     def available(feature,business):
         return features.effective(feature,"merchant",business,ready=config.get("LT_READY_"+feature.upper())=="true")
     if config.get("LT_MERCHANT_ANDROID_PUSH_ENABLED")=="true":
-        if not config.get("LT_NOTIFICATION_SOURCE_URL") or not config.get("LT_NOTIFICATION_SOURCE_KEY"):
-            raise RuntimeError("Device source configuration required")
-        if source_db is None:
-            from supabase import create_client
-            source_db=create_client(config["LT_NOTIFICATION_SOURCE_URL"],config["LT_NOTIFICATION_SOURCE_KEY"])
-        devices,authorize=build_merchant_device_resolver(source_db,available)
+        source_dsn=config.get("LT_NOTIFICATION_SOURCE_DSN")
+        if not source_dsn or source_dsn in {dsn,config.get("LT_TEAM_DATABASE_DSN"),config.get("LT_TEAM_IDENTITY_DSN")}:
+            raise RuntimeError("Dedicated notification source connection required")
+        # Injected lookup is test-only; ordinary production uses restricted SQL.
+        lookup=source_db if source_db is not None else build_restricted_source(connect,source_dsn)
+        devices,authorize=build_merchant_device_resolver(lookup,available)
         send=build_merchant_sender(config,**({"sender_factory":sender_factory} if sender_factory else {}))
         return {"status":"enabled",**run_notification_batch(repository,NotificationWorker(db,log=log),
             resolve=lambda cur,event:resolve_recipients(cur,event,devices),
