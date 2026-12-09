@@ -36,3 +36,30 @@ def test_route_requires_verified_super_admin_before_read():
     app.include_router(build_monitoring_router(lambda:VerifiedSession("a","unused",True,False),Repo(),forbidden,forbidden,forbidden,{}))
     assert TestClient(app).get("/api/v1/platform/monitoring/businesses").status_code==403
     assert TestClient(app).get("/api/v1/platform/monitoring/health").status_code==403
+
+def test_existing_admin_monitoring_requires_original_guard(monkeypatch):
+    from fastapi import Header, HTTPException
+    from backend import platform_admin_monitoring as m
+    app=FastAPI()
+    calls=[]
+    def guard(authorization:str=Header(default="")):
+        if authorization!="Bearer fixture-admin":raise HTTPException(401,"Admin authentication required")
+        return True
+    def source():
+        calls.append("read")
+        return object()
+    monkeypatch.setattr(m,"growth",lambda db,now:{"summary":{"business_count":66},"businesses":[]})
+    monkeypatch.setattr(m,"health",lambda db,config,queue_read,certificate_read,now:{"signals":{},"queue":{"status":"observed"}})
+    app.include_router(m.build_legacy_admin_monitoring_router(guard,source,lambda:{},lambda:{},{}))
+    client=TestClient(app)
+    for path in ("businesses","health"):
+        url="/api/v1/admin/monitoring/"+path
+        assert client.get(url).status_code==401
+        assert client.get(url,headers={"Authorization":"Bearer fixture-owner"}).status_code==401
+        assert client.get(url,headers={"Authorization":"Bearer fixture-team"}).status_code==401
+    assert calls==[]
+    response=client.get("/api/v1/admin/monitoring/businesses",headers={"Authorization":"Bearer fixture-admin"})
+    assert response.status_code==200 and response.json()["summary"]["business_count"]==66
+    assert response.headers["cache-control"]=="no-store"
+    assert client.get("/api/v1/admin/monitoring/health",headers={"Authorization":"Bearer fixture-admin"}).status_code==200
+    assert calls==["read","read"]

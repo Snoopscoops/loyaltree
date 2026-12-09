@@ -33,3 +33,14 @@ def test_runtime_signin_config_exposes_only_public_fields():
     assert register_platform_team(app,send_email=forbidden,connect=forbidden,env={**CONFIG,"LT_TEAM_INVITATIONS_DISABLED":"true","LT_PHASE5_MONITORING_ENABLED":"true"},monitoring_source=lambda:None)
     result=TestClient(app).get("/api/v1/platform/team/sign-in-config").json()
     assert result=={"auth_origin":"https://test.supabase.co","publishable_key":"sb_publishable_test","modules_enabled":False,"monitoring_enabled":True}
+
+def test_existing_admin_monitoring_mounts_only_when_explicitly_enabled():
+    from fastapi import Header, HTTPException
+    def guard(authorization:str=Header(default="")):
+        if authorization!="Bearer admin":raise HTTPException(401,"Admin required")
+    for enabled in ("false","true"):
+        app=FastAPI()
+        register_platform_team(app,send_email=forbidden,connect=forbidden,env={**CONFIG,"LT_TEAM_INVITATIONS_DISABLED":"true","LT_PHASE5_MONITORING_ENABLED":enabled},monitoring_source=forbidden,legacy_admin=guard)
+        client=TestClient(app)
+        for path in ("businesses","health"):
+            assert client.get("/api/v1/admin/monitoring/"+path).status_code==(401 if enabled=="true" else 404)
