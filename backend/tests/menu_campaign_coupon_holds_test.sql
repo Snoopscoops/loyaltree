@@ -1,0 +1,131 @@
+-- Disposable database only: minimal schema with production helper definitions.
+create table public.businesses(id integer primary key);
+create table public.customers(id integer primary key,business_id integer,public_id text);
+create table public.branches(id integer primary key,business_id integer,public_id text,is_active boolean);
+create table public.campaigns(id bigint primary key,business_id integer,status text,scope text,automation_kind text);
+create table public.campaign_branches(campaign_id bigint,branch_id integer);
+create table public.coupons(id integer primary key,public_id text,business_id integer,customer_id integer,source text,status text,reward_text text,starts_at date,expires_at date,min_purchase_amount numeric,redeemed_at timestamptz,updated_at timestamptz);
+create table public.campaign_coupon_issues(id bigint primary key,coupon_public_id text,campaign_id bigint,business_id integer,customer_id integer,status text,starts_at date,expires_at date,reward_type text,reward_value numeric,min_redemption_spend numeric,applicable_product_text text,redeemed_at timestamptz,redemption_branch_id integer,redemption_gross_amount numeric,discount_amount numeric,redemption_net_amount numeric);
+create table public.campaign_activity(campaign_id bigint,campaign_issue_id bigint,business_id bigint,customer_id bigint,branch_id bigint,activity_type text,gross_amount numeric,discount_amount numeric,source_transaction_id text,metadata jsonb);
+create table public.menu_counter_orders(public_id text primary key,business_id bigint,branch_public_id text,member_customer_public_id text,items jsonb,total numeric,status text,payment_status text,payment_method text,batch_a_stock_tracked boolean,parent_order_public_id text,checkout_reward_kind text default '',checkout_reward_id text default '',checkout_reward_name text default '');
+create table public.pos_coupon_reservations(id uuid primary key,coupon_id integer,status text,expires_at timestamptz);
+create table public.pos_redemption_codes(reservation_id uuid,kind text,status text);
+CREATE OR REPLACE FUNCTION public.menu_lock_counter_order(p_business_id bigint, p_branch text, p_order_public_id text)
+ RETURNS menu_counter_orders
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE
+  v_parent_id text;
+  v_order public.menu_counter_orders%ROWTYPE;
+BEGIN
+  SELECT parent_order_public_id INTO v_parent_id FROM public.menu_counter_orders
+   WHERE business_id=p_business_id AND branch_public_id IS NOT DISTINCT FROM p_branch
+     AND public_id=p_order_public_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order not found' USING ERRCODE='P0002';
+  END IF;
+  -- A child always locks its family root before itself.
+  IF v_parent_id IS NOT NULL THEN
+    PERFORM 1 FROM public.menu_counter_orders
+      WHERE business_id=p_business_id AND branch_public_id IS NOT DISTINCT FROM p_branch AND public_id=v_parent_id
+        AND parent_order_public_id IS NULL FOR UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Parent order not found' USING ERRCODE='P0002';
+    END IF;
+  END IF;
+  SELECT * INTO v_order FROM public.menu_counter_orders
+   WHERE business_id=p_business_id AND branch_public_id IS NOT DISTINCT FROM p_branch
+     AND public_id=p_order_public_id
+     AND parent_order_public_id IS NOT DISTINCT FROM v_parent_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order not found' USING ERRCODE='P0002';
+  END IF;
+  RETURN v_order;
+END $function$;
+CREATE OR REPLACE FUNCTION public.menu_reward_validate_items_v6(p_original jsonb, p_discounted jsonb, p_total numeric, p_reward_name text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE
+  v_old jsonb; v_new jsonb; v_reward jsonb; v_count integer; v_index integer;
+  v_gross numeric; v_net numeric; v_discount numeric; v_total numeric:=0;
+BEGIN
+  IF jsonb_typeof(p_original) IS DISTINCT FROM 'array' OR jsonb_typeof(p_discounted) IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Invalid reward items' USING ERRCODE='22023';
+  END IF;
+  v_count:=jsonb_array_length(p_original);
+  IF v_count NOT BETWEEN 1 AND 40 OR jsonb_array_length(p_discounted)<>v_count+1 OR p_total IS NULL OR p_total<0 THEN
+    RAISE EXCEPTION 'Invalid reward items or total' USING ERRCODE='22023';
+  END IF;
+  FOR v_index IN 0..v_count-1 LOOP
+    v_old:=p_original->v_index; v_new:=p_discounted->v_index;
+    IF nullif(v_old->>'item_id','') IS NULL OR nullif(v_old->>'line_id','') IS NULL
+      OR (v_new-'line_total'-'gross_line_total'-'checkout_reward_discount') IS DISTINCT FROM (v_old-'line_total')
+      OR jsonb_typeof(v_old->'line_total') IS DISTINCT FROM 'number'
+      OR jsonb_typeof(v_new->'line_total') IS DISTINCT FROM 'number' THEN
+      RAISE EXCEPTION 'Order lines changed' USING ERRCODE='23514';
+    END IF;
+    v_gross:=(v_old->>'line_total')::numeric; v_net:=(v_new->>'line_total')::numeric;
+    v_discount:=coalesce((v_new->>'checkout_reward_discount')::numeric,0);
+    IF v_gross<0 OR v_net<0 OR v_discount<0 OR v_net+v_discount<>v_gross
+      OR v_gross IS DISTINCT FROM ((v_old->>'unit_price')::numeric*(v_old->>'quantity')::integer)
+      OR (v_discount>0 AND (v_new->>'gross_line_total')::numeric IS DISTINCT FROM v_gross)
+      OR round(v_net,2)<>v_net OR round(v_discount,2)<>v_discount THEN
+      RAISE EXCEPTION 'Invalid reward discount' USING ERRCODE='23514';
+    END IF;
+    v_total:=v_total+v_net;
+  END LOOP;
+  v_reward:=p_discounted->v_count;
+  IF v_reward ? 'item_id' OR v_reward ? 'line_id' OR v_reward->>'item_name' IS DISTINCT FROM left('🎁 REWARD: '||p_reward_name,120)
+      OR (v_reward->>'quantity')::integer IS DISTINCT FROM 1 OR (v_reward->>'line_total')::numeric IS DISTINCT FROM 0
+      OR v_total IS DISTINCT FROM p_total THEN
+    RAISE EXCEPTION 'Reward total mismatch' USING ERRCODE='23514';
+  END IF;
+END $function$;
+\ir ../campaign_time_windows.draft.sql
+\ir ../menu_campaign_coupon_holds.draft.sql
+insert into businesses values(1),(2);
+insert into customers values(10,1,'member'),(20,2,'other');
+insert into branches values(100,1,'branch',true),(200,2,'other',true),(101,1,'not-participating',true);
+insert into campaigns(id,business_id,status,scope) values(1,1,'scheduled','selected_branches');
+insert into campaign_branches values(1,100);
+insert into coupons(id,public_id,business_id,customer_id,source,status,reward_text,starts_at,expires_at,min_purchase_amount)
+values(1,'coupon-a',1,10,'campaign','active','30% off',current_date-2,current_date+2,0),
+(2,'coupon-b',1,10,'campaign','active','30% off',current_date-2,current_date+2,0);
+insert into campaign_coupon_issues(id,coupon_public_id,campaign_id,business_id,customer_id,status,starts_at,expires_at,reward_type,reward_value,min_redemption_spend)
+values(1,'coupon-a',1,1,10,'issued',current_date-2,current_date+2,'percent_discount',30,100),
+(2,'coupon-b',1,1,10,'issued',current_date-2,current_date+2,'percent_discount',30,100);
+insert into menu_counter_orders(public_id,business_id,branch_public_id,member_customer_public_id,items,total,status,payment_status,payment_method,batch_a_stock_tracked)
+select x,1,'branch','member','[{"item_id":"coffee","line_id":"line1","quantity":1,"unit_price":200,"line_total":200}]',200,'new','unpaid','cash',true
+from unnest(array['order-a','order-b','order-c']) x;
+update menu_counter_orders set branch_public_id='not-participating' where public_id='order-c';
+do $$
+declare v_items jsonb; v jsonb;
+begin
+    if public.campaign_coupon_window_open('2026-12-10','2026-12-12','{"mode":"daily","start_time":"14:00","end_time":"17:00"}','2026-12-10 05:59+00') then raise exception 'early window accepted'; end if;
+    if not public.campaign_coupon_window_open('2026-12-10','2026-12-12','{"mode":"daily","start_time":"14:00","end_time":"17:00"}','2026-12-10 06:00+00') then raise exception 'start rejected'; end if;
+    if public.campaign_coupon_window_open('2026-12-10','2026-12-12','{"mode":"daily","start_time":"14:00","end_time":"17:00"}','2026-12-10 09:00+00') then raise exception 'end accepted'; end if;
+    if not public.campaign_coupon_window_open('2026-12-10','2026-12-10','{"mode":"weekly","start_time":"22:00","end_time":"05:00","weekdays":[3]}','2026-12-10 20:59+00') then raise exception 'overnight rejected'; end if;
+    select items into v_items from menu_counter_orders where public_id='order-a';
+    begin perform menu_attach_campaign_coupon(1,'not-participating','order-c',10,'coupon-a',v_items,200); raise exception 'wrong branch accepted'; exception when check_violation then null; end;
+    begin perform menu_attach_campaign_coupon(1,'branch','order-a',20,'coupon-a',v_items,200); raise exception 'wrong customer accepted'; exception when check_violation then null; end;
+    v:=menu_attach_campaign_coupon(1,'branch','order-a',10,'coupon-a',v_items,200);
+    if (v->>'total')::numeric<>140 then raise exception 'incorrect discount'; end if;
+    if (menu_attach_campaign_coupon(1,'branch','order-a',10,'coupon-a',v_items,200)->>'total')::numeric<>140 then raise exception 'retry failed'; end if;
+    begin perform menu_attach_campaign_coupon(1,'branch','order-b',10,'coupon-a',v_items,200); raise exception 'double hold accepted'; exception when check_violation then null; end;
+    begin update coupons set status='redeemed' where id=1; raise exception 'manual bypass accepted'; exception when check_violation then null; end;
+    begin insert into pos_coupon_reservations values('00000000-0000-0000-0000-000000000001',1,'reserved',now()+interval '10 min'); raise exception 'POS bypass accepted'; exception when check_violation then null; end;
+    begin update menu_counter_orders set total=1 where public_id='order-a'; raise exception 'repricing accepted'; exception when check_violation then null; end;
+    begin perform menu_finalize_campaign_coupon(1,'branch','order-a','completed'); raise exception 'unpaid completion accepted'; exception when check_violation then null; end;
+    update menu_counter_orders set payment_status='paid' where public_id='order-a';
+    begin perform menu_finalize_campaign_coupon(1,'branch','order-a','cancelled'); raise exception 'paid cancellation accepted'; exception when check_violation then null; end;
+    perform menu_finalize_campaign_coupon(1,'branch','order-a','completed');
+    perform menu_finalize_campaign_coupon(1,'branch','order-a','completed');
+    if (select status from coupons where id=1)<>'redeemed' or (select status from campaign_coupon_issues where id=1)<>'redeemed' or (select count(*) from campaign_activity)<>1 then raise exception 'finalize not atomic/idempotent'; end if;
+    perform menu_attach_campaign_coupon(1,'branch','order-b',10,'coupon-b',v_items,200);
+    perform menu_finalize_campaign_coupon(1,'branch','order-b','cancelled');
+    if (select status from coupons where id=2)<>'active' or (select status from menu_campaign_coupon_holds where order_public_id='order-b')<>'released' then raise exception 'cancel did not release'; end if;
+    if has_table_privilege('anon','public.menu_campaign_coupon_holds','select') or has_function_privilege('authenticated','public.menu_attach_campaign_coupon(integer,text,text,integer,text,jsonb,numeric)','execute') then raise exception 'unsafe grants'; end if;
+end $$;
