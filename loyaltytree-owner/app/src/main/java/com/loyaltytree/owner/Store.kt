@@ -251,6 +251,9 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
     var hourBars by mutableStateOf<List<HourBar>>(emptyList())
     var branchFacts by mutableStateOf<List<NamedCount>>(emptyList())
     var billboardOn by mutableStateOf(false)
+    var billboardDailyStart by mutableStateOf("")
+    var billboardDailyEnd by mutableStateOf("")
+    var billboardActiveNow by mutableStateOf(false)
     var billboardAllowed by mutableStateOf(true)
     var billboardMessage by mutableStateOf("")
     var billboardNote by mutableStateOf("")
@@ -1356,6 +1359,8 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
             }
             val body = JSONObject()
                 .put("enabled", billboardOn)
+                .put("daily_start", billboardDailyStart.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                .put("daily_end", billboardDailyEnd.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 .put("message", billboardMessage)
                 .put("radius_meters", 150)
                 .put("max_per_day", 1)
@@ -1367,7 +1372,7 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
             if (result.first == 401) { signOut(); return@launch }
             if (result.first >= 400) { status = API.message(result.second, "Could not save the billboard."); return@launch }
             applyBoard(result.second, result.first)
-            status = if (billboardOn) "Saved. Nearby alerts are on." else "Saved. Nearby alerts are off."
+            status = if (!billboardOn) "Saved. Nearby alerts are off; Wallet synchronization may take time." else if (billboardActiveNow) "Saved. Nearby alerts are active now." else "Saved. Alerts are outside scheduled hours."
         }
     }
 
@@ -1955,6 +1960,9 @@ class CounterStore(app: Application) : AndroidViewModel(app) {
         if (code >= 400 || json == null) { billboardNote = API.message(body, "Billboard did not load."); return }
         billboardAllowed = json.optBoolean("feature_enabled", true)
         billboardOn = json.optBoolean("enabled", false)
+        billboardDailyStart = if (json.isNull("daily_start")) "" else json.optString("daily_start", "")
+        billboardDailyEnd = if (json.isNull("daily_end")) "" else json.optString("daily_end", "")
+        billboardActiveNow = json.optBoolean("active_now", false)
         billboardMessage = json.optString("message", "You are near us. Open your Loyalty Tree card.")
         billboardNote = if (billboardAllowed) "" else json.optString("access_message", "Nearby alerts are not on this plan.")
         pins = json.optJSONArray("pins") ?: JSONArray()
