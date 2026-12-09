@@ -42494,14 +42494,81 @@ def rearm_google_nearby_alerts():
     return refreshed
 
 
+_geofence_applied = {}
+_geofence_attempted = {}
+
+
+def reconcile_geofence_schedules(limit=2):
+    """Reconcile saved location data at schedule boundaries and after restarts.
+
+    One process-local reconciliation cache; provider queues retain Apple work.
+    Failed attempts are retried, and a fresh process reads current configuration.
+    """
+    if not supabase:
+        return 0
+    try:
+        from .geofence_schedule import state_key
+    except ImportError:
+        from geofence_schedule import state_key
+    rows = []
+    offset = 0
+    while True:
+        page = (supabase.table('businesses').select('id,public_id,geofence_config')
+            .order('id').range(offset, offset + 199).execute().data or [])
+        rows.extend(page)
+        if len(page) < 200:
+            break
+        offset += 200
+    configured = {row['public_id']: row for row in rows
+        if isinstance(row.get('geofence_config'), dict) and row['geofence_config'] and row.get('public_id')}
+    # Highlighted pins may live on other businesses' passes. Their effective
+    # state must invalidate those passes too, not just the originating card.
+    highlights = supabase.table('geo_region_highlights').select('business_public_id').execute().data or []
+    highlighted_ids = sorted({str(row['business_public_id']) for row in highlights if row.get('business_public_id')})
+    now = datetime.now(timezone.utc)
+    highlight_key = tuple((slug, state_key(configured[slug]['geofence_config'], now))
+        for slug in highlighted_ids if slug in configured)
+    due = []
+    for slug, row in configured.items():
+        config = row['geofence_config']
+        desired = state_key(config, now)
+        key = (desired, highlight_key if desired[1] else ())
+        if _geofence_applied.get(slug) != key:
+            due.append((slug, row, key))
+    # Prefer disabling, then least recently attempted; failed merchants cannot
+    # monopolize the worker. Do not send any marketing notification.
+    due.sort(key=lambda item: (not bool(_geofence_applied.get(item[0], ((None, False), ()))[0][1] and not item[2][0][1]), _geofence_attempted.get(item[0], 0)))
+    completed = 0
+    for slug, row, key in due[:limit]:
+        _geofence_attempted[slug] = time.monotonic()
+        try:
+            business = safe_get_business(slug)
+            if not business:
+                continue
+            # Re-read before writing, so an old snapshot cannot re-enable OFF.
+            latest = (supabase.table('businesses').select('geofence_config')
+                .eq('id', row['id']).limit(1).execute().data or [])
+            if not latest or latest[0].get('geofence_config') != row['geofence_config']:
+                continue
+            business['geofence_config'] = latest[0]['geofence_config']
+            sync_google_geofence_locations(business, strict=True)
+            _refresh_saved_geofence_passes(business, strict=True)
+            _geofence_applied[slug] = key
+            completed += 1
+            log_event('geofence_schedule', 'info', business_slug=slug, active=int(key[0][1]), delivery_status='unconfirmed')
+        except Exception as exc:
+            log_event('geofence_schedule', 'warning', business_slug=slug, reason='retry', error_type=type(exc).__name__)
+    return completed
+
+
 async def _geofence_rearm_loop():
-    await asyncio.sleep(120)
+    await asyncio.sleep(15)
     while True:
         try:
-            await asyncio.to_thread(rearm_google_nearby_alerts)
+            await asyncio.to_thread(reconcile_geofence_schedules)
         except Exception as exc:
-            log_event('geofence_rearm_failed', 'warning', error_type=type(exc).__name__)
-        await asyncio.sleep(24 * 60 * 60)
+            log_event('geofence_schedule_failed', 'warning', error_type=type(exc).__name__)
+        await asyncio.sleep(30)
 
 
 @app.on_event('startup')
