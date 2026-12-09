@@ -8,6 +8,24 @@ const plusDays = (iso, days) => {
   return d.toISOString().slice(0,10)
 }
 
+const allDay = () => ({mode:'all_day'})
+const hasHours = value => ['once','daily','weekly'].includes(value?.mode)
+function CampaignHours({title,value,onChange,input,label}) {
+  const v=value||allDay()
+  const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
+  return <fieldset style={{border:'1px solid #e2e8f0',borderRadius:10,padding:12,margin:0}}>
+    <legend style={{fontSize:12,fontWeight:800,color:'#334155'}}>{title}</legend>
+    <label style={label}>Schedule (Philippine time)</label>
+    <select style={input} value={v.mode||'all_day'} onChange={e=>onChange(e.target.value==='all_day'?allDay():{mode:e.target.value,start_time:v.start_time||'14:00',end_time:v.end_time||'17:00',...(e.target.value==='weekly'?{weekdays:v.weekdays||[0,1,2,3,4]}:{})})}>
+      <option value="all_day">All day</option><option value="once">One-time window</option><option value="daily">Daily hours</option><option value="weekly">Selected weekdays</option>
+    </select>
+    {hasHours(v)&&<><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
+      <label style={label}>Start time<input type="time" style={input} value={v.start_time||''} onChange={e=>onChange({...v,start_time:e.target.value})}/></label>
+      <label style={label}>End time<input type="time" style={input} value={v.end_time||''} onChange={e=>onChange({...v,end_time:e.target.value})}/></label>
+    </div>{v.mode==='weekly'&&<div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:8}}>{days.map((name,i)=><label key={name} style={{fontSize:12}}><input type="checkbox" checked={(v.weekdays||[]).includes(i)} onChange={()=>onChange({...v,weekdays:(v.weekdays||[]).includes(i)?v.weekdays.filter(d=>d!==i):[...(v.weekdays||[]),i]})}/>{name}</label>)}</div>}
+    <small style={{color:'#64748b'}}>End time is exclusive. A recurring window may cross midnight.</small></>}
+  </fieldset>
+}
 const emptyCampaign = () => {
   const today = todayISO()
   return {
@@ -15,6 +33,8 @@ const emptyCampaign = () => {
     description:'',
     scope:'nationwide',
     branch_public_ids:[],
+    qualification_window:allDay(),
+    redemption_window:allDay(),
     qualifying_start_date:today,
     qualifying_end_date:today,
     qualification_type:'any_purchase',
@@ -99,7 +119,9 @@ export default function Campaigns({ API_BASE, user, business, authFetch }) {
 
   const toggleBranch=(id)=>setForm(f=>({...f,branch_public_ids:(f.branch_public_ids||[]).includes(id)?f.branch_public_ids.filter(x=>x!==id):[...(f.branch_public_ids||[]),id]}))
 
+  const timedForm=hasHours(form.qualification_window)||hasHours(form.redemption_window)
   const save=async(status='scheduled')=>{
+    if(timedForm&&status!=='draft'){setError('Timed campaigns can be saved as drafts only until checkout safeguards are released.');return}
     if(!form.name.trim()){setError('Campaign name is required.');return}
     if(form.scope==='single_branch'&&form.branch_public_ids.length!==1){setError('Choose exactly one branch.');return}
     if(form.scope==='selected_branches'&&!form.branch_public_ids.length){setError('Choose at least one branch.');return}
@@ -187,6 +209,9 @@ export default function Campaigns({ API_BASE, user, business, authFetch }) {
         <div><label style={label}>Qualifying end</label><input style={input} type="date" value={form.qualifying_end_date} onChange={e=>setForm({...form,qualifying_end_date:e.target.value})}/></div>
         <div><label style={label}>Coupon usable from</label><input style={input} type="date" value={form.coupon_start_date} onChange={e=>setForm({...form,coupon_start_date:e.target.value})}/></div>
         <div><label style={label}>Coupon expires</label><input style={input} type="date" value={form.coupon_end_date} onChange={e=>setForm({...form,coupon_end_date:e.target.value})}/></div>
+        <CampaignHours title="Purchase qualification hours" value={form.qualification_window} onChange={v=>setForm(f=>({...f,qualification_window:v}))} input={input} label={label}/>
+        <CampaignHours title="Coupon redemption hours" value={form.redemption_window} onChange={v=>setForm(f=>({...f,redemption_window:v}))} input={input} label={label}/>
+        {timedForm&&<p style={{gridColumn:'1/-1',fontSize:12,color:'#92400e'}}>Timed campaigns are draft-only until shared checkout and notification safeguards are activated.</p>}
 
         <div><label style={label}>Reward</label><select style={input} value={form.reward_type} onChange={e=>setForm({...form,reward_type:e.target.value,reward_value:e.target.value==='percent_discount'?'10':e.target.value==='fixed_discount'?'100':''})}><option value="percent_discount">% discount coupon</option><option value="fixed_discount">Fixed discount coupon</option><option value="buy_one_take_one">Buy 1 Take 1</option></select></div>
         {form.reward_type!=='buy_one_take_one'&&<div><label style={label}>{form.reward_type==='percent_discount'?'Discount %':'Discount amount'}</label><input style={input} type="number" min="0" step="0.01" value={form.reward_value} onChange={e=>setForm({...form,reward_value:e.target.value})}/></div>}
@@ -197,7 +222,7 @@ export default function Campaigns({ API_BASE, user, business, authFetch }) {
         <div style={{gridColumn:'1/-1'}}><label style={label}>Reward details (optional)</label><textarea style={{...input,minHeight:60}} value={form.reward_description} onChange={e=>setForm({...form,reward_description:e.target.value})} placeholder="Terms shown to the team/customer"/></div>
       </div>
       <div style={{marginTop:14,padding:12,borderRadius:12,background:'#f8fafc',fontSize:12,color:'#475569'}}><b>Flow:</b> purchase during <b>{form.qualifying_start_date}</b>–<b>{form.qualifying_end_date}</b> → issue <b>{form.reward_label||rewardLabel(form)}</b> → usable <b>{form.coupon_start_date}</b>–<b>{form.coupon_end_date}</b>.</div>
-      <button disabled={saving} onClick={()=>save()} style={{...primary,marginTop:12}}>{saving?'Saving…':'Schedule campaign'}</button> <button disabled={saving} onClick={()=>save('draft')} style={secondary}>Save draft</button>
+      <button disabled={saving||timedForm} onClick={()=>save()} style={{...primary,marginTop:12}}>{saving?'Saving…':'Schedule campaign'}</button> <button disabled={saving} onClick={()=>save('draft')} style={secondary}>Save draft</button>
     </div>}
 
     <div style={{display:'grid',gridTemplateColumns:'minmax(300px,.85fr) minmax(0,1.35fr)',gap:14}} className="lt-campaign-grid">
@@ -210,7 +235,7 @@ export default function Campaigns({ API_BASE, user, business, authFetch }) {
       <div style={card}>
         {!selected?<div style={{padding:30,textAlign:'center',color:'#94a3b8'}}>Select a campaign to view movements and reports.</div>:<>
           <div style={{display:'flex',justifyContent:'space-between',gap:10,alignItems:'flex-start',flexWrap:'wrap'}}><div><div style={{fontSize:11,fontWeight:900,color:'#0f766e'}}>CAMPAIGN REPORT</div><h2 style={{margin:'3px 0'}}>{selected.name}</h2><div style={{fontSize:12,color:'#64748b'}}>{rewardLabel(selected)} · {selected.qualifying_start_date} → {selected.qualifying_end_date}</div></div><div style={{display:'flex',gap:6}}>{!selected.automation_kind&&statusLabel(selected)!=='draft'&&statusLabel(selected)!=='paused'&&statusLabel(selected)!=='ended'&&<button style={secondary} disabled={saving} onClick={()=>setStatus(selected,'paused')}>Pause</button>}{!selected.automation_kind&&statusLabel(selected)==='paused'&&<button style={secondary} disabled={saving} onClick={()=>setStatus(selected,'scheduled')}>Resume</button>}{!selected.automation_kind&&<button style={secondary} disabled={saving||statusLabel(selected)==='ended'} onClick={()=>setStatus(selected,'ended')}>End</button>}</div></div>
-          {selected.automation_kind==='winback'?<p style={{fontSize:12}}>Managed automatically through win-back settings.</p>:selected.status==='draft'&&<div style={{marginTop:12}}><button style={secondary} disabled={saving} onClick={()=>setSchedule(Object.fromEntries(scheduleFields.map(k=>[k,selected[k]||''])))}>Edit draft dates</button> <button style={primary} disabled={saving||!!schedule} onClick={()=>setStatus(selected,'scheduled')}>Publish campaign</button>{schedule&&<div>{scheduleFields.map(k=><label key={k} style={label}>{k.replaceAll('_',' ')}<input type="date" style={input} value={schedule[k]} onChange={e=>setSchedule({...schedule,[k]:e.target.value})}/></label>)}<button style={primary} disabled={saving} onClick={saveSchedule}>Save dates</button> <button style={secondary} onClick={()=>setSchedule(null)}>Cancel</button></div>}</div>}
+          {selected.automation_kind==='winback'?<p style={{fontSize:12}}>Managed automatically through win-back settings.</p>:selected.status==='draft'&&<div style={{marginTop:12}}><button style={secondary} disabled={saving} onClick={()=>setSchedule({...Object.fromEntries(scheduleFields.map(k=>[k,selected[k]||''])),qualification_window:selected.qualification_window||allDay(),redemption_window:selected.redemption_window||allDay()})}>Edit draft schedule</button> <button style={primary} disabled={saving||!!schedule||hasHours(selected.qualification_window)||hasHours(selected.redemption_window)} onClick={()=>setStatus(selected,'scheduled')}>Publish campaign</button>{schedule&&<div>{scheduleFields.map(k=><label key={k} style={label}>{k.replaceAll('_',' ')}<input type="date" style={input} value={schedule[k]} onChange={e=>setSchedule({...schedule,[k]:e.target.value})}/></label>)}<CampaignHours title="Purchase qualification hours" value={schedule.qualification_window} onChange={v=>setSchedule(p=>({...p,qualification_window:v}))} input={input} label={label}/><CampaignHours title="Coupon redemption hours" value={schedule.redemption_window} onChange={v=>setSchedule(p=>({...p,redemption_window:v}))} input={input} label={label}/><button style={primary} disabled={saving} onClick={saveSchedule}>Save schedule</button> <button style={secondary} onClick={()=>setSchedule(null)}>Cancel</button></div>}</div>}
           {!report?<div style={{padding:30,textAlign:'center',color:'#94a3b8'}}>Loading report…</div>:<>
             <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(125px,1fr))',gap:8,marginTop:14}}>{[
               ['Coupons issued',report.issued||0],['Redeemed',report.redeemed||0],['Redemption rate',`${Number(report.redemption_rate||0).toFixed(1)}%`],['Gross revenue',formatMoney(report.gross_revenue_from_redemptions||0,currency)],['Discount given',formatMoney(report.discount_given||0,currency)]
