@@ -3,7 +3,7 @@ Never use the application's general Supabase service key or queue DSN here.
 """
 def build_restricted_source(connect, dsn):
     def lookup(business):
-        conn=connect(dsn,connect_timeout=5,options="-c statement_timeout=5000 -c default_transaction_read_only=on")
+        conn=connect(dsn,connect_timeout=5,sslmode="verify-full",options="-c statement_timeout=5000 -c default_transaction_read_only=on")
         try:
             with conn:
                 with conn.cursor() as cur:
