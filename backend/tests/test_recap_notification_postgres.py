@@ -45,16 +45,17 @@ def test_recap_notification_lifecycle():
         event=str(cur.fetchone()[0])
     conn.close()
     def resolver(cur,evt):
-        return resolve_recipients(cur,evt,devices=lambda *_:("fixture-sent","fixture-revoked","fixture-retry"))
+        return resolve_recipients(cur,evt,devices=lambda *_:("fixture-sent","fixture-revoked","fixture-retry","fixture-unregistered"))
     assert notifications.materialize(event,resolve_recipients=resolver)==1
     assert notifications.materialize(event,resolve_recipients=resolver)==0
     def inbox(subject):
         return notifications.inbox(audience="merchant",subject=subject,authorized=lambda cur,e:authorized(cur,"merchant",subject,e))
     assert len(inbox(owner.subject))==1 and inbox(owner.subject)[0]["type"]=="weekly_recap"
     assert inbox(other.subject)==[]
-    worker=NotificationWorker(modules)
+    logs=[]
+    worker=NotificationWorker(modules,log=lambda *a,**k:logs.append((a,k)))
     jobs=worker.claim(10)
-    assert len(jobs)==3
+    assert len(jobs)==4
     assert not worker.claim(10)
     sent=[]
     def authorize(cur,audience,subject,key,e):
@@ -62,10 +63,12 @@ def test_recap_notification_lifecycle():
     def send(token,payload):
         sent.append((token,payload))
         assert "revenue_centavos" not in payload
-        return token=="fixture-sent"
+        return "unregistered" if token=="fixture-unregistered" else token=="fixture-sent"
     results={j["device_key"]:worker.deliver(j,authorize_device=authorize,send=send) for j in jobs}
-    assert results=={"fixture-sent":"sent","fixture-revoked":"cancelled","fixture-retry":"retry"}
-    assert len(sent)==2
+    assert results=={"fixture-sent":"sent","fixture-revoked":"cancelled","fixture-retry":"retry","fixture-unregistered":"cancelled"}
+    assert len(sent)==3
+    assert any(k.get("reason")=="device_unregistered" for _,k in logs)
+    assert "fixture-unregistered" not in str(logs)
     assert worker.deliver(jobs[0],authorize_device=authorize,send=send)=="lease_lost"
     with admin() as conn,conn.cursor() as cur:
         cur.execute("UPDATE public.lt_notification_push SET state='leased',attempts=5,lease_until=now()-interval '1 second' WHERE device_key='fixture-retry'")

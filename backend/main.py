@@ -14677,6 +14677,21 @@ async def start_keep_alive():
     profiler.checkpoint('http_and_monitor_ready')
     app.state.keepalive_task = asyncio.create_task(_keep_alive_loop())
     app.state.memory_task = asyncio.create_task(memory_sampler(log_event))
+    # Optional bounded notification polling on the existing web instance.
+    # Disabled unless both flags are explicitly enabled after release approval.
+    if os.getenv('LT_NOTIFICATION_WORKER_ENABLED') == 'true' and os.getenv('LT_NOTIFICATION_WEB_LOOP_ENABLED') == 'true':
+        try:
+            # Render may launch main:app from backend/ instead of backend.main:app.
+            import sys
+            from pathlib import Path
+            repo_root = str(Path(__file__).resolve().parent.parent)
+            if repo_root not in sys.path:
+                sys.path.append(repo_root)
+            from backend.platform_notification_runtime import web_worker_loop
+            app.state.platform_notification_task = asyncio.create_task(
+                web_worker_loop(os.environ, log=log_event, paused=memory_pressure.paused))
+        except Exception as exc:
+            log_event('notification_worker_tick','error',outcome='startup_failed',error_type=type(exc).__name__)
 
 @app.on_event("shutdown")
 async def stop_monitoring():
@@ -14684,7 +14699,7 @@ async def stop_monitoring():
     if task:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    for name in ('memory_task', 'wallet_worker', 'wallet_burst_sampler', 'apple_release_task', 'storehub_void_worker', 'storehub_offline_worker', 'redemption_code_worker', 'lt_benefits_worker'):
+    for name in ('memory_task', 'wallet_worker', 'wallet_burst_sampler', 'apple_release_task', 'storehub_void_worker', 'storehub_offline_worker', 'redemption_code_worker', 'lt_benefits_worker', 'platform_notification_task'):
         worker = getattr(app.state, name, None)
         if worker:
             worker.cancel()
