@@ -118,7 +118,9 @@ class AppleAddCacheTests(unittest.TestCase):
 
     def test_container_pressure_keeps_cached_add_fast_and_rejects_only_a_cold_build(self):
         self.env['build_pkpass_bytes'] = memory.wallet_work('apple_pass_build')(self.env['build_pkpass_bytes'])
-        self.get()
+        # Seed the warm cache independently of the CI runner's actual memory.
+        with patch('backend.apple_memory.memory_pressure', SimpleNamespace(paused=lambda: False)):
+            self.get()
         gate = MemoryPressure(lambda: 174, lambda *args, **kwargs: None, read_container=lambda: {
             'container_memory_mb': 420, 'container_limit_mb': 512})
         self.assertTrue(gate.paused())
