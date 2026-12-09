@@ -17,7 +17,7 @@ from shared_http import shared_http
 from runtime_profiling import profiler
 
 request_context = contextvars.ContextVar('monitor_request', default=None)
-PERSISTED = {'error', 'push', 'wallet_sync', 'hourly_summary', 'apple_push_summary', 'google_push_summary', 'wallet_refresh_summary', 'notification_authorization', 'notification_attempt', 'order_notification_summary', 'device_registration', 'staff_notice'}
+PERSISTED = {'error', 'push', 'wallet_sync', 'hourly_summary', 'apple_push_summary', 'google_push_summary', 'wallet_refresh_summary', 'notification_authorization', 'notification_attempt', 'order_notification_summary', 'device_registration', 'staff_notice', 'notification_worker_delivery'}
 SENSITIVE = re.compile(r'email|phone|token|secret|password|authorization|cookie', re.I)
 
 
