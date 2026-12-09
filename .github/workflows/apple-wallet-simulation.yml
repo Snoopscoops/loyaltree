@@ -15,8 +15,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Install test dependencies
-        run: python3 -m pip install fastapi==0.115.12 cryptography==44.0.3
+        run: python3 -m pip install fastapi==0.115.12 cryptography==44.0.3 pillow==11.2.1 httpx==0.28.1
       - name: Compile backend
         run: python3 -m py_compile backend/main.py backend/apple_builds.py backend/apple_delivery.py backend/tools/apple_certificate_check.py
       - name: Simulate Wallet requests and APNs outcomes
-        run: python3 -m unittest -v backend.tests.test_apple_phase1_regression backend.tests.test_apple_builds backend.tests.test_apple_delivery
+        run: python3 -m unittest -v backend.tests.test_apple_phase1_regression backend.tests.test_apple_builds backend.tests.test_apple_delivery backend.tests.test_apple_add_cache backend.tests.test_apple_business_isolation backend.tests.test_wallet_push_outcomes backend.tests.test_wallet_queue_delivery backend.tests.test_menu_order_wallet backend.tests.test_lt_benefits_wallet
