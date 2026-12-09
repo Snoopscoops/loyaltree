@@ -30,3 +30,13 @@ Status: PARTIAL — review branch only. No production deployment, database migra
 - Deployment requires explicit approval, verified CI, comparison to live commit and rollback plan.
 
 Phase 2 geofencing payload and refresh trigger fixes, app registration, workers and UI are not included.
+
+## Follow-up implementation and verification (Manila Dec 10)
+- 69/69 tests passed on 47f262f153024b81f166d095d31ded018066f6ee, run 48344245924.
+- Later 75-test run 48344857264: six new eligibility tests passed; one cache warmup failed because CI runner memory pressure was not isolated. Corrected fixture to seed under explicit non-pressure, then assert real synthetic pressure.
+- Fixed duplicate points auxiliaryFields key, order-ready %@ format, stable membership expiry reminder key, and stable available rewards/coupons display.
+- Explicit push_enabled=false now suppresses standard loyalty Wallet change messages while preserving pass data and location relevance; true/NULL/missing preserve previous behavior. No database updates. Legacy individual preferences in LoyaltySettings.jsx are not persisted by current config handler; do not claim full preference UI enforcement.
+- Apple Wallet HIG (https://developer.apple.com/design/human-interface-guidelines/wallet) limits change messages to time-critical updates and explicitly discourages marketing. Do not force repeat promotional alerts with artificial field revisions. Existing announcement behavior remains a separate policy/product review; no new marketing alerts added. Birthday/campaign/reward availability is displayed, not guaranteed as a dedicated lock-screen alert.
+- Certificate diagnostic checks leaf signature against configured intermediate, dates, topic, team and key match. Synthetic certificate tests added; live certificate validity and trusted chain still require authorized environment execution.
+- Consolidated isolated CI run 48345358315 started on 757c7b3b039d76af19feefad6b664a03b5811221. Its outcome must be checked before approval. The display model is not Apple OS simulation and cannot certify lock-screen display.
+- No production deployment or migration. Historical 503 root cause is still unconfirmed; bounded queue and memory limits intentionally preserved. Live capacity, full device delivery and actual certificate validity remain release gates.
