@@ -60,4 +60,16 @@ class DisplayModelTests(unittest.TestCase):
         self.assertEqual(details([])[0][0],'available_now')
         self.assertIn('Birthday reward',details([{'title':'Birthday reward'}])[0][2])
         self.assertIn('Coupon',details([{'title':'Coupon'}])[0][2])
+    def test_explicit_opt_out_preserves_values_and_locations(self):
+        from copy import deepcopy
+        node=node_for('_apply_apple_alert_preferences')
+        env=execute([node],{'Optional':Optional})
+        f=env[node.name]
+        original={'locations':[{'latitude':1,'longitude':2}], 'storeCard':{'backFields':[{'key':'balance','value':'5','changeMessage':'%@'}]}}
+        for flag in ({}, {'push_enabled':None}, {'push_enabled':True}):
+            self.assertEqual(f(deepcopy(original),flag),original)
+        muted=f(deepcopy(original),{'push_enabled':False})
+        self.assertEqual(muted['locations'],original['locations'])
+        self.assertEqual(muted['storeCard']['backFields'],[{'key':'balance','value':'5'}])
+
 if __name__=='__main__': unittest.main()
