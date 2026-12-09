@@ -2,6 +2,9 @@
 import asyncio
 import hashlib
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 from fastapi import HTTPException
 
@@ -19,6 +22,7 @@ class AppleBuilds:
         task = self.inflight.get(key)
         if task is None:
             if len(self.inflight) >= self.capacity:
+                logger.warning('apple_build_capacity_reached inflight=%d capacity=%d', len(self.inflight), self.capacity)
                 raise HTTPException(503, 'Apple Wallet is busy. Please retry.', headers={'Retry-After': '15'})
             async def work():
                 try:
