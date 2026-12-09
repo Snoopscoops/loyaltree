@@ -52628,6 +52628,13 @@ except ImportError:
     from menu_order_access import register_menu_order_access_routes
 register_menu_order_access_routes(app, operator=_menu_order_operator)
 try:
+    from .staff_notifications import register_staff_notification_routes
+except ImportError:
+    from staff_notifications import register_staff_notification_routes
+register_staff_notification_routes(app, db=supabase, operator=_menu_order_operator,
+    enabled=lambda: os.getenv('LT_STAFF_NOTICES_ENABLED') == 'true', event_logger=log_event)
+
+try:
     from .menu_staff_intelligence import register_menu_staff_intelligence
 except ImportError:
     from menu_staff_intelligence import register_menu_staff_intelligence
