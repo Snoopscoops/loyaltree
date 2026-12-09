@@ -28297,7 +28297,8 @@ async def create_announcement(
     begin_apple_delivery()
     try:
         result = await asyncio.to_thread(_send_announcement_notification, business, created, False)
-    except Exception:
+    except Exception as exc:
+        log_event('notification_attempt','error',business_slug=public_id,announcement_id=created.get('id'),action='create',stage='failed',error_type=type(exc).__name__)
         log_push("create", business, created, actor_role, {})
         raise
     log_push("create", business, created, actor_role, result)
@@ -28461,7 +28462,8 @@ async def notify_announcement(
     begin_apple_delivery()
     try:
         result = await asyncio.to_thread(_send_announcement_notification, business, ann, True)
-    except Exception:
+    except Exception as exc:
+        log_event('notification_attempt','error',business_slug=public_id,announcement_id=ann.get('id'),action='resend',stage='failed',error_type=type(exc).__name__)
         log_push("resend", business, ann, actor_role, {})
         raise
     log_push("resend", business, ann, actor_role, result)

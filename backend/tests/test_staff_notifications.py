@@ -54,3 +54,16 @@ class StaffNoticeTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.path+'/'+KEY+'/read',headers={'Authorization':'cashier'}).status_code,404)
         self.result=True
         self.assertEqual(self.client.post(self.path+'/'+KEY+'/read',headers={'Authorization':'cashier'}).json(),{'status':'read'})
+
+
+def test_announcement_audit_does_not_persist_message_content():
+    import ast
+    from pathlib import Path
+    source=ast.parse((Path(__file__).resolve().parents[1]/'monitoring.py').read_text())
+    node=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='log_push')
+    calls=[]
+    env={'_apple_delivery':SimpleNamespace(get=lambda:{}),'log_event':lambda *a,**k:calls.append(k)}
+    exec(compile(ast.Module(body=[node],type_ignores=[]),'<audit>','exec'),env)
+    env['log_push']('create',{'public_id':'fixture'},{'title':'private title','message':'private body','id':1},'owner',{'header':'private header','sent':True})
+    assert 'private' not in str(calls)
+    assert calls[0]['outcome']=='accepted' and calls[0]['actor_role']=='owner'
