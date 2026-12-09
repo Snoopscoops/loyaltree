@@ -19,7 +19,7 @@ jobs:
       - name: Install pytest
         run: python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2 PyJWT==2.15.1
       - name: Run isolated support and permission tests
-        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py backend/tests/test_platform_team_routes.py backend/tests/test_platform_team_auth.py backend/tests/test_platform_team_supabase_identity.py backend/tests/test_support_recap.py backend/tests/test_weekly_recap_publisher.py backend/tests/test_platform_feature_controls.py backend/tests/test_weekly_recap_source.py backend/tests/test_weekly_recap_scheduler.py backend/tests/test_platform_worker_runtime.py backend/tests/test_platform_team_activation_pause.py
+        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py backend/tests/test_platform_team_routes.py backend/tests/test_platform_team_auth.py backend/tests/test_platform_team_supabase_identity.py backend/tests/test_support_recap.py backend/tests/test_weekly_recap_publisher.py backend/tests/test_platform_feature_controls.py backend/tests/test_weekly_recap_source.py backend/tests/test_weekly_recap_scheduler.py backend/tests/test_platform_worker_runtime.py backend/tests/test_platform_team_activation_pause.py backend/tests/test_staff_notifications.py backend/tests/test_menu_order_push_ios.py
   postgres-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -50,6 +50,8 @@ jobs:
           python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 psycopg2-binary==2.9.13 httpx==0.28.1 httpx2
           export LT_DISPOSABLE_SUPPORT_DSN="host=$RUNNER_TEMP/support-pg-socket port=55433 dbname=postgres"
           python3 -m pytest -q backend/tests/test_support_repository_integration.py backend/tests/test_recap_notification_postgres.py backend/tests/test_platform_module_api.py
+      - name: Verify staff notification draft on disposable PostgreSQL
+        run: psql -h "$RUNNER_TEMP/support-pg-socket" -p 55433 -d postgres -v ON_ERROR_STOP=1 -f backend/tests/staff_notifications_test.sql
       - name: Stop disposable database
         if: always()
         run: |
