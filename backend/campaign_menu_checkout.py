@@ -14,7 +14,7 @@ def enabled():
 
 
 def is_coupon(selection):
-    return isinstance(selection,dict) and selection.get("kind")=="coupon"
+    return isinstance(selection,dict) and selection.get("kind")=="campaign_coupon"
 
 
 def _rows(query):
