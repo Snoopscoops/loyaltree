@@ -56,6 +56,37 @@ class GeofenceTests(unittest.TestCase):
         self.assertEqual(result['test_mode'],'dry_run')
         self.assertEqual(result['apple_pushes_sent'],0)
         self.assertFalse(result['google_class_notified'])
+    def test_refresh_paginates_and_scopes_customers(self):
+        calls, pushes, logs = [], [], []
+        class Q:
+            def select(self, *a): return self
+            def eq(self, key, value):
+                self.scope = (key, value)
+                return self
+            def order(self, *a): return self
+            def range(self, start, end):
+                self.bounds = (start, end)
+                return self
+            def execute(self):
+                calls.append((self.scope, self.bounds))
+                start, end = self.bounds
+                return SimpleNamespace(data=[{'public_id': str(i)} for i in range(start, min(end + 1, 401))])
+        def push(ids, business):
+            pushes.append((ids, business['id']))
+            return len(ids)
+        env=load(['_refresh_saved_geofence_passes'], {
+            'supabase': SimpleNamespace(table=lambda _:Q()),
+            '_push_apple_wallet_to_customer_public_ids': push,
+            '_geofence_load': lambda _: {'enabled': True},
+            'log_event': lambda *args, **kwargs: logs.append((args,kwargs)),
+        })
+        self.assertEqual(env['_refresh_saved_geofence_passes']({'id':7,'public_id':'shop'}),401)
+        self.assertEqual(calls,[(('business_id',7),(0,199)),(('business_id',7),(200,399)),(('business_id',7),(400,599))])
+        self.assertEqual([len(ids) for ids,_ in pushes],[200,200,1])
+        self.assertEqual(len(set(i for ids,_ in pushes for i in ids)),401)
+        self.assertTrue(all(scope==7 for _,scope in pushes))
+        self.assertEqual(logs[-1][1]['delivery_status'],'unconfirmed')
+
     def test_plan_region_branch_and_duplicate_filters(self):
         business={'id':1,'public_id':'one','geo_region':'Manila','name':'Shop'}
         pins=[dict(branch_public_id='valid',latitude=14.5,longitude=121),
