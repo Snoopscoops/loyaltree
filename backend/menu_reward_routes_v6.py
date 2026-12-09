@@ -3,6 +3,10 @@
 The signed card / staff authorization is always checked server-side. Quotes are
 recomputed from canonical prices and live entitlements on every mutation.
 """
+try:
+    from . import campaign_menu_checkout as campaign_checkout
+except ImportError:
+    import campaign_menu_checkout as campaign_checkout
 import hashlib
 import json
 from fastapi import Header, HTTPException, Body
@@ -143,6 +147,21 @@ def register_menu_reward_v6_routes(app, *, db, operator, get_business, get_custo
         business, scope, order, customer, program, available = order_context(public_id, order_id, authorization)
         catalog = menu_snapshot(business)
         choices = []
+        if campaign_checkout.enabled():
+            try:
+                from .campaign_coupon_policy import menu_campaign_coupons
+            except ImportError:
+                from campaign_coupon_policy import menu_campaign_coupons
+            for opt in menu_campaign_coupons(db,business['id'],customer['id']):
+                if not opt.get('selectable'):
+                    continue
+                try:
+                    priced=campaign_checkout.quote(db,business,customer,opt,order['branch_public_id'],order['items'],order['total'])
+                    choices.append({**opt,**priced,'selectable':True})
+                except HTTPException as exc:
+                    if exc.status_code>=500:
+                        raise
+                    choices.append({**opt,'selectable':False,'detail':str(exc.detail)})
         for opt in available:
             if opt.get('kind') not in KINDS:
                 # These entitlements need their original specialized workflow;
@@ -164,7 +183,22 @@ def register_menu_reward_v6_routes(app, *, db, operator, get_business, get_custo
     @app.post(prefix + '/menu-orders/{order_id}/checkout-rewards-v6')
     def attach_reward(public_id: str, order_id: str, payload: dict = Body(...), authorization: str = Header(default='')):
         business, scope, order, customer, program, available = order_context(public_id, order_id, authorization)
-        reward = selected_reward(payload.get('reward_selection'), available, customer, program, payment_method='cash', valid_member=customer['public_id'])
+        selection=payload.get('reward_selection')
+        if campaign_checkout.is_coupon(selection):
+            priced=campaign_checkout.quote(db,business,customer,selection,order['branch_public_id'],order['items'],order['total'])
+            campaign_checkout.require_quote(priced,payload.get('quote_token'))
+            try:
+                saved=db.rpc('menu_attach_campaign_coupon_quoted',{
+                    'p_business_id':business['id'],'p_branch':order['branch_public_id'],'p_order_id':order_id,
+                    'p_customer_id':customer['id'],'p_coupon_public_id':selection['id'],
+                    'p_expected_items':order['items'],'p_expected_total':order['total'],'p_expected_net':priced['total']
+                }).execute().data
+            except Exception as exc:
+                raise HTTPException(409,'Coupon not confirmed. Refresh before taking payment.') from exc
+            if not isinstance(saved,dict) or saved.get('public_id')!=order_id or saved.get('checkout_reward_kind')!='coupon':
+                raise HTTPException(503,'Coupon not confirmed. Refresh the order.')
+            return {'success':True,'order_total':float(saved['total']),'reward_name':saved['checkout_reward_name']}
+        reward = selected_reward(selection, available, customer, program, payment_method='cash', valid_member=customer['public_id'])
         if not reward:
             raise HTTPException(422, 'Select one reward.')
         priced = make_quote(db, business, customer, program, reward, order['items'], order['total'], menu_snapshot(business), order['branch_public_id'], order_id)
@@ -202,7 +236,12 @@ def register_menu_reward_v6_routes(app, *, db, operator, get_business, get_custo
         if not customer or str(customer.get('business_id')) != str(business['id']) or customer.get('public_id') != member:
             raise HTTPException(401, 'Reconnect your loyalty card.')
         program = get_program(customer, business['id']) or {}
-        reward = selected_reward(payload.get('reward_selection'), get_redeemables(business, customer, program), customer, program,
+        selection=payload.get('reward_selection')
+        if campaign_checkout.is_coupon(selection):
+            branch,_=resolve_branch(db,business['id'],payload.get('branch_public_id'))
+            items,total=price_items(business,branch,payload.get('items'))
+            return campaign_checkout.quote(db,business,customer,selection,branch,items,total)
+        reward = selected_reward(selection, get_redeemables(business, customer, program), customer, program,
                                  payment_method='cash', valid_member=member)
         if not reward:
             raise HTTPException(422, 'Select one reward.')
