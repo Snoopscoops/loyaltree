@@ -6,6 +6,18 @@ from .platform_notifications import push_payload
 from .platform_team_repository import TeamRepository
 
 class NotificationWorker(TeamRepository):
+    def __init__(self, connect, *, log=None):
+        super().__init__(connect)
+        self.log=log
+
+    def audit(self, state, **fields):
+        if self.log:
+            try:
+                self.log('notification_worker_delivery','warning' if state in ('retry','failed','lease_lost') else 'info',
+                         outcome=state,delivery_status='unconfirmed',**fields)
+            except Exception:
+                pass
+
     def claim(self,limit=25):
         if not 1<=limit<=100:raise ValueError("Invalid batch")
         lease=str(uuid4())
@@ -32,18 +44,32 @@ class NotificationWorker(TeamRepository):
                WHERE p.id=%s AND p.lease_id=%s AND p.state='leased' AND p.lease_until>now() FOR UPDATE OF p""",
                (job["id"],job["lease_id"]))
             row=cur.fetchone()
-            if not row:return "lease_lost"
+            if not row:
+                self.audit("lease_lost",job_id=job["id"])
+                return "lease_lost"
             audience,subject,event_id,business,kind,target,attempts,device=row
             event=dict(id=str(event_id),business_id=business,kind=kind,target_id=str(target))
+            reason="provider_rejected"
             try:
                 token=authorize_device(cur,audience,subject,device,event)
-                if not token:state="cancelled"
+                if not token:
+                    state="cancelled"
+                    reason="access_or_device_revoked"
                 else:
                     payload=push_payload(kind=kind,event_id=event_id,target_id=target,audience=audience)
-                    state="sent" if send(token,payload) is True else ("failed" if attempts>=5 else "retry")
-            except Exception:
+                    result=send(token,payload)
+                    if result is True:
+                        state,reason="sent","provider_accepted"
+                    elif result=="unregistered":
+                        state,reason="cancelled","device_unregistered"
+                    else:
+                        state="failed" if attempts>=5 else "retry"
+            except Exception as exc:
                 state="failed" if attempts>=5 else "retry"
+                reason=type(exc).__name__
             cur.execute("""UPDATE public.lt_notification_push SET state=%s,lease_id=NULL,lease_until=NULL,
                 next_attempt_at=now()+make_interval(secs=>%s),sent_at=CASE WHEN %s='sent' THEN now() ELSE sent_at END
                 WHERE id=%s AND lease_id=%s""",(state,min(3600,30*2**min(attempts,7)),state,job["id"],job["lease_id"]))
-            return state
+        self.audit(state,job_id=job['id'],event_id=str(event_id),business_id=business,kind=kind,
+                   attempts=attempts,reason=reason)
+        return state
