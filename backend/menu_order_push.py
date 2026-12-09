@@ -372,6 +372,14 @@ def _clean_token(value):
 def register_menu_order_push_routes(app, *, db, operator, get_business, environ=None, sender_factory=None, event_logger=None):
     """Device token routes for the LoyaltyTree app. Returns the order pusher."""
 
+    def audit_device(public_id, action, outcome, **fields):
+        if event_logger:
+            try:
+                event_logger('device_registration', 'warning' if outcome=='failed' else 'info',
+                             business_slug=public_id, action=action, outcome=outcome, **fields)
+            except Exception:
+                pass
+
     @app.post('/api/v1/business/{public_id}/app-devices')
     async def register_app_device(public_id: str, request: Request, authorization: str = Header(default='')):
         """Remember this phone so it rings for new orders (owner, manager or cashier)."""
@@ -405,8 +413,9 @@ def register_menu_order_push_routes(app, *, db, operator, get_business, environ=
         try:
             await asyncio.to_thread(lambda: db.table(TABLE).upsert(row, on_conflict='token').execute())
         except Exception as e:
-            _log(f'device register failed: {e}')
+            audit_device(public_id,'register','failed',error_type=type(e).__name__, actor_role=row['role'], platform=platform if platform in ('ios','android') else 'other')
             raise HTTPException(status_code=503, detail='Order alerts are not set up on the server yet.')
+        audit_device(public_id,'register','saved',actor_role=row['role'],branch_id=row['branch_public_id'],platform=platform if platform in ('ios','android') else 'other')
         return {'success': True, 'push_ready': load_credentials(environ) is not None,
                 'role': row['role'], 'branch': row['branch_public_id']}
 
@@ -422,7 +431,9 @@ def register_menu_order_push_routes(app, *, db, operator, get_business, environ=
         try:
             await asyncio.to_thread(lambda: db.table(TABLE).delete().eq('token', token).eq('business_id', business.get('id')).execute())
         except Exception as e:
-            _log(f'device remove failed: {e}')
+            audit_device(public_id,'remove','failed',error_type=type(e).__name__)
+        else:
+            audit_device(public_id,'remove','completed')
         return {'success': True}
 
     return make_order_pusher(db=db, environ=environ, sender_factory=sender_factory, event_logger=event_logger)
