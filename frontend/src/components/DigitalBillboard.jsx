@@ -55,6 +55,9 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
         feature_enabled: !!data.feature_enabled,
         access_message: data.access_message || 'Nearby alerts are not included on this plan.',
         enabled: !!data.enabled,
+        active_now: !!data.active_now,
+        daily_start: data.daily_start || '',
+        daily_end: data.daily_end || '',
         message: data.message || 'You are near us. Open your Loyalty Tree card.',
         radius_meters: Math.min(150, Number(data.radius_meters) || 150),
         max_per_day: data.max_per_day || 1,
@@ -86,7 +89,10 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
   const pinLimit = Math.min(form?.limits?.max_pins || 1, (form?.branches || []).length || 1)
 
   const save = async (next = form) => {
-    if (!next?.feature_enabled) return
+    if (!next || (next.enabled && !next.feature_enabled)) return
+    if (next.enabled && ((!!next.daily_start !== !!next.daily_end) || (next.daily_start && next.daily_start === next.daily_end))) {
+      setStatus('Choose different start and end times, or clear both for all-day alerts.'); return
+    }
     if (next.enabled && !(next.pins || []).some(hasPin)) {
       setStatus('Add a location before turning alerts on.')
       return
@@ -99,6 +105,8 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           enabled: !!next.enabled,
+          daily_start: next.daily_start || null,
+          daily_end: next.daily_end || null,
           message: next.message,
           radius_meters: Number(next.radius_meters),
           max_per_day: Number(next.max_per_day),
@@ -169,7 +177,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
 
   if (error) return <section className="lt-billboard"><p className="lt-status bad">{error}</p><button className="lt-secondary" onClick={load}>Try again</button></section>
   if (!form) return <section className="lt-billboard"><p className="lt-quiet">Loading Digital Billboard...</p></section>
-  if (!form.feature_enabled) return <section className="lt-billboard"><div className="lt-locked">{form.access_message}</div></section>
+  if (!form.feature_enabled && !form.enabled) return <section className="lt-billboard"><div className="lt-locked">{form.access_message}</div><button type="button" disabled={saving} onClick={() => save({...form, enabled:false})}>Clear nearby locations from saved passes</button>{status && <p>{status}</p>}</section>
 
   const minRadius = form.limits?.min_radius_meters || 100
   const maxRadius = 150
@@ -191,7 +199,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       <div className="lt-power">
         <div>
           <p className="lt-step">1 · On or off</p>
-          <b>{form.enabled ? 'Alerts are on' : 'Alerts are off'}</b>
+          <b>{!form.enabled ? 'Alerts are off' : form.active_now ? 'Alerts are active now' : 'Enabled · outside scheduled hours'}</b>
           <div className="lt-quiet">{powerCopy}</div>
         </div>
         <button type="button" className={form.enabled ? 'lt-secondary' : 'lt-primary'} disabled={saving} onClick={() => save({ ...form, enabled: !form.enabled })}>
@@ -200,12 +208,23 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       </div>
 
       <div className="lt-billboard-card">
+        <p className="lt-step">Daily schedule · Philippine time</p>
+        <label className="lt-field">Start time
+          <input type="time" value={form.daily_start || ''} onChange={e => patch({ daily_start: e.target.value })} />
+        </label>
+        <label className="lt-field">End time
+          <input type="time" value={form.daily_end || ''} onChange={e => patch({ daily_end: e.target.value })} />
+        </label>
+        <button type="button" className="lt-secondary" onClick={() => patch({ daily_start: '', daily_end: '' })}>Active all day</button>
+        <p className="lt-quiet">Repeats daily. Overnight hours are supported. OFF overrides the schedule. Saved cards update when Wallet synchronizes.</p>
+      </div>
+      <div className="lt-billboard-card">
         <p className="lt-step">2 · What people see</p>
         <label className="lt-field">Message on iPhone
           <input maxLength={120} value={form.message} onChange={e => patch({ message: e.target.value })} />
         </label>
         <p className="lt-quiet">Lock screen: “{appleLockScreenLine(form.message)}”. {String(form.message || '').length}/120. Android only says someone is nearby.</p>
-        <label className="lt-field">How close, up to 150 m
+        <label className="lt-field">Requested Apple radius, up to 150 m
           <div className="lt-distance">
             <input type="range" min={minRadius} max={maxRadius} step="10" value={form.radius_meters} onChange={e => patch({ radius_meters: Number(e.target.value) })} />
             <span>{form.radius_meters} m</span>
@@ -241,8 +260,8 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
 
       <div className="lt-savebar">
         <button type="button" className="lt-secondary" disabled={(form.pins || []).length >= pinLimit} onClick={() => patch({ pins: [...form.pins, { branch_public_id: form.branches[0]?.public_id || '', label: '', message: form.message, latitude: '', longitude: '' }] })}>Add a location</button>
-        <button type="button" className="lt-primary" disabled={saving || !dirty} onClick={() => save()}>{saving ? 'Saving...' : 'Save message and locations'}</button>
-        <button type="button" className="lt-secondary" disabled={!form.enabled || dirty || saving} onClick={sendTest}>Send a test</button>
+        <button type="button" className="lt-primary" disabled={saving || !dirty} onClick={() => save()}>{saving ? 'Saving...' : 'Save schedule, message and locations'}</button>
+        <span className="lt-quiet">Live broadcast testing disabled; use a designated test device.</span>
         {dirty && <span className="lt-quiet">Message or locations are not saved yet.</span>}
       </div>
       {status && <p className={status.startsWith('Alerts are') || status.startsWith('Test sent') || status.startsWith('Pin placed') ? 'lt-status good' : 'lt-status bad'}>{status}</p>}
