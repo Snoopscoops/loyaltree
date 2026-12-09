@@ -42,7 +42,7 @@ def fixture():
     env = dict(Optional=Optional, hashlib=hashlib, json=json, time=time, asyncio=asyncio,
                apple_builds=SimpleNamespace(run=asyncio.to_thread),
                wallet_bursts=SimpleNamespace(record=lambda *args:None),
-               lt_wallet=lt_benefits_wallet, lt_benefits_enabled=lambda: False,
+               lt_wallet=lt_benefits_wallet, lt_benefits_feature_enabled=lambda: False,
                Query=Query, HTTPException=HTTPException, Response=Response, wallet_work=memory.wallet_work,
                _APPLE_PKPASS_CACHE=cache, _APPLE_PKPASS_CACHE_TTL_SECONDS=3600,
                _apple_pass_dirty_at=lambda serial: revision[0], APPLE_PASS_REGISTRATION_RELEASE='fixture',
