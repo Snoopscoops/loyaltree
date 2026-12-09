@@ -52083,8 +52083,14 @@ def _geofence_public(config, branches=None) -> dict:
     except (TypeError, ValueError):
         radius = 150
     radius = max(GEOFENCE_MIN_RADIUS_METERS, min(GEOFENCE_MAX_RADIUS_METERS, radius))
-    per_day = max(1, min(5, int(raw.get('max_per_day') or 1)))
-    per_week = max(per_day, min(20, int(raw.get('max_per_week') or 3)))
+    try:
+        per_day = max(1, min(5, int(raw.get('max_per_day') or 1)))
+    except (TypeError, ValueError, OverflowError):
+        per_day = 1
+    try:
+        per_week = max(per_day, min(20, int(raw.get('max_per_week') or 3)))
+    except (TypeError, ValueError, OverflowError):
+        per_week = max(per_day, 3)
     return {
         'enabled': bool(raw.get('enabled')),
         'message': str(raw.get('message') or GEOFENCE_DEFAULT_MESSAGE)[:120],
@@ -52419,7 +52425,7 @@ def resolve_geofence_link(public_id: str, payload: dict, authorization: str = He
 
 
 @app.post('/api/v1/business/{public_id}/geofence/test')
-def test_geofence_notification(public_id: str, authorization: str = Header(default='')):
+def test_geofence_notification(public_id: str, authorization: str = Header(default=''), customer_public_id: Optional[str] = None):
     """Inspect the stored configuration without contacting any Wallet devices."""
     require_owner_session(public_id, authorization)
     business = safe_get_business(public_id)
@@ -52430,7 +52436,19 @@ def test_geofence_notification(public_id: str, authorization: str = Header(defau
     config = _geofence_public(_geofence_load(business))
     if not config.get('enabled') or not config.get('pins'):
         raise HTTPException(status_code=400, detail='Save an enabled pin before testing.')
-    locations = apple_geofence_locations(business)
+    # A targeted preview never sends a push or returns customer identity.
+    # Scope the lookup to the authenticated merchant, even for shared Wallet topics.
+    if customer_public_id is not None:
+        try:
+            rows = (supabase.table('customers').select('*').eq('business_id', business['id'])
+                    .eq('public_id', customer_public_id).limit(1).execute().data or [])
+        except Exception:
+            raise HTTPException(status_code=503, detail='Customer preview temporarily unavailable.')
+        if not rows:
+            raise HTTPException(status_code=404, detail='Customer not found.')
+        locations = apple_geofence_locations(business, rows[0])
+    else:
+        locations = apple_geofence_locations(business)
     verify = verify_google_geofence_locations(business)
     stored_counts = [row.get('stored') for row in verify if row.get('stored') is not None]
     return {
@@ -52442,7 +52460,7 @@ def test_geofence_notification(public_id: str, authorization: str = Header(defau
         'google_locations_sent': len(google_merchant_locations(business)),
         'google_locations_stored': max(stored_counts) if stored_counts else 0,
         'google_locations_matched': int(bool(verify) and all(row.get('matched') for row in verify)),
-        'members_checked': 0,
+        'members_checked': int(customer_public_id is not None),
         'message': config['message'],
         'radius_filter': 'device_managed',
         'note': 'Configuration check only. No customer notifications sent. Wallet controls nearby display.',
