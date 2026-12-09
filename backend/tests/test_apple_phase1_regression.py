@@ -69,7 +69,9 @@ class ManualNotificationAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             def eq(self,*args): return self
             def maybe_single(self): return self
             def execute(self): return SimpleNamespace(data=staff if self.table=='staff' else branch)
-        env={'HTTPException':HTTPError,'verify_staff_session_token':lambda _:claims,
+        self.audit_events=[]
+        env={'log_event':lambda *a,**k:self.audit_events.append((a,k)),
+             'HTTPException':HTTPError,'verify_staff_session_token':lambda _:claims,
              'safe_get_business':lambda _:business,'validate_owner_auth_version':lambda _:None,
              'supabase':SimpleNamespace(table=lambda name:Q(name))}
         env['require_owner_session']=load('require_owner_session',env)
@@ -82,6 +84,15 @@ class ManualNotificationAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPError) as ctx:
                 self.session(role)('shop','Bearer fixture')
             self.assertEqual(ctx.exception.status_code,403)
+
+    def test_audit_records_denial_without_session_or_customer_contents(self):
+        f=self.session('cashier')
+        with self.assertRaises(HTTPError): f('shop','Bearer synthetic-secret')
+        args, event=self.audit_events[-1]
+        self.assertEqual(args,('notification_authorization','warning'))
+        self.assertEqual(event['outcome'],'denied')
+        self.assertEqual(event['reason'],'role_not_allowed')
+        self.assertNotIn('synthetic-secret',str(self.audit_events))
 
     def test_manager_current_branch_and_role_are_enforced(self):
         staff={'id':9,'business_id':1,'role':'manager','is_active':True,'branch_id':2}
