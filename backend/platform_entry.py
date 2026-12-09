@@ -20,7 +20,7 @@ def certificate_read():
                        "valid_at_observation":start<=now<expires}
     return output
 
-register_platform_team(app,send_email=send_email,monitoring_source=lambda:application.supabase,certificate_read=certificate_read,merchant_adapters={
+register_platform_team(app,send_email=send_email,monitoring_source=lambda:application.supabase,certificate_read=certificate_read,legacy_admin=application.require_admin,merchant_adapters={
     "require_owner":require_owner_session,
     "verify_staff_token":verify_staff_session_token,
     "get_business":safe_get_business,

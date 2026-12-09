@@ -140,28 +140,42 @@ def health(db,config,queue_read,certificate_read,now):
         basis="Latest persisted observations, not proof of handset delivery. Missing or stale telemetry is not success. Apple certificate dates describe pass-signing credentials, not APNs reachability.")
 
 def build_monitoring_router(verified_session,repository,source,queue_read,certificate_read,config):
-    router=APIRouter(prefix="/api/v1/platform/monitoring",tags=["super-admin-monitoring"])
-    lock=Lock()
     def authorize(s=Depends(verified_session)):
         if not isinstance(s,VerifiedSession) or not s.subject or not s.email_verified:raise HTTPException(401,"Verified team session required")
         p=repository.principal(s.subject)
         if not isinstance(p,Principal) or p.subject!=s.subject or not allowed(p,"platform.approve"):
             raise HTTPException(403,"Super admin required")
+    return build_report_router(authorize,source,queue_read,certificate_read,config,prefix="/api/v1/platform/monitoring")
+
+# Shared across both authorized interfaces; neither can starve the free instance
+# with parallel aggregate scans. Auth remains separate and fails closed.
+_REPORT_LOCK=Lock()
+
+def build_report_router(require_access,source,queue_read,certificate_read,config,*,prefix):
+    router=APIRouter(prefix=prefix,tags=["super-admin-monitoring"])
+    lock=_REPORT_LOCK
     def get_db():
         db=source()
         if db is None:raise HTTPException(503,"Reporting source unavailable")
         return db
     @router.get("/businesses")
-    def businesses(response:Response,_=Depends(authorize)):
+    def businesses(response:Response,_=Depends(require_access)):
         response.headers["Cache-Control"]="no-store"
         if not lock.acquire(blocking=False):raise HTTPException(429,"Report already running")
         try:return growth(get_db(),datetime.now(timezone.utc))
         except Exception:raise HTTPException(503,"Business report unavailable; no partial counts returned") from None
         finally:lock.release()
     @router.get("/health")
-    def system_health(response:Response,_=Depends(authorize)):
+    def system_health(response:Response,_=Depends(require_access)):
         response.headers["Cache-Control"]="no-store"
         if not lock.acquire(blocking=False):raise HTTPException(429,"Report already running")
         try:return health(get_db(),config,queue_read,certificate_read,datetime.now(timezone.utc))
         finally:lock.release()
     return router
+
+def build_legacy_admin_monitoring_router(require_admin,source,queue_read,certificate_read,config):
+    """Existing website /admin account only, using its original server guard.
+    No team-token fallback and no new access for merchant or staff accounts.
+    Exposes the same aggregate-only, read-only reports as the team interface.
+    """
+    return build_report_router(require_admin,source,queue_read,certificate_read,config,prefix="/api/v1/admin/monitoring")

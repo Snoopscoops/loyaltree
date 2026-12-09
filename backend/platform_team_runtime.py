@@ -7,7 +7,7 @@ from .platform_team_supabase_identity import build_supabase_team_identity
 from .platform_team_session_lookup import build_session_lookup
 from .platform_team_delivery import build_invitation_sender
 
-def register_platform_team(app, *, send_email, env=None, connect=None, merchant_adapters=None, monitoring_source=None, certificate_read=None):
+def register_platform_team(app, *, send_email, env=None, connect=None, merchant_adapters=None, monitoring_source=None, certificate_read=None, legacy_admin=None):
     config = os.environ if env is None else env
     if config.get("LT_PLATFORM_TEAM_ENABLED") != "true":
         return False
@@ -43,7 +43,7 @@ def register_platform_team(app, *, send_email, env=None, connect=None, merchant_
     team_repository=TeamRepository(db)
     app.include_router(build_team_router(verified_session=identity,repository=team_repository,send_invitation=sender,invitations_enabled=invitations_enabled))
     if monitoring_source is not None and config.get("LT_PHASE5_MONITORING_ENABLED")=="true":
-        from .platform_admin_monitoring import build_monitoring_router
+        from .platform_admin_monitoring import build_monitoring_router, build_legacy_admin_monitoring_router
         def queue_read():
             if not config.get("LT_MODULES_DATABASE_DSN"):return {"status":"unavailable"}
             repository=TeamRepository(lambda:connect(config["LT_MODULES_DATABASE_DSN"],connect_timeout=5))
@@ -52,7 +52,10 @@ def register_platform_team(app, *, send_email, env=None, connect=None, merchant_
                 pending,oldest=cur.fetchone()
                 cur.execute("SELECT state,count(*) FROM public.lt_notification_push GROUP BY state")
                 return {"status":"observed","pending":pending,"oldest_pending_at":oldest.isoformat() if oldest else None,"push_states":dict(cur.fetchall())}
-        app.include_router(build_monitoring_router(identity,team_repository,monitoring_source,queue_read,certificate_read or (lambda:{"status":"unavailable"}),config))
+        certs=certificate_read or (lambda:{"status":"unavailable"})
+        app.include_router(build_monitoring_router(identity,team_repository,monitoring_source,queue_read,certs,config))
+        if legacy_admin is not None:
+            app.include_router(build_legacy_admin_monitoring_router(legacy_admin,monitoring_source,queue_read,certs,config))
     if config.get("LT_MODULES_ENABLED")=="true":
         if not merchant_adapters:raise RuntimeError("Verified merchant adapters required")
         from .platform_module_runtime import register_modules

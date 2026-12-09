@@ -5,6 +5,7 @@ import PlatformAnnouncementsAdmin from './PlatformAnnouncementsAdmin'
 import GiftCardPrintRequestsAdmin from './GiftCardPrintRequestsAdmin'
 import CustomerDemographicsAdmin from './CustomerDemographicsAdmin'
 import SystemUsageAdmin from './SystemUsageAdmin'
+import PlatformAdminMonitoring from './PlatformAdminMonitoring'
 import BenefitsAdmin from './BenefitsAdmin'
 import { BenefitsAdminCardUpgrade } from './BenefitsCardUpgrade'
 import { filterAdminBusinesses, loadAdminResources, readAdminJson } from './adminData'
@@ -210,6 +211,12 @@ function AdminDashboard({ API_BASE, user, onLogout }) {
       window.location.replace('/login?expired=1')
     }
     return res
+  }
+
+  const monitoringRequest = async (path) => {
+    const response = await authedFetch('/api/v1/admin/monitoring'+path,{cache:'no-store'})
+    if(!response.ok) throw Error('Monitoring report unavailable')
+    return response.json()
   }
 
   const loadPlatformAnalytics = async () => {
@@ -976,6 +983,7 @@ function AdminDashboard({ API_BASE, user, onLogout }) {
 
   const adminTabs = [
     { key:'overview', label:'Overview', icon:'⌂', description:'Platform health, applications and the few numbers that need attention.' },
+    { key:'monitoring', label:'Business & Notification Health', icon:'◉', description:'Customer growth, business activity, client progress and notification health.' },
     { key:'coupons', label:'Trial Coupons', icon:'🎟', description:'Create business trial offers and track redemptions.' },
     { key:'ltbenefits', label:'LT Rewards', icon:'✧', description:'Manage shared Loyalty Tree Points and the earning rate across participating businesses.' },
     { key:'businesses', label:'Businesses', icon:'▦', description:'Search, manage and open individual client accounts.' },
@@ -1027,6 +1035,7 @@ function AdminDashboard({ API_BASE, user, onLogout }) {
 
       <div className="admin-shell-body" style={styles.body}>
         <div style={styles.adminTopActions}>
+          <button type="button" onClick={() => setActiveAdminTab('monitoring')} style={styles.approveBtn}>Business & Notification Health</button>
           <button onClick={() => setShowCreateModal(true)} style={styles.approveBtn}>+ Create business</button>
         </div>
 
@@ -1069,6 +1078,7 @@ function AdminDashboard({ API_BASE, user, onLogout }) {
           {activeAdminTab === 'help' && <div style={{...styles.adminTabContext,color:helpInsights?.open_unanswered_groups?'#92400e':'#166534',background:helpInsights?.open_unanswered_groups?'#fffbeb':'#ecfdf5',borderColor:helpInsights?.open_unanswered_groups?'#fde68a':'#bbf7d0'}}>{helpInsights?.open_unanswered_groups ?? 0} unanswered group{helpInsights?.open_unanswered_groups===1?'':'s'}</div>}
         </div>
 
+        {activeAdminTab === 'monitoring' && <PlatformAdminMonitoring request={monitoringRequest} sessionKey={token} />}
         {activeAdminTab === 'coupons' && <TrialCouponsAdmin API_BASE={API_BASE} token={token} />}
         {activeAdminTab === 'demographics' && <CustomerDemographicsAdmin authFetch={authedFetch} sessionKey={token} />}
         {activeAdminTab === 'system-usage' && <SystemUsageAdmin authFetch={authedFetch} sessionKey={token} />}
