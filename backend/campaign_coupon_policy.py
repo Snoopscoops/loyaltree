@@ -8,6 +8,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 import re
+import os
 
 MANILA = ZoneInfo("Asia/Manila")
 HHMM = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -157,7 +158,10 @@ def menu_campaign_coupons(db, business_id, customer_id, *, now=None):
             details.append(f"{spec['start_time']}–{spec['end_time']} PHT")
         if state != "available":
             details.append("Not yet available" if state == "upcoming" else "Outside promo hours")
-        result.append({"kind": "coupon", "id": key, "name": str(coupon.get("reward_text") or "Campaign coupon")[:140],
+        selectable = (os.getenv("LT_CAMPAIGN_CHECKOUT_ENABLED") == "true" and state == "available"
+                      and issue.get("reward_type") in ("percent_discount", "fixed_discount")
+                      and not str(issue.get("applicable_product_text") or "").strip())
+        result.append({"kind": "campaign_coupon" if selectable else "coupon", "id": key, "name": str(coupon.get("reward_text") or "Campaign coupon")[:140],
                        "detail": " · ".join(details), "available": state == "available",
-                       "selectable": False, "campaign_coupon": True, "availability": state})
+                       "selectable": selectable, "campaign_coupon": True, "availability": state})
     return result
