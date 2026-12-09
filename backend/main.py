@@ -52127,7 +52127,7 @@ def _branch_region_rows(business_id):
     if not supabase or not business_id:
         return []
     try:
-        return supabase.table("branches").select("public_id,name,geo_region").eq("business_id", business_id).execute().data or []
+        return [row for row in (supabase.table("branches").select("public_id,name,geo_region,is_active").eq("business_id", business_id).execute().data or []) if row.get("is_active") is not False]
     except Exception:
         return []
 
@@ -52193,21 +52193,27 @@ def apple_geofence_locations(business: dict, customer: dict = None) -> list:
     branches = {row.get("public_id"): row for row in _branch_region_rows(business.get("id"))}
     region = _customer_geo_region(customer, business)
     own = []
+    seen = set()
     for pin in config.get("pins") or []:
+        if pin.get("branch_public_id") and pin["branch_public_id"] not in branches:
+            continue
         try:
             latitude = float(pin.get("latitude"))
             longitude = float(pin.get("longitude"))
         except (TypeError, ValueError):
+            continue
+        point = (round(latitude, 6), round(longitude, 6))
+        if point in seen:
             continue
         pin_region = _pin_region(pin, business, branches)
         if region and pin_region and _region_key(pin_region) != _region_key(region):
             continue
         branch = branches.get(pin.get("branch_public_id")) or {}
         name = branch.get("name") or business.get("name") or "this store"
-        own.append(_apple_location({**pin, "latitude": latitude, "longitude": longitude}, config, "You're near " + name))
+        own.append(_apple_location({**pin, "latitude": point[0], "longitude": point[1]}, config, "You're near " + name))
+        seen.add(point)
         if len(own) >= GEOFENCE_APPLE_LOCATION_CAP:
             return own[:GEOFENCE_APPLE_LOCATION_CAP]
-    seen = {(item["latitude"], item["longitude"]) for item in own}
     for row in _highlighted_businesses(region):
         if len(own) >= GEOFENCE_APPLE_LOCATION_CAP:
             break
@@ -52222,6 +52228,8 @@ def apple_geofence_locations(business: dict, customer: dict = None) -> list:
             continue
         other_branches = {item.get("public_id"): item for item in _branch_region_rows(other.get("id"))}
         for pin in other_config.get("pins") or []:
+            if pin.get("branch_public_id") and pin["branch_public_id"] not in other_branches:
+                continue
             pin_region = _pin_region(pin, other, other_branches)
             if region and pin_region and _region_key(pin_region) != _region_key(region):
                 continue
