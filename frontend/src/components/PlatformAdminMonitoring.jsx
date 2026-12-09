@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import './platform-admin-monitoring.css'
 const labels={progressing:'Progressing',stable_or_mixed:'Stable / mixed',needs_attention:'Needs attention',inactive:'No tracked activity',limited_data:'Limited data / new'}
-const signals={notification_worker_tick:'Notification worker',notification_worker_preflight:'Credential diagnostic',notification_worker_delivery:'Push delivery audit',apple_push_summary:'Apple Wallet',google_push_summary:'Google Wallet',wallet_refresh_summary:'Wallet refresh',geofence_rearm:'Geofencing'}
+const signals={notification_worker_tick:'Notification worker',notification_worker_preflight:'Credential diagnostic',notification_worker_delivery:'Push delivery audit',apple_push_summary:'Apple Wallet',google_push_summary:'Google Wallet',wallet_refresh_summary:'Wallet refresh',geofence_rearm:'Geofencing',geofence_schedule_tick:'Daily schedule worker',order_notification_summary:'Order notification delivery',staff_notice:'Staff inbox audit'}
 const fmt=v=>v==null?'—':Number(v).toLocaleString('en-PH')
 const when=v=>v?new Date(v).toLocaleString('en-PH',{timeZone:'Asia/Manila'}):'Not observed'
 function Metric({label,value}){return <div className="lt-p5-metric"><span>{label}</span><strong>{fmt(value)}</strong></div>}

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+from uuid import uuid4
 from datetime import datetime,timezone
 from zoneinfo import ZoneInfo
 MANILA=ZoneInfo("Asia/Manila")
@@ -62,8 +63,11 @@ class ScheduleWorker:
             active=schedule_public(raw)["effective_enabled"] and self.has_plan(business,"geofence_notifications")
             rev=revision(raw,active)
             entries=db.table("lt_geofence_schedule_sync").select("revision,customer_cursor,google_done,complete").eq("business_id",bid).limit(1).execute().data
-            state=entries[0] if entries and entries[0]["revision"]==rev else dict(revision=rev,customer_cursor=0,google_done=False,complete=False)
-            if state["complete"]:continue
+            if entries and entries[0]["revision"]==rev and entries[0]["complete"]:continue
+            lease=str(uuid4())
+            claimed=db.rpc("lt_geofence_schedule_claim",dict(p_business_id=bid,p_revision=rev,p_lease=lease)).execute().data
+            if not claimed:continue
+            state=claimed[0]
             if not state["google_done"]:
                 self.google(business)
                 results=self.verify(business)
@@ -77,7 +81,11 @@ class ScheduleWorker:
                 if result.get("status")!="queued":break
                 state["customer_cursor"]=customer["id"];queued+=1
             state["complete"]=state["google_done"] and len(customers)<25 and queued==len(customers)
-            db.table("lt_geofence_schedule_sync").upsert(dict(business_id=bid,**state,updated_at=datetime.now(timezone.utc).isoformat())).execute()
+            saved=db.rpc("lt_geofence_schedule_finish",dict(p_business_id=bid,p_revision=rev,p_lease=lease,
+                p_customer_cursor=state["customer_cursor"],p_google_done=state["google_done"],p_complete=state["complete"])).execute().data
+            if saved is not True:
+                self.log("geofence_schedule_tick","warning",business_slug=business.get("public_id"),outcome="lease_lost")
+                return
             self.log("geofence_schedule_tick","info" if state["complete"] else "warning",business_slug=business.get("public_id"),
                 effective_enabled=active,queued=queued,google_verified=state["google_done"],outcome="queued" if state["complete"] else "pending")
             return

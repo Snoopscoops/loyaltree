@@ -8108,6 +8108,7 @@ def verify_google_geofence_locations(business: dict) -> list:
                     headers={'Authorization': f'Bearer {access_token}'},
                 )
                 stored = None
+                exact_points = False
                 error_code = None
                 error_message = None
                 if response.status_code == 404:
@@ -8120,12 +8121,15 @@ def verify_google_geofence_locations(business: dict) -> list:
                     continue
                 if response.status_code == 200:
                     try:
-                        stored = len((response.json() or {}).get('merchantLocations') or [])
+                        actual_locations = (response.json() or {}).get('merchantLocations') or []
+                        stored = len(actual_locations)
+                        points = lambda locations: sorted((round(float(p['latitude']),6),round(float(p['longitude']),6)) for p in locations)
+                        exact_points = points(actual_locations) == points(sent)
                     except Exception:
                         error_code = 'BAD_BODY'
                 else:
                     error_code, error_message = _google_wallet_error(response)
-                matched = stored == len(sent) if stored is not None else False
+                matched = stored == len(sent) and exact_points if stored is not None else False
                 log_event('geofence_google_verify', 'info' if matched else 'warning',
                     business_slug=slug, class_id=class_id, status=response.status_code,
                     sent=len(sent), stored=stored, matched=int(bool(matched)),
@@ -8134,6 +8138,7 @@ def verify_google_geofence_locations(business: dict) -> list:
                 results.append({'status': response.status_code, 'sent': len(sent), 'stored': stored, 'matched': matched, 'error_code': error_code})
     except Exception as exc:
         log_event('geofence_google_verify', 'warning', business_slug=slug, reason='exception', error_type=type(exc).__name__, sent=len(sent))
+        results.append({'status':0,'matched':False,'stored':None,'error_code':'verification_incomplete'})
     return results
 
 

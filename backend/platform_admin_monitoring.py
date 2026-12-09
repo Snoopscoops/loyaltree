@@ -15,11 +15,11 @@ REDEMPTIONS={"stamp_reward_redeem","points_redeem"}
 PAGE=500
 CAP=20000
 HEALTH_EVENTS=("notification_worker_tick","notification_worker_preflight","notification_worker_delivery",
-    "apple_push_summary","google_push_summary","wallet_refresh_summary","geofence_rearm")
+    "apple_push_summary","google_push_summary","wallet_refresh_summary","geofence_rearm","geofence_schedule_tick","order_notification_summary","staff_notice")
 SAFE_NUMBERS=("events","inbox","sent","retry","failed","cancelled","lease_lost","elapsed_ms","firebase_http_status",
     "attempted","apns_accepted","retryable_failed","permanent_failed","retry_exhausted","deferred","queued",
-    "google_ok","google_failed","google_accepted","apple_attempted","apple_queued","businesses")
-SAFE_OUTCOMES={"inbox_only","enabled","disabled","failed","memory_pressure_skip","startup_failed","sent","retry","cancelled","lease_lost","ok","not_configured"}
+    "google_ok","google_failed","google_accepted","apple_attempted","apple_queued","businesses","recipient_count")
+SAFE_OUTCOMES={"inbox_only","enabled","disabled","failed","memory_pressure_skip","startup_failed","sent","retry","cancelled","lease_lost","ok","not_configured","queued","pending","saved","denied"}
 
 def parsed(value):
     if not value:return None
