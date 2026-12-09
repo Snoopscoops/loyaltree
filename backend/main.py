@@ -52424,6 +52424,7 @@ def resolve_geofence_link(public_id: str, payload: dict, authorization: str = He
     return {'latitude': round(direct[0], 6), 'longitude': round(direct[1], 6), 'source_url': final_url}
 
 
+@app.get('/api/v1/business/{public_id}/geofence/preview')
 @app.post('/api/v1/business/{public_id}/geofence/test')
 def test_geofence_notification(public_id: str, authorization: str = Header(default=''), customer_public_id: Optional[str] = None):
     """Inspect the stored configuration without contacting any Wallet devices."""
