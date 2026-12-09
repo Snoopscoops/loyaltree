@@ -8005,12 +8005,20 @@ def ensure_google_wallet_vip_class(customer: dict, business: dict, program: dict
 
 
 
+def _geofence_active(config, now=None):
+    try:
+        from .geofence_schedule import active
+    except ImportError:
+        from geofence_schedule import active
+    return active(config, now)
+
+
 def google_merchant_locations(business: dict) -> list:
     """Saved nearby pins for the Google loyalty class. Google accepts at most 10."""
     if not business_has_plan_feature(business or {}, 'geofence_notifications'):
         return []
     config = _geofence_public(_geofence_load(business or {}))
-    if not config.get('enabled'):
+    if not _geofence_active(config):
         return []
     locations = []
     for pin in config.get('pins') or []:
@@ -11363,6 +11371,7 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
     geofence_locations = apple_geofence_locations(business, customer)
     if geofence_locations:
         pass_dict['locations'] = geofence_locations
+        pass_dict['maxDistance'] = _geofence_public(_geofence_load(business))['radius_meters']
     return _apply_apple_alert_preferences(lt_wallet.apply_apple(pass_dict, customer, lt_benefits_wallet_action(customer, business)), program)
 
 
@@ -12453,6 +12462,7 @@ def _apple_pkpass_fingerprint(customer: dict, business: dict, program: dict, ann
             "order_ahead_enabled": business.get("order_ahead_enabled"),
             "order_ahead_button_label": business.get("order_ahead_button_label"),
             "geofence_config": business.get("geofence_config"),
+            "geofence_active": _geofence_active(business["geofence_config"]) if business.get("geofence_config") else False,
         },
         "program": {
             "updated_at": (program or {}).get("updated_at"),
@@ -52061,6 +52071,8 @@ class GeofenceConfigUpdate(BaseModel):
     max_per_day: int = Field(default=1, ge=1, le=5)
     max_per_week: int = Field(default=3, ge=1, le=20)
     pins: List[GeofencePin] = Field(default_factory=list)
+    daily_start: Optional[str] = None
+    daily_end: Optional[str] = None
 
 
 def _geofence_public(config, branches=None) -> dict:
@@ -52084,6 +52096,10 @@ def _geofence_public(config, branches=None) -> dict:
     per_week = max(per_day, min(20, int(raw.get('max_per_week') or 3)))
     return {
         'enabled': bool(raw.get('enabled')),
+        'daily_start': raw.get('daily_start'),
+        'daily_end': raw.get('daily_end'),
+        'active_now': _geofence_active(raw),
+        'schedule_timezone': 'Asia/Manila',
         'message': str(raw.get('message') or GEOFENCE_DEFAULT_MESSAGE)[:120],
         'radius_meters': radius,
         'max_per_day': per_day,
@@ -52096,7 +52112,7 @@ def _geofence_public(config, branches=None) -> dict:
 
 def _geofence_load(business: dict) -> dict:
     config = business.get('geofence_config') if isinstance(business.get('geofence_config'), dict) else None
-    if config:
+    if config is not None:
         return config
     if not supabase or not business.get('id'):
         return {}
@@ -52178,7 +52194,6 @@ def _apple_location(pin, config, label):
         "latitude": float(pin["latitude"]),
         "longitude": float(pin["longitude"]),
         "relevantText": _apple_nearby_text(pin.get("message") or config.get("message"), label),
-        "maxDistance": int(config.get("radius_meters") or GEOFENCE_MIN_RADIUS_METERS),
     }
 
 
@@ -52186,7 +52201,7 @@ def apple_geofence_locations(business: dict, customer: dict = None) -> list:
     if not business_has_plan_feature(business, "geofence_notifications"):
         return []
     config = _geofence_public(_geofence_load(business or {}))
-    if not config.get("enabled"):
+    if not _geofence_active(config):
         return []
     branches = {row.get("public_id"): row for row in _branch_region_rows(business.get("id"))}
     region = _customer_geo_region(customer, business)
@@ -52216,7 +52231,7 @@ def apple_geofence_locations(business: dict, customer: dict = None) -> list:
         if not other or not business_has_plan_feature(other, "geofence_notifications"):
             continue
         other_config = _geofence_public(_geofence_load(other))
-        if not other_config.get("enabled"):
+        if not _geofence_active(other_config):
             continue
         other_branches = {item.get("public_id"): item for item in _branch_region_rows(other.get("id"))}
         for pin in other_config.get("pins") or []:
@@ -52283,7 +52298,7 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
     business = safe_get_business(public_id)
     if not business:
         raise HTTPException(status_code=404, detail='Business not found')
-    if not business_has_plan_feature(business, 'geofence_notifications'):
+    if payload.enabled and not business_has_plan_feature(business, 'geofence_notifications'):
         raise HTTPException(status_code=403, detail='Nearby notifications are not included on this plan.')
     if payload.max_per_week < payload.max_per_day:
         raise HTTPException(status_code=400, detail='Weekly cap cannot be lower than the daily cap.')
@@ -52309,8 +52324,22 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
             'latitude': round(float(pin.latitude), 6),
             'longitude': round(float(pin.longitude), 6),
         })
+    stored = _geofence_load(business)
+    fields_set = getattr(payload, 'model_fields_set', None)
+    if fields_set is None:
+        fields_set = getattr(payload, '__fields_set__', set())
+    start = payload.daily_start if 'daily_start' in fields_set else stored.get('daily_start')
+    end = payload.daily_end if 'daily_end' in fields_set else stored.get('daily_end')
+    try:
+        from .geofence_schedule import valid_schedule
+    except ImportError:
+        from geofence_schedule import valid_schedule
+    if not valid_schedule(start, end):
+        raise HTTPException(status_code=400, detail='Choose two different valid times (HH:MM), or clear both for all-day operation.')
     config = {
         'enabled': bool(payload.enabled),
+        'daily_start': start,
+        'daily_end': end,
         'message': payload.message.strip()[:120],
         'radius_meters': int(payload.radius_meters),
         'max_per_day': int(payload.max_per_day),
@@ -52318,9 +52347,12 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         'pins': pins,
         'updated_at': datetime.utcnow().isoformat(),
     }
-    was_on = bool(_geofence_load(business).get('enabled'))
+    previous = _geofence_public(stored)
+    current = _geofence_public(config)
+    relevant_keys = ('enabled', 'message', 'radius_meters', 'pins', 'daily_start', 'daily_end')
+    should_refresh = not current['enabled'] or any(previous.get(key) != current.get(key) for key in relevant_keys)
     try:
-        supabase.table('businesses').update({'geofence_config': config}).eq('id', business.get('id')).execute()
+        supabase.table('businesses').update({'geofence_config': config, 'updated_at': config['updated_at']}).eq('id', business.get('id')).execute()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f'Run geofence_notifications.sql first. {friendly_db_error(exc)}')
     business['geofence_config'] = config
@@ -52328,7 +52360,7 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         sync_google_geofence_locations(business)
     except Exception as exc:
         print(f'GEOFENCE Google class update warning: {exc}')
-    if was_on != bool(config.get('enabled')):
+    if should_refresh:
         _refresh_saved_geofence_passes(business)
     return _geofence_public(config, branches)
 
