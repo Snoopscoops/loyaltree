@@ -52264,18 +52264,32 @@ def get_geofence_config(public_id: str, authorization: str = Header(default=''))
 
 
 def _refresh_saved_geofence_passes(business: dict) -> int:
-    """Ask saved Apple cards to download again after nearby alerts are switched."""
+    """Refresh registered passes in bounded pages without a provider-wide message."""
     if not supabase or not business.get('id'):
         return 0
-    try:
-        customers = supabase.table('customers').select('public_id').eq('business_id', business.get('id')).limit(5000).execute().data or []
-    except Exception as exc:
-        print(f'GEOFENCE pass refresh lookup error: {exc}')
-        return 0
-    public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
-    _mark_apple_pass_dirty(public_ids)
-    sent = _push_apple_wallet_to_customer_public_ids(public_ids, business=business)
-    log_event('geofence_power', 'info', business_slug=business.get('public_id'), enabled=int(bool((_geofence_load(business) or {}).get('enabled'))), apple_targets=len(public_ids), apple_pushes=sent)
+    sent = 0
+    total = 0
+    offset = 0
+    page_size = 200
+    while True:
+        try:
+            customers = (supabase.table('customers').select('public_id')
+                .eq('business_id', business.get('id')).order('id')
+                .range(offset, offset + page_size - 1).execute().data or [])
+        except Exception as exc:
+            log_event('geofence_refresh_incomplete', 'warning', business_slug=business.get('public_id'),
+                processed=total, error_type=type(exc).__name__)
+            break
+        public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
+        if public_ids:
+            sent += int(_push_apple_wallet_to_customer_public_ids(public_ids, business=business))
+            total += len(public_ids)
+        if len(customers) < page_size:
+            break
+        offset += page_size
+    log_event('geofence_power', 'info', business_slug=business.get('public_id'),
+        enabled=int(bool((_geofence_load(business) or {}).get('enabled'))),
+        apple_targets=total, apple_pushes=sent, delivery_status='unconfirmed')
     return sent
 
 
@@ -52398,58 +52412,32 @@ def resolve_geofence_link(public_id: str, payload: dict, authorization: str = He
 
 @app.post('/api/v1/business/{public_id}/geofence/test')
 def test_geofence_notification(public_id: str, authorization: str = Header(default='')):
-    """Wake every saved Apple and Google card for this business.
-
-    LoyaltyTree cannot see which phones are physically inside the radius.
-    Wallet delivers this test to every saved card. Apple still shows the
-    location alert only when that phone is inside the saved pin.
-    """
+    """Inspect the stored configuration without contacting any Wallet devices."""
     require_owner_session(public_id, authorization)
     business = safe_get_business(public_id)
     if not business:
         raise HTTPException(status_code=404, detail='Business not found')
     if not business_has_plan_feature(business, 'geofence_notifications'):
         raise HTTPException(status_code=403, detail='Nearby notifications are not included on this plan.')
-    config = _geofence_load(business)
+    config = _geofence_public(_geofence_load(business))
     if not config.get('enabled') or not config.get('pins'):
-        raise HTTPException(status_code=400, detail='Save an enabled pin before sending a test.')
-    message = (config.get('message') or GEOFENCE_DEFAULT_MESSAGE)[:120]
-    try:
-        customers = supabase.table('customers').select('public_id').eq('business_id', business.get('id')).limit(5000).execute().data or []
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=friendly_db_error(exc))
-    public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
-    try:
-        supabase.table('businesses').update({'updated_at': datetime.utcnow().isoformat()}).eq('id', business.get('id')).execute()
-    except Exception as exc:
-        print(f'GEOFENCE TEST stamp error: {exc}')
-    _mark_apple_pass_dirty(public_ids)
-    apple_sent = _push_apple_wallet_to_customer_public_ids(public_ids, business=business)
-    google_sent = 0
-    tested = []
-    stamp = int(datetime.utcnow().timestamp())
-    for class_id in _google_geofence_class_ids(business):
-        accepted = bool(send_wallet_class_message(class_id, business.get('name') or 'LoyaltyTree', message, f"geo-test-{business.get('public_id')}-{stamp}"))
-        google_sent += int(accepted)
-        tested.append(class_id)
-        log_event('geofence_test', 'info' if accepted else 'warning',
-            business_slug=business.get('public_id'), class_id=class_id,
-            google_accepted=int(accepted), apple_targets=len(public_ids),
-            benefits_class=class_id.endswith(lt_wallet.GOOGLE_CLASS_SUFFIX),
-            pins=len(config.get('pins') or []))
-    class_id = tested[0] if tested else None
+        raise HTTPException(status_code=400, detail='Save an enabled pin before testing.')
+    locations = apple_geofence_locations(business)
     verify = verify_google_geofence_locations(business)
     stored_counts = [row.get('stored') for row in verify if row.get('stored') is not None]
     return {
-        'apple_pushes_sent': apple_sent,
-        'google_class_notified': bool(google_sent),
+        'test_mode': 'dry_run',
+        'apple_pushes_sent': 0,
+        'google_class_notified': False,
+        'apple_locations': locations,
+        'apple_max_distance_meters': config['radius_meters'],
         'google_locations_sent': len(google_merchant_locations(business)),
         'google_locations_stored': max(stored_counts) if stored_counts else 0,
         'google_locations_matched': int(bool(verify) and all(row.get('matched') for row in verify)),
-        'members_checked': len(public_ids),
-        'message': message,
-        'radius_filter': 'unavailable',
-        'note': 'Sent to every saved Wallet card. The server cannot see who is inside the radius.',
+        'members_checked': 0,
+        'message': config['message'],
+        'radius_filter': 'device_managed',
+        'note': 'Configuration check only. No customer notifications sent. Wallet controls nearby display.',
     }
 
 
