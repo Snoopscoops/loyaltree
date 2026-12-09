@@ -36,7 +36,12 @@ def inspect(env):
         team = env.get('APPLE_TEAM_IDENTIFIER') or ''
         uids = [x.value for x in leaf.subject.get_attributes_for_oid(NameOID.USER_ID)]
         teams = [x.value for x in leaf.subject.get_attributes_for_oid(NameOID.ORGANIZATIONAL_UNIT_NAME)]
-        result = dict(key_match=pub(key.public_key())==pub(leaf.public_key()),
+        try:
+            leaf.verify_directly_issued_by(wwdr)
+            issuer_signature_valid = True
+        except Exception:
+            issuer_signature_valid = False
+        result = dict(issuer_signature_valid=issuer_signature_valid, key_match=pub(key.public_key())==pub(leaf.public_key()),
                       topic_match=bool(topic and topic in uids),
                       team_match=bool(team and team in teams),
                       issuer_name_match=leaf.issuer==wwdr.subject,
@@ -46,8 +51,8 @@ def inspect(env):
                       wwdr_expires=expiry(wwdr).isoformat(),
                       leaf_days_remaining=(expiry(leaf)-now).days,
                       wwdr_days_remaining=(expiry(wwdr)-now).days)
-        result['status']='PASS' if all(result[k] for k in ('key_match','topic_match','team_match','issuer_name_match','leaf_valid','wwdr_valid')) else 'FAIL'
-        result['scope']='local metadata and key matching only; not full trust chain or device delivery'
+        result['status']='PASS' if all(result[k] for k in ('key_match','topic_match','team_match','issuer_name_match','issuer_signature_valid','leaf_valid','wwdr_valid')) else 'FAIL'
+        result['scope']='local certificate signature and metadata checks; not full Apple trust chain or device delivery'
         return result
     except Exception as exc:
         return {'status':'FAIL','error_type':type(exc).__name__}
