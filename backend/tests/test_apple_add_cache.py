@@ -147,6 +147,17 @@ class AppleAddCacheTests(unittest.TestCase):
         self.assertTrue(self.get(customer=customer, program=program, announcement=announcement)[1])
         self.assertEqual(len(self.builds), 5)
 
+    def test_geofence_configuration_changes_invalidate_existing_pass_cache(self):
+        config={'enabled':True,'radius_meters':150,'pins':[{'latitude':14.5,'longitude':121.0}]}
+        business={**self.business,'geofence_config':config}
+        self.assertFalse(self.get(business=business)[1])
+        self.assertTrue(self.get(business=business)[1])
+        for change in ({'radius_meters':100},{'pins':[{'latitude':14.6,'longitude':121.0}]},{'enabled':False}):
+            updated={**business,'geofence_config':{**config,**change}}
+            self.assertFalse(self.get(business=updated)[1])
+            self.assertTrue(self.get(business=updated)[1])
+        self.assertEqual(len(self.builds),4)
+
     def test_cache_expiry_and_failed_build_allow_fresh_retry(self):
         self.get()
         self.clock[0] = 3601
