@@ -14726,6 +14726,16 @@ async def start_keep_alive():
     profiler.checkpoint('http_and_monitor_ready')
     app.state.keepalive_task = asyncio.create_task(_keep_alive_loop())
     app.state.memory_task = asyncio.create_task(memory_sampler(log_event))
+    # Optional bounded notification polling on the existing web instance.
+    # Disabled unless both flags are explicitly enabled after release approval.
+    try:
+        from .platform_notification_runtime import web_worker_enabled, web_worker_loop
+    except ImportError:
+        from platform_notification_runtime import web_worker_enabled, web_worker_loop
+    if web_worker_enabled(os.environ):
+        app.state.platform_notification_task = asyncio.create_task(
+            web_worker_loop(os.environ, log=log_event, paused=memory_pressure.paused))
+
 
 @app.on_event("shutdown")
 async def stop_monitoring():
@@ -14733,7 +14743,7 @@ async def stop_monitoring():
     if task:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    for name in ('memory_task', 'wallet_worker', 'wallet_burst_sampler', 'apple_release_task', 'storehub_void_worker', 'storehub_offline_worker', 'redemption_code_worker', 'lt_benefits_worker'):
+    for name in ('memory_task', 'wallet_worker', 'wallet_burst_sampler', 'apple_release_task', 'storehub_void_worker', 'storehub_offline_worker', 'redemption_code_worker', 'lt_benefits_worker', 'platform_notification_task'):
         worker = getattr(app.state, name, None)
         if worker:
             worker.cancel()
