@@ -10822,6 +10822,8 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
         if len(current_redeemables) > 8:
             available_text += f"\n• +{len(current_redeemables) - 8} more in LoyaltyTree"
         apple_details.append(('available_now', 'AVAILABLE NOW', available_text))
+    else:
+        apple_details.append(('available_now', 'AVAILABLE NOW', 'No rewards available right now'))
 
     # RESET ON is intentionally hidden from Apple Wallet, including Pass Details.
     # The reset schedule still runs normally in backend logic.
@@ -10989,6 +10991,14 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
         }
         insert_at = 1 if card_type == 'hybrid' and order_ahead_action else 0
         back_fields.insert(insert_at, reminder_field)
+    elif program_has_membership(program):
+        # Keep the key stable across normal days and reminder stages. Clearing
+        # a reminder must not itself display an alert.
+        back_fields.append({
+            'key': 'membership_expiry_reminder',
+            'label': 'MEMBERSHIP REMINDER',
+            'value': 'No current expiry reminder',
+        })
 
     stamp_next_reward_front = {
         'key': 'next_reward',
@@ -11170,7 +11180,6 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
                         'changeMessage': 'Next reward: %@',
                     },
                 ] + cycle_auxiliary_fields,
-                'auxiliaryFields': cycle_auxiliary_fields,
                 'backFields': back_fields,
             }
             if card_type == 'points' else
