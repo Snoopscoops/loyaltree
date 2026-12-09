@@ -8126,16 +8126,20 @@ def verify_google_geofence_locations(business: dict) -> list:
     return results
 
 
-def sync_google_geofence_locations(business: dict) -> int:
+def sync_google_geofence_locations(business: dict, *, strict=False) -> int:
     """Push the saved pins onto every existing Google loyalty class for this business."""
     locations = google_merchant_locations(business)
     slug = (business or {}).get('public_id')
     if not GOOGLE_WALLET_ISSUER_ID:
         log_event('geofence_google_class', 'warning', business_slug=slug, reason='issuer_missing', locations=len(locations))
+        if strict:
+            raise RuntimeError('Google issuer unavailable')
         return 0
     access_token = get_google_access_token()
     if not access_token:
         log_event('geofence_google_class', 'warning', business_slug=slug, reason='no_access_token', locations=len(locations))
+        if strict:
+            raise RuntimeError('Google access unavailable')
         return 0
     updated = 0
     class_ids = _google_geofence_class_ids(business)
@@ -8169,7 +8173,9 @@ def sync_google_geofence_locations(business: dict) -> int:
     except Exception as exc:
         log_event('geofence_google_class', 'warning', business_slug=slug, reason='exception', error_type=type(exc).__name__, locations=len(locations))
     if class_ids and access_token:
-        verify_google_geofence_locations(business)
+        results = verify_google_geofence_locations(business)
+        if strict and (len(results) != len(class_ids) or any(not item.get('matched') and item.get('status') != 404 for item in results)):
+            raise RuntimeError('Google geofence verification incomplete')
     return updated
 
 
@@ -10119,7 +10125,7 @@ def _enrich_announcement_target(business: dict, announcement: dict) -> dict:
     return enriched
 
 
-def _push_apple_wallet_to_customer_public_ids(customer_public_ids: list[str], business: Optional[dict] = None) -> int:
+def _push_apple_wallet_to_customer_public_ids(customer_public_ids: list[str], business: Optional[dict] = None, *, reason='targeted_announcement', strict=False) -> int:
     """Target only the selected customers' registered Apple Wallet passes.
 
     De-duplicate serials before looking up registrations. A customer can appear
@@ -10148,10 +10154,12 @@ def _push_apple_wallet_to_customer_public_ids(customer_public_ids: list[str], bu
         _mark_apple_pass_dirty(registered_serials)
     except Exception as e:
         print(f"APPLE WALLET targeted announcement lookup error: {e}")
+        if strict:
+            raise
         return 0
     scope = hashlib.sha256(','.join(sorted(serial_numbers)).encode()).hexdigest()[:24]
     return _send_apple_wallet_pushes(push_tokens, business_id=(business or {}).get('id'),
-        business_slug=(business or {}).get('public_id'), reason='targeted_announcement', serial_scope=scope)
+        business_slug=(business or {}).get('public_id'), reason=reason, serial_scope=scope)
 
 
 @wallet_work('announcement_push', business_arg=0, serialize=False)
@@ -52258,7 +52266,7 @@ def _geofence_branch_rows(business_id) -> list:
         rows = supabase.table('branches').select('id,public_id,name,address,is_active').eq('business_id', business_id).execute().data or []
     except Exception:
         rows = []
-    return [{'public_id': row.get('public_id'), 'name': row.get('name'), 'address': row.get('address')} for row in rows]
+    return [{'public_id': row.get('public_id'), 'name': row.get('name'), 'address': row.get('address')} for row in rows if row.get('is_active') is not False]
 
 
 @app.get('/api/v1/business/{public_id}/geofence')
@@ -52276,19 +52284,40 @@ def get_geofence_config(public_id: str, authorization: str = Header(default=''))
     }
 
 
-def _refresh_saved_geofence_passes(business: dict) -> int:
-    """Ask saved Apple cards to download again after nearby alerts are switched."""
-    if not supabase or not business.get('id'):
+def _refresh_saved_geofence_passes(business: dict, *, strict=False) -> int:
+    """Refresh only registered passes of this merchant, using bounded pages."""
+    if not supabase or not business.get('id') or not APPLE_PASS_TYPE_IDENTIFIER:
+        if strict:
+            raise RuntimeError('Apple geofence configuration unavailable')
         return 0
-    try:
-        customers = supabase.table('customers').select('public_id').eq('business_id', business.get('id')).limit(5000).execute().data or []
-    except Exception as exc:
-        print(f'GEOFENCE pass refresh lookup error: {exc}')
-        return 0
-    public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
-    _mark_apple_pass_dirty(public_ids)
-    sent = _push_apple_wallet_to_customer_public_ids(public_ids, business=business)
-    log_event('geofence_power', 'info', business_slug=business.get('public_id'), enabled=int(bool((_geofence_load(business) or {}).get('enabled'))), apple_targets=len(public_ids), apple_pushes=sent)
+    sent = total = offset = 0
+    page_size = 200
+    while True:
+        try:
+            customers = (supabase.table('customers').select('public_id')
+                .eq('business_id', business.get('id')).order('id')
+                .range(offset, offset + page_size - 1).execute().data or [])
+            ids = [row.get('public_id') for row in customers if row.get('public_id')]
+            if ids:
+                result = _push_apple_wallet_to_customer_public_ids(ids, business=business,
+                    reason='geofence_refresh', strict=strict)
+                details = getattr(result, 'details', {})
+                if strict and (details.get('retry_unavailable') or details.get('acknowledgement_uncertain')):
+                    raise RuntimeError('Apple refresh handoff uncertain')
+                sent += int(result)
+                total += len(ids)
+        except Exception as exc:
+            log_event('geofence_refresh_incomplete', 'warning', business_slug=business.get('public_id'),
+                processed=total, error_type=type(exc).__name__)
+            if strict:
+                raise
+            break
+        if len(customers) < page_size:
+            break
+        offset += page_size
+    log_event('geofence_power', 'info', business_slug=business.get('public_id'),
+        enabled=int(bool((_geofence_load(business) or {}).get('enabled'))),
+        apple_targets=total, apple_pushes=sent, delivery_status='unconfirmed')
     return sent
 
 
@@ -52300,23 +52329,25 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         raise HTTPException(status_code=404, detail='Business not found')
     if payload.enabled and not business_has_plan_feature(business, 'geofence_notifications'):
         raise HTTPException(status_code=403, detail='Nearby notifications are not included on this plan.')
-    if payload.max_per_week < payload.max_per_day:
+    if payload.enabled and payload.max_per_week < payload.max_per_day:
         raise HTTPException(status_code=400, detail='Weekly cap cannot be lower than the daily cap.')
     if payload.enabled and not payload.pins:
         raise HTTPException(status_code=400, detail='Drop at least one pin before turning nearby notifications on.')
     branches = _geofence_branch_rows(business.get('id'))
     branch_cap = max(1, len(branches))
     pin_cap = min(GEOFENCE_APPLE_LOCATION_CAP, branch_cap)
-    if len(payload.pins) > pin_cap:
+    if payload.enabled and len(payload.pins) > pin_cap:
         raise HTTPException(status_code=400, detail=f'This business can save {pin_cap} location{"s" if pin_cap != 1 else ""}, one per branch. Apple Wallet also caps a pass at {GEOFENCE_APPLE_LOCATION_CAP}.')
     seen = set()
     pins = []
+    allowed_branches = {row.get('public_id') for row in branches if row.get('public_id')}
     for pin in payload.pins:
         branch_id = pin.branch_public_id or ''
-        if branch_id and branch_id in seen:
+        if payload.enabled and ((branch_id and branch_id not in allowed_branches) or (not branch_id and len(allowed_branches) > 1)):
+            raise HTTPException(status_code=400, detail='Choose an active branch belonging to this business.')
+        if payload.enabled and branch_id in seen:
             raise HTTPException(status_code=400, detail='Each branch can have only one nearby location.')
-        if branch_id:
-            seen.add(branch_id)
+        seen.add(branch_id)
         pins.append({
             'branch_public_id': pin.branch_public_id,
             'label': (pin.label or '').strip()[:80],
