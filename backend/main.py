@@ -10473,6 +10473,24 @@ def get_latest_active_announcement_for_customer(business: dict, customer: dict) 
             return _enrich_announcement_target(business, ann)
     return None
 
+def _apply_apple_alert_preferences(pass_dict: dict, program: Optional[dict]) -> dict:
+    """Preserve pass synchronization. An explicit master opt-out suppresses alerts.
+
+    Legacy NULL settings preserve the existing behavior; they are not a reason
+    to block pass updates or to rewrite merchant records. Location relevance
+    is configured separately.
+    """
+    if (program or {}).get('push_enabled') is False:
+        for style in ('storeCard', 'generic', 'coupon', 'eventTicket', 'boardingPass'):
+            section = pass_dict.get(style)
+            if not isinstance(section, dict):
+                continue
+            for group in ('headerFields', 'primaryFields', 'secondaryFields', 'auxiliaryFields', 'backFields'):
+                for field in section.get(group) or []:
+                    field.pop('changeMessage', None)
+    return pass_dict
+
+
 def build_apple_pass_json(customer: dict, business: dict, program: dict, announcement: Optional[dict] = None) -> dict:
     cust_public_id = customer.get('public_id', '')
     cust_name = customer.get('name', 'Member')
@@ -11345,7 +11363,7 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
     geofence_locations = apple_geofence_locations(business, customer)
     if geofence_locations:
         pass_dict['locations'] = geofence_locations
-    return lt_wallet.apply_apple(pass_dict, customer, lt_benefits_wallet_action(customer, business))
+    return _apply_apple_alert_preferences(lt_wallet.apply_apple(pass_dict, customer, lt_benefits_wallet_action(customer, business)), program)
 
 
 def _apple_trial5_validate_pkpass_bytes(pkpass_bytes: bytes) -> dict:
