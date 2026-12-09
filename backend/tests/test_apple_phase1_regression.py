@@ -59,4 +59,70 @@ class PhaseOneTests(unittest.IsolatedAsyncioTestCase):
         unchanged=await f('test-topic','cl-test','test-auth',dirty)
         self.assertEqual(unchanged['status_code'],304)
 
+class ManualNotificationAuthorizationTests(unittest.IsolatedAsyncioTestCase):
+    def session(self, role, staff=None, branch=None, token_business='shop'):
+        claims={'role':role,'business_public_id':token_business,'staff_id':9}
+        business={'id':1,'public_id':'shop'}
+        class Q:
+            def __init__(self, table): self.table=table
+            def select(self,*args): return self
+            def eq(self,*args): return self
+            def maybe_single(self): return self
+            def execute(self): return SimpleNamespace(data=staff if self.table=='staff' else branch)
+        env={'HTTPException':HTTPError,'verify_staff_session_token':lambda _:claims,
+             'safe_get_business':lambda _:business,'validate_owner_auth_version':lambda _:None,
+             'supabase':SimpleNamespace(table=lambda name:Q(name))}
+        env['require_owner_session']=load('require_owner_session',env)
+        env['require_branch_manager_session']=load('require_branch_manager_session',env)
+        return load('require_announcement_session',env)
+
+    def test_owner_can_send_but_cashier_and_unknown_role_cannot(self):
+        self.assertEqual(self.session('owner')('shop','Bearer fixture')[0],'owner')
+        for role in ('cashier','staff','unknown',''):
+            with self.assertRaises(HTTPError) as ctx:
+                self.session(role)('shop','Bearer fixture')
+            self.assertEqual(ctx.exception.status_code,403)
+
+    def test_manager_current_branch_and_role_are_enforced(self):
+        staff={'id':9,'business_id':1,'role':'manager','is_active':True,'branch_id':2}
+        branch={'id':2,'business_id':1,'is_active':True}
+        self.assertEqual(self.session('manager',staff,branch)('shop','Bearer fixture')[3]['id'],2)
+        for changed in ({'role':'cashier'},{'is_active':False},{'branch_id':None},{'business_id':5}):
+            with self.assertRaises(HTTPError):
+                self.session('manager',{**staff,**changed},branch)('shop','Bearer fixture')
+        for changed in ({'business_id':5},{'is_active':False}):
+            with self.assertRaises(HTTPError):
+                self.session('manager',staff,{**branch,**changed})('shop','Bearer fixture')
+
+    def test_foreign_business_and_missing_auth_denied(self):
+        for token in ('', 'Bearer fixture'):
+            with self.assertRaises(HTTPError) as ctx:
+                self.session('owner',token_business='foreign')('shop',token)
+            self.assertEqual(ctx.exception.status_code,401 if not token else 403)
+
+    async def test_cashier_cannot_enter_manual_send_routes(self):
+        for name in ('create_announcement','notify_announcement','update_announcement','delete_announcement'):
+            env={'HTTPException':HTTPError,'Header':lambda **kw:None,'AnnouncementCreate':object,
+                 'AnnouncementUpdate':object,'require_announcement_session':self.session('cashier')}
+            route=load(name,env)
+            args=('shop',object(),'Bearer fixture') if name=='create_announcement' else (
+                ('shop','1',object(),'Bearer fixture') if name=='update_announcement' else ('shop','1','Bearer fixture'))
+            with self.assertRaises(HTTPError) as ctx:
+                await route(*args)
+            self.assertEqual(ctx.exception.status_code,403)
+
+    async def test_manager_cannot_resend_business_or_other_branch_announcement(self):
+        class Q:
+            def select(self,*args):return self
+            def eq(self,*args):return self
+            def maybe_single(self):return self
+            def execute(self):return SimpleNamespace(data=announcement)
+        for announcement in ({'target_scope':'business'},{'target_scope':'branch','branch_id':3}):
+            env={'HTTPException':HTTPError,'Header':lambda **kw:None,
+                 'require_announcement_session':lambda *args:('manager',{'id':1},None,{'id':2}),
+                 'supabase':SimpleNamespace(table=lambda _:Q())}
+            with self.assertRaises(HTTPError) as ctx:
+                await load('notify_announcement',env)('shop','1','Bearer fixture')
+            self.assertEqual(ctx.exception.status_code,403)
+
 if __name__=='__main__': unittest.main()
