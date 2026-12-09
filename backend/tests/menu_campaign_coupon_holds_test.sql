@@ -129,3 +129,31 @@ begin
     if (select status from coupons where id=2)<>'active' or (select status from menu_campaign_coupon_holds where order_public_id='order-b')<>'released' then raise exception 'cancel did not release'; end if;
     if has_table_privilege('anon','public.menu_campaign_coupon_holds','select') or has_function_privilege('authenticated','public.menu_attach_campaign_coupon(integer,text,text,integer,text,jsonb,numeric)','execute') then raise exception 'unsafe grants'; end if;
 end $$;
+
+
+-- Atomic public order + coupon attachment: simulate canonical insert marker
+-- in this disposable fixture only. The production stock trigger is separate.
+alter table public.menu_counter_orders add column order_number text,
+ add column payment_reference text,add column buyer_name text,add column service text,
+ add column table_no text,add column customer_note text,add column pickup_label text,
+ add column created_at timestamptz,add column branch_name text;
+alter table public.menu_counter_orders alter column batch_a_stock_tracked set default true;
+\ir ../menu_campaign_coupon_order.draft.sql
+do $$
+declare payload jsonb; result jsonb;
+begin
+ payload:='{"public_id":"new-order","business_id":1,"order_number":"LT-NEW","payment_reference":"reference","buyer_name":"Member","service":"dine-in","table_no":"2","status":"new","payment_status":"unpaid","payment_method":"cash","total":200,"items":[{"item_id":"coffee","line_id":"line2","quantity":1,"unit_price":200,"line_total":200}],"branch_public_id":"branch","branch_name":"Branch","member_customer_public_id":"member"}';
+ begin
+   perform public.menu_place_campaign_coupon_order(1,10,payload,'coupon-b',139);
+   raise exception 'Stale quote accepted';
+ exception when check_violation then null; end;
+ if exists(select 1 from public.menu_counter_orders where public_id='new-order') or exists(select 1 from public.menu_campaign_coupon_holds where order_public_id='new-order') then
+   raise exception 'Failed quote left an order or hold'; end if;
+ result:=public.menu_place_campaign_coupon_order(1,10,payload,'coupon-b',140);
+ if (result->>'total')::numeric<>140 then raise exception 'incorrect public order net';end if;
+ result:=public.menu_place_campaign_coupon_order(1,10,payload||'{"public_id":"retry-id"}'::jsonb,'coupon-b',140);
+ if result->>'public_id'<>'new-order' or (select count(*) from public.menu_campaign_coupon_holds where order_public_id='new-order')<>1 then raise exception 'retry created duplicate order'; end if;
+ perform public.menu_finalize_campaign_coupon(1,'branch','new-order','cancelled');
+ if (select status from public.menu_campaign_coupon_holds where order_public_id='new-order')<>'released' then raise exception 'release failed';end if;
+ if has_function_privilege('anon','public.menu_place_campaign_coupon_order(integer,integer,jsonb,text,numeric)','execute') then raise exception 'unsafe grants';end if;
+end $$;
