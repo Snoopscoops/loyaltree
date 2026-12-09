@@ -18,3 +18,12 @@ Staged on consolidated PR #81. No deployment, migration, provider broadcast or c
 - Sources: https://developer.apple.com/documentation/walletpasses/pass and https://developer.apple.com/documentation/WalletPasses/showing-a-pass-on-the-lock-screen
 
 Production approval remains separate.
+
+## Follow-up repair and verification
+- Confirmed GitHub Actions 48346427154 and 48351181868 successful, including compilation and scoped refresh in 200/200/1 pages.
+- CI 48351670027 passed with actual pass-builder relevance block, malformed legacy frequency fields, and merchant-scoped customer preview tests. Intermediate commit 0dd0fb0 had a failed Apple run; the subsequent test-fixture update and full rerun passed.
+- Website diagnostics now visible under Automations: read-only settings and configuration check via a separate GET /geofence/preview endpoint (legacy backend cannot accidentally turn this into a POST broadcast). No send or write buttons added. Radius and repeat-frequency limits explicitly explained.
+- Optional customer_public_id preview is scoped to the authenticated business; foreign customer returns 404, database failure 503. This is not a real test notification. Google class check remains read-only.
+- Added cache invalidation regression on radius, pin, and enable changes. Final CI for commit 174c84927395b3dc775fb871d84f0fc59e778992 must be verified before release.
+- Open gates: signed live pass retrieval and physical iPhone entry/exit/re-entry; no simulator can verify actual Wallet lock-screen presentation. Cross-highlight and plan/branch-change propagation, legacy branchless settings review, and refresh failures/retry/durability require separate review before deployment. Native UI wording will be included in the approved app phase, without a new build now.
+- No database migration, provider pushes, production deployment, or mobile builds. Keep Phase 2 partially verified until the remaining gates are evidenced; proceed to independent Phase 3 analysis without marking Phase 2 complete.
