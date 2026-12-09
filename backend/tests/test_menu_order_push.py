@@ -201,10 +201,16 @@ class RecipientsTest(unittest.TestCase):
     def test_order_without_branch_rings_owner_and_all_branch_managers(self):
         self.assertEqual(self.tokens(''), ['t-ben', 't-owner'])
 
-    def test_staff_lookup_failure_falls_back_to_saved_scope(self):
+    def test_staff_lookup_failure_keeps_only_owner_and_logs_reason(self):
         db = DB(self.rows, broken={'staff'})
-        got = sorted(d['token'] for d in recipients(db, 1, 'bgc'))
-        self.assertEqual(got, ['t-ana', 't-ben', 't-gone', 't-moved', 't-owner'])
+        events=[]
+        got = sorted(d['token'] for d in recipients(db, 1, 'bgc', event_logger=lambda *a,**k:events.append((a,k))))
+        self.assertEqual(got, ['t-owner'])
+        self.assertEqual(events[-1][1]['outcome'],'staff_scope_unavailable')
+
+    def test_revoked_role_does_not_receive_order_push(self):
+        self.rows['staff'][0]['role']='disabled_role'
+        self.assertNotIn('t-ana',self.tokens('bgc'))
 
 
 class PusherTest(unittest.TestCase):
