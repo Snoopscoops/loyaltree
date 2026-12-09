@@ -10456,7 +10456,8 @@ def get_latest_active_announcement_for_customer(business: dict, customer: dict) 
             .execute().data or []
         )
     except Exception:
-        return get_latest_active_announcement(business.get('id'))
+        # Never fall back to an unscoped announcement on an audience lookup failure.
+        raise HTTPException(status_code=503, detail='Announcement lookup temporarily unavailable', headers={'Retry-After': '15'})
 
     for ann in rows:
         if ann.get('program_id') is not None and customer.get('program_id') != ann.get('program_id'):
@@ -12424,6 +12425,7 @@ def _apple_pkpass_fingerprint(customer: dict, business: dict, program: dict, ann
             "secondary_color": business.get("secondary_color"),
             "order_ahead_enabled": business.get("order_ahead_enabled"),
             "order_ahead_button_label": business.get("order_ahead_button_label"),
+            "geofence_config": business.get("geofence_config"),
         },
         "program": {
             "updated_at": (program or {}).get("updated_at"),
@@ -40901,7 +40903,7 @@ async def apple_list_updated_serials(device_library_identifier: str, pass_type_i
             .execute()
         ).data or []
     except Exception:
-        rows = []
+        raise HTTPException(status_code=503, detail='Wallet registration lookup temporarily unavailable', headers={'Retry-After': '15'})
     serials = [r['serial_number'] for r in rows]
     if not serials:
         return Response(status_code=204)
@@ -41116,16 +41118,10 @@ async def apple_get_updated_pass(pass_type_identifier: str, serial_number: str, 
         customer_ts = _parse_ts(customer.get('updated_at'))
         ann_ts_raw = (announcement or {}).get('updated_at') or (announcement or {}).get('created_at')
         ann_ts = _parse_ts(ann_ts_raw)
-        candidates = [t for t in (contract_ts, customer_ts, ann_ts) if t]
-        if not candidates:
-            last_modified = datetime.utcnow().isoformat()
-            last_modified_ts = None
-        elif ann_ts and ann_ts == max(candidates):
-            last_modified, last_modified_ts = ann_ts_raw, ann_ts
-        elif contract_ts and contract_ts == max(candidates):
-            last_modified, last_modified_ts = (contract or {}).get('updated_at'), contract_ts
-        else:
-            last_modified, last_modified_ts = customer.get('updated_at'), customer_ts
+        dirty_ts = _apple_pass_dirty_at(serial_number)
+        candidates = [t for t in (contract_ts, customer_ts, ann_ts, dirty_ts) if t]
+        last_modified_ts = max(candidates) if candidates else datetime.utcnow()
+        last_modified = last_modified_ts.isoformat()
 
         since_ts = _parse_ts(if_modified_since)
         if (last_modified_ts and since_ts and
