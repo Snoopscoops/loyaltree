@@ -18,7 +18,7 @@ from shared_http import shared_http
 from runtime_profiling import profiler
 
 request_context = contextvars.ContextVar('monitor_request', default=None)
-PERSISTED = {'error', 'push', 'wallet_sync', 'hourly_summary', 'apple_push_summary', 'google_push_summary', 'wallet_refresh_summary', 'notification_worker_delivery', 'notification_worker_tick', 'notification_worker_preflight', 'geofence_rearm', 'geofence_schedule_tick', 'geofence_refresh_incomplete', 'geofence_power'}
+PERSISTED = {'error', 'push', 'wallet_sync', 'hourly_summary', 'apple_push_summary', 'google_push_summary', 'wallet_refresh_summary', 'notification_worker_delivery', 'notification_worker_tick', 'notification_worker_preflight', 'geofence_rearm', 'geofence_schedule_tick', 'geofence_refresh_incomplete', 'geofence_power', 'staff_notice', 'notification_authorization', 'notification_attempt', 'order_notification_summary', 'device_registration'}
 SENSITIVE = re.compile(r'email|phone|token|secret|password|authorization|cookie', re.I)
 
 

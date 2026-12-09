@@ -1733,23 +1733,42 @@ def require_announcement_session(public_id: str, authorization: str):
     their *current* assigned branch; every manager announcement endpoint then
     enforces that branch as the maximum audience scope.
     """
+    def audit(outcome, reason, role=None, branch=None):
+        log_event('notification_authorization', 'info' if outcome == 'allowed' else 'warning',
+                  business_slug=public_id, outcome=outcome, reason=reason,
+                  actor_role=role, branch_id=(branch or {}).get('id'))
+
     if not authorization or not authorization.startswith('Bearer '):
+        audit('denied', 'missing_session')
         raise HTTPException(status_code=401, detail='Authentication required')
     claims = verify_staff_session_token(authorization.split(' ', 1)[1])
     if not claims:
+        audit('denied', 'invalid_session')
         raise HTTPException(status_code=401, detail='Session expired - please log in again')
     if claims.get('business_public_id') != public_id:
+        audit('denied', 'business_mismatch')
         raise HTTPException(status_code=403, detail='Session does not match this business')
     role = str(claims.get('role') or '').lower()
     if role == 'owner':
-        require_owner_session(public_id, authorization)
+        try:
+            require_owner_session(public_id, authorization)
+        except HTTPException:
+            audit('denied', 'owner_session_rejected', 'owner')
+            raise
         business = safe_get_business(public_id)
         if not business:
             raise HTTPException(status_code=404, detail='Business not found')
+        audit('allowed', 'owner', role)
         return role, business, None, None
     if role == 'manager':
-        _, business, manager, branch = require_branch_manager_session(public_id, authorization)
+        try:
+            _, business, manager, branch = require_branch_manager_session(public_id, authorization)
+        except HTTPException:
+            audit('denied', 'manager_session_or_branch_rejected', 'manager')
+            raise
+        audit('allowed', 'manager', role, branch)
         return role, business, manager, branch
+    audit('denied', 'role_not_allowed', 'cashier' if role == 'cashier' else 'other')
     raise HTTPException(status_code=403, detail='Owner or manager access required')
 
 
@@ -12426,7 +12445,7 @@ def _apple_pkpass_fingerprint(customer: dict, business: dict, program: dict, ann
             "order_ahead_enabled": business.get("order_ahead_enabled"),
             "order_ahead_button_label": business.get("order_ahead_button_label"),
             "geofence_configuration": business.get("geofence_config"),
-            "geofence_effective": _geofence_public(_geofence_load(business)).get("effective_enabled"),
+            "geofence_effective": _geofence_public(business.get("geofence_config") or {}).get("effective_enabled"),
         },
         "program": {
             "updated_at": (program or {}).get("updated_at"),
@@ -14702,7 +14721,7 @@ async def stop_monitoring():
     if task:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    for name in ('memory_task', 'wallet_worker', 'wallet_burst_sampler', 'apple_release_task', 'storehub_void_worker', 'storehub_offline_worker', 'redemption_code_worker', 'lt_benefits_worker', 'platform_notification_task'):
+    for name in ('memory_task', 'wallet_worker', 'wallet_burst_sampler', 'apple_release_task', 'storehub_void_worker', 'storehub_offline_worker', 'redemption_code_worker', 'lt_benefits_worker', 'platform_notification_task', 'geofence_rearm_worker', 'geofence_schedule_worker'):
         worker = getattr(app.state, name, None)
         if worker:
             worker.cancel()
@@ -28269,6 +28288,7 @@ async def create_announcement(
 
     # Posting is immediate: every newly created announcement is active and the
     # Wallet notification is attempted right away. Editing later remains silent.
+    log_event('notification_attempt', business_slug=public_id, announcement_id=created.get('id'), actor_role=actor_role, action='create', stage='start', branch_id=created.get('branch_id'))
     begin_apple_delivery()
     try:
         result = await asyncio.to_thread(_send_announcement_notification, business, created, False)
@@ -28432,6 +28452,7 @@ async def notify_announcement(
         f"announcement={announcement_id} business={public_id} actor={actor_role} "
         f"scope={ann.get('target_scope') or 'business'} program={ann.get('program_public_id') or 'all'}"
     )
+    log_event('notification_attempt', business_slug=public_id, announcement_id=ann.get('id'), actor_role=actor_role, action='notify', stage='start', branch_id=ann.get('branch_id'))
     begin_apple_delivery()
     try:
         result = await asyncio.to_thread(_send_announcement_notification, business, ann, True)
@@ -42481,7 +42502,10 @@ async def _geofence_rearm_loop():
 
 
 async def _scheduled_geofence_loop():
-    from geofence_schedule import ScheduleWorker
+    try:
+        from .geofence_schedule import ScheduleWorker
+    except ImportError:
+        from geofence_schedule import ScheduleWorker
     worker=ScheduleWorker(lambda:supabase, safe_get_business_by_id, business_has_plan_feature,
         sync_google_geofence_locations, verify_google_geofence_locations, enqueue_wallet_sync, log_event)
     await asyncio.sleep(20)
@@ -52078,7 +52102,10 @@ class GeofenceConfigUpdate(BaseModel):
 
 def _geofence_public(config, branches=None) -> dict:
     raw = config if isinstance(config, dict) else {}
-    from geofence_schedule import schedule_public
+    try:
+        from .geofence_schedule import schedule_public
+    except ImportError:
+        from geofence_schedule import schedule_public
     pins = []
     for pin in raw.get('pins') or []:
         if not isinstance(pin, dict):
@@ -52366,7 +52393,10 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         'pins': pins,
         'updated_at': datetime.utcnow().isoformat(),
     }
-    from geofence_schedule import merge_schedule
+    try:
+        from .geofence_schedule import merge_schedule
+    except ImportError:
+        from geofence_schedule import merge_schedule
     old_config = _geofence_load(business)
     try:
         config.update(merge_schedule(old_config, getattr(payload,'schedule_enabled',None),
@@ -52623,6 +52653,12 @@ except ImportError:
     from menu_order_access import register_menu_order_access_routes
 register_menu_order_access_routes(app, operator=_menu_order_operator)
 try:
+    from .staff_notifications import register_staff_notification_routes
+except ImportError:
+    from staff_notifications import register_staff_notification_routes
+register_staff_notification_routes(app, db=supabase, operator=_menu_order_operator,
+    enabled=lambda: os.getenv('LT_STAFF_NOTICES_ENABLED') == 'true', event_logger=log_event)
+try:
     from .menu_staff_intelligence import register_menu_staff_intelligence
 except ImportError:
     from menu_staff_intelligence import register_menu_staff_intelligence
@@ -52634,7 +52670,7 @@ except ImportError:
     from menu_order_push import register_menu_order_push_routes
 # New-order push (FCM). Off until FIREBASE_SERVICE_ACCOUNT_JSON is set on Render.
 _menu_order_push = register_menu_order_push_routes(app, db=supabase, operator=_menu_order_operator,
-    get_business=safe_get_business)
+    get_business=safe_get_business, event_logger=log_event)
 def _verify_menu_void_credential(request, business, scope, credential):
     """Fresh credential check scoped to the authenticated actor, never persisted in an audit row."""
     role = scope.get('role')

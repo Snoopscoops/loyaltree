@@ -15,11 +15,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Syntax verification
-        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py backend/platform_team_runtime.py backend/platform_team_delivery.py backend/platform_team_bootstrap.py backend/platform_entry.py backend/support_team_policy.py backend/weekly_recap.py backend/support_repository.py backend/support_routes.py backend/weekly_recap_routes.py backend/weekly_recap_publisher.py backend/platform_notifications.py backend/platform_notification_worker.py backend/platform_notification_routes.py backend/platform_feature_controls.py backend/platform_feature_repository.py backend/platform_module_runtime.py backend/weekly_recap_source.py backend/weekly_recap_scheduler.py backend/weekly_recap_runtime.py backend/platform_notification_runtime.py backend/platform_merchant_push.py backend/platform_notification_access.py backend/platform_notification_source.py backend/platform_admin_monitoring.py backend/geofence_schedule.py backend/main.py backend/monitoring.py
+        run: python3 -m py_compile backend/support_intake.py backend/platform_team_permissions.py backend/platform_team_invites.py backend/platform_team_routes.py backend/platform_team_auth.py backend/platform_team_repository.py backend/platform_team_supabase_identity.py backend/platform_team_session_lookup.py backend/platform_team_runtime.py backend/platform_team_delivery.py backend/platform_team_bootstrap.py backend/platform_entry.py backend/support_team_policy.py backend/weekly_recap.py backend/support_repository.py backend/support_routes.py backend/weekly_recap_routes.py backend/weekly_recap_publisher.py backend/platform_notifications.py backend/platform_notification_worker.py backend/platform_notification_routes.py backend/platform_feature_controls.py backend/platform_feature_repository.py backend/platform_module_runtime.py backend/weekly_recap_source.py backend/weekly_recap_scheduler.py backend/weekly_recap_runtime.py backend/platform_notification_runtime.py backend/platform_merchant_push.py backend/platform_notification_access.py backend/platform_notification_source.py backend/platform_admin_monitoring.py backend/geofence_schedule.py backend/staff_notifications.py backend/menu_order_push.py backend/main.py backend/monitoring.py
       - name: Install pytest
         run: python3 -m pip install pytest==8.3.5 fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2 PyJWT==2.15.1
       - name: Run isolated support and permission tests
-        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py backend/tests/test_platform_team_routes.py backend/tests/test_platform_team_auth.py backend/tests/test_platform_team_supabase_identity.py backend/tests/test_support_recap.py backend/tests/test_weekly_recap_publisher.py backend/tests/test_platform_feature_controls.py backend/tests/test_weekly_recap_source.py backend/tests/test_weekly_recap_scheduler.py backend/tests/test_platform_worker_runtime.py backend/tests/test_platform_team_activation_pause.py backend/tests/test_platform_admin_monitoring.py backend/tests/test_geofence_schedule.py
+        run: python3 -m pytest -q backend/tests/test_support_intake.py backend/tests/test_platform_team_permissions.py backend/tests/test_platform_team_invites.py backend/tests/test_platform_team_routes.py backend/tests/test_platform_team_auth.py backend/tests/test_platform_team_supabase_identity.py backend/tests/test_support_recap.py backend/tests/test_weekly_recap_publisher.py backend/tests/test_platform_feature_controls.py backend/tests/test_weekly_recap_source.py backend/tests/test_weekly_recap_scheduler.py backend/tests/test_platform_worker_runtime.py backend/tests/test_platform_team_activation_pause.py backend/tests/test_platform_admin_monitoring.py backend/tests/test_geofence_schedule.py backend/tests/test_staff_notifications.py
   postgres-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -58,6 +58,13 @@ jobs:
           psql "$LT_DISPOSABLE_SUPPORT_DSN" -v ON_ERROR_STOP=1 -f backend/platform_notification_source_grants.draft.sql
           psql "$LT_DISPOSABLE_SUPPORT_DSN" -v ON_ERROR_STOP=1 -c 'CREATE ROLE lt_notification_source_runtime LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT lt_notification_source_read TO lt_notification_source_runtime;'
           python3 -m pytest -q backend/tests/test_notification_source_postgres.py
+      - name: Staff notice SQL tenant and role checks
+        run: |
+          set -euo pipefail
+          export PGHOST="$RUNNER_TEMP/support-pg-socket" PGPORT=55433
+          createdb staff_notice_test
+          psql -d staff_notice_test -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.businesses(id integer PRIMARY KEY);'
+          psql -d staff_notice_test -v ON_ERROR_STOP=1 -f backend/tests/staff_notifications_test.sql
       - name: Stop disposable database
         if: always()
         run: |
