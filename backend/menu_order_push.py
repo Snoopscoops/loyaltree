@@ -31,6 +31,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 
 from fastapi import Header, HTTPException, Request
@@ -264,7 +265,7 @@ def recipients(db, business_id, branch_public_id):
     return picked
 
 
-def make_order_pusher(*, db, environ=None, sender_factory=None):
+def make_order_pusher(*, db, environ=None, sender_factory=None, event_logger=None):
     """Returns push(business, order). Safe to call from a FastAPI background task."""
     state = {'sender': None, 'key': None}
     lock = threading.Lock()
@@ -284,48 +285,79 @@ def make_order_pusher(*, db, environ=None, sender_factory=None):
             return state['sender']
 
     def push(business, order):
+        operation_id = uuid.uuid4().hex
+        started = time.monotonic()
+        context = dict(operation_id=operation_id, business_slug=(business or {}).get('public_id'),
+                       order_id=(order or {}).get('public_id'), branch_id=(order or {}).get('branch_public_id'))
+        def audit(outcome, **fields):
+            if event_logger:
+                try:
+                    event_logger('order_notification_summary', 'warning' if outcome in ('partial','failed','skipped') else 'info',
+                                 **context, outcome=outcome, elapsed_ms=round((time.monotonic()-started)*1000),
+                                 delivery_status='unconfirmed', **fields)
+                except Exception:
+                    pass  # Logging must never interrupt order creation.
         try:
             fcm = sender()
             if fcm is None or not business or not order:
+                audit('skipped', reason='provider_unavailable' if fcm is None else 'missing_context')
                 return {'sent': 0, 'removed': 0, 'skipped': True}
             devices = recipients(db, business.get('id'), order.get('branch_public_id'))
             if not devices:
+                audit('no_recipients', targets=0)
                 return {'sent': 0, 'removed': 0, 'skipped': False}
             data = order_message(business, order)
             sent, dead = 0, []
+            attempted = failed = muted_count = missing = cleanup_failed = 0
+            platforms = {'android':0,'ios':0}
+            errors = {}
             for device in devices:
                 token = device.get('token')
                 if not token:
+                    missing += 1
                     continue
                 platform = str(device.get('platform') or 'android').lower()
                 if platform == 'ios':
                     if device.get('alerts_on') is False:
+                        muted_count += 1
                         continue
                     muted = device.get('muted_branches') or []
                     if isinstance(muted, list) and str(order.get('branch_public_id') or '') in muted:
+                        muted_count += 1
                         continue
+                attempted += 1
+                platforms['ios' if platform == 'ios' else 'android'] += 1
                 try:
                     if platform == 'ios':
                         result = fcm.send(token, data, platform='ios')
                     else:
                         result = fcm.send(token, data)
                 except Exception as e:
-                    _log(f'send failed: {e}')
+                    kind = type(e).__name__
+                    errors[kind] = errors.get(kind,0) + 1
                     result = 'error'
                 if result == 'ok':
                     sent += 1
                 elif result == 'unregistered':
                     dead.append(token)
+                else:
+                    failed += 1
             for token in dead:
                 try:
-                    db.table(TABLE).delete().eq('token', token).execute()
+                    db.table(TABLE).delete().eq('token', token).eq('business_id',business.get('id')).execute()
                 except Exception as e:
-                    _log(f'could not remove dead token: {e}')
-            return {'sent': sent, 'removed': len(dead), 'skipped': False}
+                    cleanup_failed += 1
+                    kind = type(e).__name__
+                    errors[kind] = errors.get(kind,0) + 1
+            audit('partial' if sent and (failed or dead or missing) else 'failed' if failed or dead or missing else 'accepted' if sent else 'no_attempts',
+                  targets=len(devices), attempted=attempted, provider_accepted=sent, failed=failed,
+                  unregistered=len(dead), removed=len(dead)-cleanup_failed, cleanup_failed=cleanup_failed,
+                  muted=muted_count, missing_device=missing, platforms=platforms, error_types=errors)
+            return {'sent': sent, 'removed': len(dead)-cleanup_failed, 'skipped': False}
         except Exception as e:
             # Never let a push problem surface anywhere near order creation.
-            _log(f'push skipped: {e}')
-            return {'sent': 0, 'removed': 0, 'skipped': True, 'error': str(e)}
+            audit('failed', error_type=type(e).__name__)
+            return {'sent': 0, 'removed': 0, 'skipped': True, 'error': type(e).__name__}
 
     return push
 
@@ -337,7 +369,7 @@ def _clean_token(value):
     return token
 
 
-def register_menu_order_push_routes(app, *, db, operator, get_business, environ=None, sender_factory=None):
+def register_menu_order_push_routes(app, *, db, operator, get_business, environ=None, sender_factory=None, event_logger=None):
     """Device token routes for the LoyaltyTree app. Returns the order pusher."""
 
     @app.post('/api/v1/business/{public_id}/app-devices')
@@ -393,4 +425,4 @@ def register_menu_order_push_routes(app, *, db, operator, get_business, environ=
             _log(f'device remove failed: {e}')
         return {'success': True}
 
-    return make_order_pusher(db=db, environ=environ, sender_factory=sender_factory)
+    return make_order_pusher(db=db, environ=environ, sender_factory=sender_factory, event_logger=event_logger)
