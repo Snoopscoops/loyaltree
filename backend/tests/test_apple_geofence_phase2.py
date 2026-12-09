@@ -17,7 +17,7 @@ class HTTPError(Exception):
     def __init__(self,status_code,detail):self.status_code=status_code;super().__init__(detail)
 def base():
     return dict(GEOFENCE_MIN_RADIUS_METERS=100,GEOFENCE_MAX_RADIUS_METERS=150,GEOFENCE_APPLE_LOCATION_CAP=10,
-                GEOFENCE_DEFAULT_MESSAGE='Nearby',HTTPException=HTTPError,Header=lambda **kw:None,datetime=datetime)
+                GEOFENCE_DEFAULT_MESSAGE='Nearby',HTTPException=HTTPError,Header=lambda **kw:None,datetime=datetime,Optional=Optional)
 class GeofenceTests(unittest.TestCase):
     def test_location_schema_and_invalid_coordinates(self):
         env=load(['_geofence_public','_apple_nearby_text','_apple_location'],base())
@@ -56,6 +56,52 @@ class GeofenceTests(unittest.TestCase):
         self.assertEqual(result['test_mode'],'dry_run')
         self.assertEqual(result['apple_pushes_sent'],0)
         self.assertFalse(result['google_class_notified'])
+    def test_invalid_legacy_frequency_values_do_not_break_pass(self):
+        env=load(['_geofence_public'],base())
+        cfg=env['_geofence_public']({'max_per_day':'invalid','max_per_week':float('inf')})
+        self.assertEqual((cfg['max_per_day'],cfg['max_per_week']),(1,3))
+
+    def test_targeted_dry_run_is_merchant_scoped_and_never_pushes(self):
+        business={'id':7}
+        customer={'public_id':'fixture','business_id':7}
+        cfg={'enabled':True,'pins':[{'latitude':14.5,'longitude':121}]}
+        calls=[]
+        class Q:
+            def select(self,*args): return self
+            def eq(self,key,value): calls.append((key,value)); return self
+            def limit(self,*args): return self
+            def execute(self):
+                return SimpleNamespace(data=[customer] if calls[-1]==('public_id','fixture') else [])
+        env=load(['_geofence_public','test_geofence_notification'],{
+            **base(),'Optional':Optional,'require_owner_session':lambda *a:None,
+            'safe_get_business':lambda _:business,'business_has_plan_feature':lambda *a:True,
+            '_geofence_load':lambda _:cfg,'supabase':SimpleNamespace(table=lambda _:Q()),
+            'apple_geofence_locations':lambda b,c:[{'latitude':14.5,'longitude':121,'relevantText':'Nearby'}] if c is customer else self.fail('wrong customer'),
+            'verify_google_geofence_locations':lambda _:[],'google_merchant_locations':lambda _:[],
+        })
+        f=env['test_geofence_notification']
+        result=f('shop','test','fixture')
+        self.assertEqual(calls,[('business_id',7),('public_id','fixture')])
+        self.assertEqual(result['members_checked'],1)
+        self.assertEqual(result['apple_pushes_sent'],0)
+        self.assertFalse(result['google_class_notified'])
+        self.assertNotIn('customer_public_id',result)
+        with self.assertRaises(HTTPError) as ctx: f('shop','test','foreign')
+        self.assertEqual(ctx.exception.status_code,404)
+
+    def test_actual_pass_builder_relevance_block_removes_locations_when_disabled(self):
+        builder=node('build_apple_pass_json')
+        assignment=next(n for n in builder.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='geofence_locations' for t in n.targets))
+        index=builder.body.index(assignment)
+        block=builder.body[index+1]
+        code=compile(ast.Module(body=[assignment,block],type_ignores=[]),'<relevance>','exec')
+        locations=[{'latitude':14.5,'longitude':121.0,'relevantText':'Nearby'}]
+        for enabled in (True,False):
+            env={'business':{},'customer':{},'pass_dict':{},'apple_geofence_locations':lambda *a:locations if enabled else [],
+                 '_geofence_public':lambda _: {'radius_meters':125},'_geofence_load':lambda _: {}}
+            exec(code,env)
+            self.assertEqual(env['pass_dict'],{'locations':locations,'maxDistance':125} if enabled else {})
+
     def test_refresh_paginates_and_scopes_customers(self):
         calls, pushes, logs = [], [], []
         class Q:
