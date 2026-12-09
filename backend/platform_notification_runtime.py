@@ -51,12 +51,21 @@ async def web_worker_loop(config,*,log,run_once=run,sleep=asyncio.sleep,paused=l
     """
     if not web_worker_enabled(config):
         return
+    preflight_pending=config.get('LT_NOTIFICATION_PREFLIGHT_ENABLED')=='true'
     while True:
         started=time.monotonic()
         try:
             if paused():
                 log("notification_worker_tick","info",outcome="memory_pressure_skip")
             else:
+                if preflight_pending:
+                    preflight_pending=False
+                    try:
+                        from .platform_notification_preflight import run_preflight
+                        diagnostic=await asyncio.to_thread(run_preflight,config)
+                        log("notification_worker_preflight","info",**diagnostic)
+                    except Exception as exc:
+                        log("notification_worker_preflight","warning",outcome="failed",error_type=type(exc).__name__)
                 result=await asyncio.to_thread(run_once,config,limit=3,log=log)
                 log("notification_worker_tick","info",outcome=result.get("status","unknown"),
                     elapsed_ms=round((time.monotonic()-started)*1000),
