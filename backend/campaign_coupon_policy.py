@@ -120,3 +120,44 @@ def campaign_discount(issue, gross_amount, *, scoped_amount=None):
     if discount <= 0:
         raise ValueError("No discount")
     return {"gross": gross, "discount": discount, "total": gross - discount}
+
+
+def menu_campaign_coupons(db, business_id, customer_id, *, now=None):
+    """Read-only list for the authenticated card's own issued coupons.
+
+    Never expose another merchant's coupon or make a coupon selectable
+    before the transactional checkout reservation is installed.
+    """
+    instant = now or datetime.now(timezone.utc)
+    oldest = (instant.astimezone(MANILA).date() - timedelta(days=1)).isoformat()
+    issues = (db.table("campaign_coupon_issues").select("*")
+              .eq("business_id", business_id).eq("customer_id", customer_id)
+              .eq("status", "issued").gte("expires_at", oldest)
+              .order("issued_at").limit(100).execute().data or [])
+    ids = list(dict.fromkeys(str(i["coupon_public_id"]) for i in issues if i.get("coupon_public_id")))
+    if not ids:
+        return []
+    coupons = (db.table("coupons").select("public_id,reward_text,status")
+               .eq("business_id", business_id).eq("customer_id", customer_id)
+               .eq("status", "active").in_("public_id", ids).execute().data or [])
+    by_id = {str(c["public_id"]): c for c in coupons}
+    result = []
+    for issue in issues:
+        key = str(issue.get("coupon_public_id") or "")
+        coupon = by_id.get(key)
+        if not coupon:
+            continue
+        window = issue.get("redemption_window")
+        state = campaign_window(issue.get("starts_at"), issue.get("expires_at"), window, now=instant)
+        if state in ("invalid", "expired"):
+            continue
+        spec = normalize_window(window)
+        details = [f"Valid {issue['starts_at']} to {issue['expires_at']}"]
+        if spec["mode"] != "all_day":
+            details.append(f"{spec['start_time']}–{spec['end_time']} PHT")
+        if state != "available":
+            details.append("Not yet available" if state == "upcoming" else "Outside promo hours")
+        result.append({"kind": "coupon", "id": key, "name": str(coupon.get("reward_text") or "Campaign coupon")[:140],
+                       "detail": " · ".join(details), "available": state == "available",
+                       "selectable": False, "campaign_coupon": True, "availability": state})
+    return result
