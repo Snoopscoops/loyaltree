@@ -19120,8 +19120,14 @@ async def public_place_menu_order(public_id: str, request: Request, background_t
     member_customer_public_id = _menu_order_member(payload.get('card_token'), business.get('public_id'), _menu_card_read_token)
     # Only an existing, verified card can select a real reward. No client-supplied
     # price, points cost, or prize name is ever trusted.
+    try:
+        from . import campaign_menu_checkout as campaign_checkout
+    except ImportError:
+        import campaign_menu_checkout as campaign_checkout
+    campaign_selection = payload.get('reward_selection') if campaign_checkout.is_coupon(payload.get('reward_selection')) else None
     selected_checkout_reward = None
     selected_customer = None
+    campaign_quote = None
     if payload.get('reward_selection') is not None:
         selected_customer = safe_get_customer(member_customer_public_id) if member_customer_public_id else None
         if selected_customer and str(selected_customer.get('business_id')) == str(business.get('id')):
@@ -19129,16 +19135,20 @@ async def public_place_menu_order(public_id: str, request: Request, background_t
             selected_available = get_current_card_redeemables(business, selected_customer, selected_program)
         else:
             selected_program, selected_available = {}, []
-        selected_checkout_reward = _menu_reward_select(
-            payload.get('reward_selection'), selected_available, selected_customer,
-            selected_program, payment_method=payment_method, valid_member=member_customer_public_id)
+        if campaign_selection:
+            if not campaign_checkout.enabled() or not selected_customer or str(selected_customer.get('business_id')) != str(business.get('id')):
+                raise HTTPException(409, 'Connect your loyalty card to use an eligible campaign coupon.')
+        else:
+            selected_checkout_reward = _menu_reward_select(
+                payload.get('reward_selection'), selected_available, selected_customer,
+                selected_program, payment_method=payment_method, valid_member=member_customer_public_id)
     items = payload.get('items') if isinstance(payload.get('items'), list) else []
     if not items:
         raise HTTPException(status_code=400, detail='Your cart is empty')
     now_iso = datetime.now(timezone.utc).isoformat()
     order_number = str(payload.get('order_number') or '').strip()[:40] or f"LT-{uuid.uuid4().hex[:8].upper()}"
     clean_items, total = _menu_price_counter_items(business, branch_public_id, items)
-    if selected_checkout_reward:
+    if selected_checkout_reward or campaign_selection:
         if not math.isfinite(total) or total <= 0:
             raise HTTPException(status_code=400, detail='A qualifying purchase is required to redeem checkout rewards.')
         if len(clean_items) >= 40:
@@ -19146,9 +19156,14 @@ async def public_place_menu_order(public_id: str, request: Request, background_t
         # Stable purchased line identifiers make retries safe for the existing reward reservation RPC.
         for _v6_index, _v6_line in enumerate(clean_items):
             _v6_line['line_id'] = uuid.uuid5(uuid.NAMESPACE_URL, f"lt-reward:{business.get('id')}:{order_number}:{_v6_index}").hex
-        clean_items, total = _price_public_reward_v6(supabase, business, selected_customer, selected_program,
-            selected_checkout_reward, clean_items, total, _oa_menu_snapshot(business), branch_public_id,
-            payload.get('reward_quote_token'))
+        if campaign_selection:
+            campaign_quote = campaign_checkout.quote(supabase, business, selected_customer, campaign_selection,
+                branch_public_id, clean_items, total)
+            campaign_checkout.require_quote(campaign_quote, payload.get('reward_quote_token'))
+        else:
+            clean_items, total = _price_public_reward_v6(supabase, business, selected_customer, selected_program,
+                selected_checkout_reward, clean_items, total, _oa_menu_snapshot(business), branch_public_id,
+                payload.get('reward_quote_token'))
     note = str(payload.get('customer_note') or '').strip()[:500]
     row = {
         'public_id': uuid.uuid4().hex,
@@ -19175,7 +19190,9 @@ async def public_place_menu_order(public_id: str, request: Request, background_t
                    checkout_reward_id=selected_checkout_reward['id'],
                    checkout_reward_name=selected_checkout_reward['name'])
     try:
-        if selected_checkout_reward:
+        if campaign_selection:
+            saved = campaign_checkout.place(supabase, business, selected_customer, row, campaign_selection, campaign_quote)
+        elif selected_checkout_reward:
             # SQL RPC inserts the order + reserves its selected reward in one
             # transaction. Never fall back to an unprotected order insert.
             saved = _menu_reward_reserve(supabase, row, business_id=business.get('id'),
@@ -19188,7 +19205,7 @@ async def public_place_menu_order(public_id: str, request: Request, background_t
         # A stock conflict is customer-correctable, not an infrastructure 503.
         if any(reason in str(e).lower() for reason in ('not enough servings','missing item id','menu item has changed','invalid serving quantity')):
             raise HTTPException(status_code=409, detail='An item is sold out or needs a fresh menu. Refresh and review your cart.') from e
-        if selected_checkout_reward:
+        if selected_checkout_reward or campaign_selection:
             raise HTTPException(status_code=409, detail='Reward reservation failed. Refresh checkout or remove the reward and try again.') from e
         raise HTTPException(status_code=503, detail=f'Menu orders are not ready yet: {friendly_db_error(e)}')
     # owner-v6 menu_order_push: ring the owner / branch phones after the response (never blocks the order).
