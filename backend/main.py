@@ -8010,7 +8010,7 @@ def google_merchant_locations(business: dict) -> list:
     if not business_has_plan_feature(business or {}, 'geofence_notifications'):
         return []
     config = _geofence_public(_geofence_load(business or {}))
-    if not config.get('enabled'):
+    if not config.get('effective_enabled',config.get('enabled')):
         return []
     locations = []
     for pin in config.get('pins') or []:
@@ -8025,7 +8025,7 @@ def google_merchant_locations(business: dict) -> list:
             from .geofence_rearm import daily_google_pin
         except ImportError:
             from geofence_rearm import daily_google_pin
-        locations.append(daily_google_pin(latitude, longitude))
+        locations.append({'latitude':round(latitude,6),'longitude':round(longitude,6)} if config.get('schedule_managed') else daily_google_pin(latitude, longitude))
         if len(locations) >= 10:
             break
     return locations
@@ -11335,6 +11335,7 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
     geofence_locations = apple_geofence_locations(business, customer)
     if geofence_locations:
         pass_dict['locations'] = geofence_locations
+        pass_dict['maxDistance'] = _geofence_public(_geofence_load(business))['radius_meters']
     return lt_wallet.apply_apple(pass_dict, customer, lt_benefits_wallet_action(customer, business))
 
 
@@ -12424,6 +12425,8 @@ def _apple_pkpass_fingerprint(customer: dict, business: dict, program: dict, ann
             "secondary_color": business.get("secondary_color"),
             "order_ahead_enabled": business.get("order_ahead_enabled"),
             "order_ahead_button_label": business.get("order_ahead_button_label"),
+            "geofence_configuration": business.get("geofence_config"),
+            "geofence_effective": _geofence_public(_geofence_load(business)).get("effective_enabled"),
         },
         "program": {
             "updated_at": (program or {}).get("updated_at"),
@@ -42456,7 +42459,7 @@ def rearm_google_nearby_alerts():
     refreshed = 0
     for row in businesses_with_nearby_alerts(rows):
         business = safe_get_business(row.get('public_id'))
-        if not business:
+        if not business or (_geofence_load(business) or {}).get('schedule_managed'):
             continue
         try:
             sync_google_geofence_locations(business)
@@ -42477,10 +42480,26 @@ async def _geofence_rearm_loop():
         await asyncio.sleep(24 * 60 * 60)
 
 
+async def _scheduled_geofence_loop():
+    from geofence_schedule import ScheduleWorker
+    worker=ScheduleWorker(lambda:supabase, safe_get_business_by_id, business_has_plan_feature,
+        sync_google_geofence_locations, verify_google_geofence_locations, enqueue_wallet_sync, log_event)
+    await asyncio.sleep(20)
+    while True:
+        try:
+            if not memory_pressure.paused():
+                await asyncio.to_thread(worker.tick)
+        except Exception as exc:
+            log_event('geofence_schedule_tick','warning',outcome='failed',error_type=type(exc).__name__)
+        await asyncio.sleep(60)
+
+
 @app.on_event('startup')
 async def start_wallet_queue_worker():
     app.state.wallet_worker = asyncio.create_task(wallet_queue_worker())
     app.state.geofence_rearm_worker = asyncio.create_task(_geofence_rearm_loop())
+    if os.getenv('LT_GEOFENCE_SCHEDULE_ENABLED')=='true':
+        app.state.geofence_schedule_worker=asyncio.create_task(_scheduled_geofence_loop())
     app.state.wallet_burst_sampler = asyncio.create_task(wallet_bursts.run())
     if lt_benefits_enabled():
         app.state.lt_benefits_worker = asyncio.create_task(_lt_benefits_worker())
@@ -52052,10 +52071,14 @@ class GeofenceConfigUpdate(BaseModel):
     max_per_day: int = Field(default=1, ge=1, le=5)
     max_per_week: int = Field(default=3, ge=1, le=20)
     pins: List[GeofencePin] = Field(default_factory=list)
+    schedule_enabled: Optional[bool] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
 
 
 def _geofence_public(config, branches=None) -> dict:
     raw = config if isinstance(config, dict) else {}
+    from geofence_schedule import schedule_public
     pins = []
     for pin in raw.get('pins') or []:
         if not isinstance(pin, dict):
@@ -52065,16 +52088,25 @@ def _geofence_public(config, branches=None) -> dict:
             lng = float(pin.get('longitude'))
         except (TypeError, ValueError):
             continue
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            continue
         pins.append({'branch_public_id': pin.get('branch_public_id'), 'label': pin.get('label') or '', 'message': str(pin.get('message') or '')[:120], 'latitude': lat, 'longitude': lng})
     try:
         radius = int(raw.get('radius_meters') or 150)
     except (TypeError, ValueError):
         radius = 150
     radius = max(GEOFENCE_MIN_RADIUS_METERS, min(GEOFENCE_MAX_RADIUS_METERS, radius))
-    per_day = max(1, min(5, int(raw.get('max_per_day') or 1)))
-    per_week = max(per_day, min(20, int(raw.get('max_per_week') or 3)))
+    try:
+        per_day = max(1, min(5, int(raw.get('max_per_day') or 1)))
+    except (TypeError, ValueError, OverflowError):
+        per_day = 1
+    try:
+        per_week = max(per_day, min(20, int(raw.get('max_per_week') or 3)))
+    except (TypeError, ValueError, OverflowError):
+        per_week = max(per_day, 3)
     return {
         'enabled': bool(raw.get('enabled')),
+        **schedule_public(raw),
         'message': str(raw.get('message') or GEOFENCE_DEFAULT_MESSAGE)[:120],
         'radius_meters': radius,
         'max_per_day': per_day,
@@ -52115,7 +52147,7 @@ def _branch_region_rows(business_id):
     if not supabase or not business_id:
         return []
     try:
-        return supabase.table("branches").select("public_id,name,geo_region").eq("business_id", business_id).execute().data or []
+        return [row for row in (supabase.table("branches").select("public_id,name,geo_region,is_active").eq("business_id", business_id).execute().data or []) if row.get("is_active") is not False]
     except Exception:
         return []
 
@@ -52169,7 +52201,6 @@ def _apple_location(pin, config, label):
         "latitude": float(pin["latitude"]),
         "longitude": float(pin["longitude"]),
         "relevantText": _apple_nearby_text(pin.get("message") or config.get("message"), label),
-        "maxDistance": int(config.get("radius_meters") or GEOFENCE_MIN_RADIUS_METERS),
     }
 
 
@@ -52177,26 +52208,32 @@ def apple_geofence_locations(business: dict, customer: dict = None) -> list:
     if not business_has_plan_feature(business, "geofence_notifications"):
         return []
     config = _geofence_public(_geofence_load(business or {}))
-    if not config.get("enabled"):
+    if not config.get('effective_enabled',config.get('enabled')):
         return []
     branches = {row.get("public_id"): row for row in _branch_region_rows(business.get("id"))}
     region = _customer_geo_region(customer, business)
     own = []
+    seen = set()
     for pin in config.get("pins") or []:
+        if pin.get("branch_public_id") and pin["branch_public_id"] not in branches:
+            continue
         try:
             latitude = float(pin.get("latitude"))
             longitude = float(pin.get("longitude"))
         except (TypeError, ValueError):
+            continue
+        point = (round(latitude, 6), round(longitude, 6))
+        if point in seen:
             continue
         pin_region = _pin_region(pin, business, branches)
         if region and pin_region and _region_key(pin_region) != _region_key(region):
             continue
         branch = branches.get(pin.get("branch_public_id")) or {}
         name = branch.get("name") or business.get("name") or "this store"
-        own.append(_apple_location({**pin, "latitude": latitude, "longitude": longitude}, config, "You're near " + name))
+        own.append(_apple_location({**pin, "latitude": point[0], "longitude": point[1]}, config, "You're near " + name))
+        seen.add(point)
         if len(own) >= GEOFENCE_APPLE_LOCATION_CAP:
             return own[:GEOFENCE_APPLE_LOCATION_CAP]
-    seen = {(item["latitude"], item["longitude"]) for item in own}
     for row in _highlighted_businesses(region):
         if len(own) >= GEOFENCE_APPLE_LOCATION_CAP:
             break
@@ -52207,10 +52244,12 @@ def apple_geofence_locations(business: dict, customer: dict = None) -> list:
         if not other or not business_has_plan_feature(other, "geofence_notifications"):
             continue
         other_config = _geofence_public(_geofence_load(other))
-        if not other_config.get("enabled"):
+        if not other_config.get('effective_enabled',other_config.get('enabled')):
             continue
         other_branches = {item.get("public_id"): item for item in _branch_region_rows(other.get("id"))}
         for pin in other_config.get("pins") or []:
+            if pin.get("branch_public_id") and pin["branch_public_id"] not in other_branches:
+                continue
             pin_region = _pin_region(pin, other, other_branches)
             if region and pin_region and _region_key(pin_region) != _region_key(region):
                 continue
@@ -52234,7 +52273,7 @@ def _geofence_branch_rows(business_id) -> list:
         rows = supabase.table('branches').select('id,public_id,name,address,is_active').eq('business_id', business_id).execute().data or []
     except Exception:
         rows = []
-    return [{'public_id': row.get('public_id'), 'name': row.get('name'), 'address': row.get('address')} for row in rows]
+    return [{'public_id': row.get('public_id'), 'name': row.get('name'), 'address': row.get('address')} for row in rows if row.get('is_active') is not False]
 
 
 @app.get('/api/v1/business/{public_id}/geofence')
@@ -52253,18 +52292,32 @@ def get_geofence_config(public_id: str, authorization: str = Header(default=''))
 
 
 def _refresh_saved_geofence_passes(business: dict) -> int:
-    """Ask saved Apple cards to download again after nearby alerts are switched."""
+    """Refresh registered passes in bounded pages without a provider-wide message."""
     if not supabase or not business.get('id'):
         return 0
-    try:
-        customers = supabase.table('customers').select('public_id').eq('business_id', business.get('id')).limit(5000).execute().data or []
-    except Exception as exc:
-        print(f'GEOFENCE pass refresh lookup error: {exc}')
-        return 0
-    public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
-    _mark_apple_pass_dirty(public_ids)
-    sent = _push_apple_wallet_to_customer_public_ids(public_ids, business=business)
-    log_event('geofence_power', 'info', business_slug=business.get('public_id'), enabled=int(bool((_geofence_load(business) or {}).get('enabled'))), apple_targets=len(public_ids), apple_pushes=sent)
+    sent = 0
+    total = 0
+    offset = 0
+    page_size = 200
+    while True:
+        try:
+            customers = (supabase.table('customers').select('public_id')
+                .eq('business_id', business.get('id')).order('id')
+                .range(offset, offset + page_size - 1).execute().data or [])
+        except Exception as exc:
+            log_event('geofence_refresh_incomplete', 'warning', business_slug=business.get('public_id'),
+                processed=total, error_type=type(exc).__name__)
+            break
+        public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
+        if public_ids:
+            sent += int(_push_apple_wallet_to_customer_public_ids(public_ids, business=business))
+            total += len(public_ids)
+        if len(customers) < page_size:
+            break
+        offset += page_size
+    log_event('geofence_power', 'info', business_slug=business.get('public_id'),
+        enabled=int(bool((_geofence_load(business) or {}).get('enabled'))),
+        apple_targets=total, apple_pushes=sent, delivery_status='unconfirmed')
     return sent
 
 
@@ -52287,12 +52340,16 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         raise HTTPException(status_code=400, detail=f'This business can save {pin_cap} location{"s" if pin_cap != 1 else ""}, one per branch. Apple Wallet also caps a pass at {GEOFENCE_APPLE_LOCATION_CAP}.')
     seen = set()
     pins = []
+    allowed_branches = {row.get('public_id') for row in branches if row.get('public_id')}
     for pin in payload.pins:
         branch_id = pin.branch_public_id or ''
-        if branch_id and branch_id in seen:
+        if branch_id and branch_id not in allowed_branches:
+            raise HTTPException(status_code=400, detail='Choose an active branch belonging to this business.')
+        if not branch_id and len(allowed_branches) > 1:
+            raise HTTPException(status_code=400, detail='Select a branch for each nearby location.')
+        if branch_id in seen:
             raise HTTPException(status_code=400, detail='Each branch can have only one nearby location.')
-        if branch_id:
-            seen.add(branch_id)
+        seen.add(branch_id)
         pins.append({
             'branch_public_id': pin.branch_public_id,
             'label': (pin.label or '').strip()[:80],
@@ -52309,17 +52366,31 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         'pins': pins,
         'updated_at': datetime.utcnow().isoformat(),
     }
-    was_on = bool(_geofence_load(business).get('enabled'))
+    from geofence_schedule import merge_schedule
+    old_config = _geofence_load(business)
     try:
-        supabase.table('businesses').update({'geofence_config': config}).eq('id', business.get('id')).execute()
+        config.update(merge_schedule(old_config, getattr(payload,'schedule_enabled',None),
+            getattr(payload,'start_time',None),getattr(payload,'end_time',None),
+            available=os.getenv('LT_GEOFENCE_SCHEDULE_ENABLED')=='true'))
+    except ValueError as exc:
+        raise HTTPException(status_code=400,detail=str(exc)) from None
+    previous = _geofence_public(old_config)
+    current = _geofence_public(config)
+    relevant_keys = ('enabled', 'message', 'radius_meters', 'pins', 'schedule_enabled', 'start_time', 'end_time')
+    apple_changed = any(previous.get(key) != current.get(key) for key in relevant_keys)
+    should_refresh = apple_changed and (previous['enabled'] or current['enabled'])
+    try:
+        supabase.table('businesses').update({'geofence_config': config, 'updated_at': config['updated_at']}).eq('id', business.get('id')).execute()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f'Run geofence_notifications.sql first. {friendly_db_error(exc)}')
     business['geofence_config'] = config
+    if config.get('schedule_managed') and os.getenv('LT_GEOFENCE_SCHEDULE_ENABLED')=='true':
+        return _geofence_public(config, branches)
     try:
         sync_google_geofence_locations(business)
     except Exception as exc:
         print(f'GEOFENCE Google class update warning: {exc}')
-    if was_on != bool(config.get('enabled')):
+    if should_refresh:
         _refresh_saved_geofence_passes(business)
     return _geofence_public(config, branches)
 
@@ -52377,60 +52448,47 @@ def resolve_geofence_link(public_id: str, payload: dict, authorization: str = He
     return {'latitude': round(direct[0], 6), 'longitude': round(direct[1], 6), 'source_url': final_url}
 
 
+@app.get('/api/v1/business/{public_id}/geofence/preview')
 @app.post('/api/v1/business/{public_id}/geofence/test')
-def test_geofence_notification(public_id: str, authorization: str = Header(default='')):
-    """Wake every saved Apple and Google card for this business.
-
-    LoyaltyTree cannot see which phones are physically inside the radius.
-    Wallet delivers this test to every saved card. Apple still shows the
-    location alert only when that phone is inside the saved pin.
-    """
+def test_geofence_notification(public_id: str, authorization: str = Header(default=''), customer_public_id: Optional[str] = None):
+    """Inspect the stored configuration without contacting any Wallet devices."""
     require_owner_session(public_id, authorization)
     business = safe_get_business(public_id)
     if not business:
         raise HTTPException(status_code=404, detail='Business not found')
     if not business_has_plan_feature(business, 'geofence_notifications'):
         raise HTTPException(status_code=403, detail='Nearby notifications are not included on this plan.')
-    config = _geofence_load(business)
+    config = _geofence_public(_geofence_load(business))
     if not config.get('enabled') or not config.get('pins'):
-        raise HTTPException(status_code=400, detail='Save an enabled pin before sending a test.')
-    message = (config.get('message') or GEOFENCE_DEFAULT_MESSAGE)[:120]
-    try:
-        customers = supabase.table('customers').select('public_id').eq('business_id', business.get('id')).limit(5000).execute().data or []
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=friendly_db_error(exc))
-    public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
-    try:
-        supabase.table('businesses').update({'updated_at': datetime.utcnow().isoformat()}).eq('id', business.get('id')).execute()
-    except Exception as exc:
-        print(f'GEOFENCE TEST stamp error: {exc}')
-    _mark_apple_pass_dirty(public_ids)
-    apple_sent = _push_apple_wallet_to_customer_public_ids(public_ids, business=business)
-    google_sent = 0
-    tested = []
-    stamp = int(datetime.utcnow().timestamp())
-    for class_id in _google_geofence_class_ids(business):
-        accepted = bool(send_wallet_class_message(class_id, business.get('name') or 'LoyaltyTree', message, f"geo-test-{business.get('public_id')}-{stamp}"))
-        google_sent += int(accepted)
-        tested.append(class_id)
-        log_event('geofence_test', 'info' if accepted else 'warning',
-            business_slug=business.get('public_id'), class_id=class_id,
-            google_accepted=int(accepted), apple_targets=len(public_ids),
-            benefits_class=class_id.endswith(lt_wallet.GOOGLE_CLASS_SUFFIX),
-            pins=len(config.get('pins') or []))
-    class_id = tested[0] if tested else None
+        raise HTTPException(status_code=400, detail='Save an enabled pin before testing.')
+    # A targeted preview never sends a push or returns customer identity.
+    # Scope the lookup to the authenticated merchant, even for shared Wallet topics.
+    if customer_public_id is not None:
+        try:
+            rows = (supabase.table('customers').select('*').eq('business_id', business['id'])
+                    .eq('public_id', customer_public_id).limit(1).execute().data or [])
+        except Exception:
+            raise HTTPException(status_code=503, detail='Customer preview temporarily unavailable.')
+        if not rows:
+            raise HTTPException(status_code=404, detail='Customer not found.')
+        locations = apple_geofence_locations(business, rows[0])
+    else:
+        locations = apple_geofence_locations(business)
     verify = verify_google_geofence_locations(business)
     stored_counts = [row.get('stored') for row in verify if row.get('stored') is not None]
     return {
-        'apple_pushes_sent': apple_sent,
-        'google_class_notified': bool(google_sent),
+        'test_mode': 'dry_run',
+        'apple_pushes_sent': 0,
+        'google_class_notified': False,
+        'apple_locations': locations,
+        'apple_max_distance_meters': config['radius_meters'],
         'google_locations_sent': len(google_merchant_locations(business)),
         'google_locations_stored': max(stored_counts) if stored_counts else 0,
         'google_locations_matched': int(bool(verify) and all(row.get('matched') for row in verify)),
-        'members_checked': len(public_ids),
-        'message': message,
-        'radius_filter': 'unavailable',
-        'note': 'Sent to every saved Wallet card. The server cannot see who is inside the radius.',
+        'members_checked': int(customer_public_id is not None),
+        'message': config['message'],
+        'radius_filter': 'device_managed',
+        'note': 'Configuration check only. No customer notifications sent. Wallet controls nearby display.',
     }
 
 

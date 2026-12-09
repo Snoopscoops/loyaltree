@@ -55,6 +55,12 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
         feature_enabled: !!data.feature_enabled,
         access_message: data.access_message || 'Nearby alerts are not included on this plan.',
         enabled: !!data.enabled,
+        schedule_available: !!data.schedule_available,
+        schedule_enabled: !!data.schedule_enabled,
+        schedule_managed: !!data.schedule_managed,
+        effective_enabled: data.effective_enabled ?? !!data.enabled,
+        start_time: data.start_time || '09:00',
+        end_time: data.end_time || '22:00',
         message: data.message || 'You are near us. Open your Loyalty Tree card.',
         radius_meters: Math.min(150, Number(data.radius_meters) || 150),
         max_per_day: data.max_per_day || 1,
@@ -91,6 +97,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       setStatus('Add a location before turning alerts on.')
       return
     }
+    if(next.schedule_available && next.schedule_enabled && next.start_time===next.end_time){setStatus('Start and end times must be different.');return}
     setSaving(true)
     setStatus('')
     try {
@@ -99,6 +106,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           enabled: !!next.enabled,
+          ...(next.schedule_available?{schedule_enabled:!!next.schedule_enabled,start_time:next.start_time,end_time:next.end_time}:{}),
           message: next.message,
           radius_meters: Number(next.radius_meters),
           max_per_day: Number(next.max_per_day),
@@ -116,9 +124,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       if (!res.ok) throw new Error(detailOf(data, 'Could not save'))
       setForm(current => ({ ...current, ...data, branches: data.branches || current.branches, limits: data.limits || current.limits }))
       setDirty(false)
-      setStatus(next.enabled
-        ? 'Alerts are on. Saved cards pick this up the next time they refresh.'
-        : 'Alerts are off. Saved cards drop the pin the next time they refresh.')
+      setStatus('Settings saved. Wallet updates may take time; device display is not guaranteed.')
     } catch (err) {
       setStatus(err.message || 'Could not save')
     }
@@ -126,20 +132,14 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
   }
 
   const sendTest = async () => {
-    if (!form?.enabled) { setStatus('Turn nearby alerts on before sending a test.'); return }
-    if (dirty) { setStatus('Save the message and locations first, then send a test.'); return }
-    setStatus('Sending a test to saved cards...')
-    try {
-      const res = await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/geofence/test`, { method: 'POST' })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(detailOf(data, 'Test failed'))
-      const apple = data.apple_pushes_sent || 0
-      const stored = data.google_locations_stored ?? 0
-      const sent = data.google_locations_sent ?? 0
-      setStatus(`Test sent. iPhone cards woken: ${apple}. Android: ${data.google_class_notified ? 'sent' : 'not sent'}. Google pins stored: ${stored} of ${sent}.`)
-    } catch (err) {
-      setStatus(err.message || 'Test failed')
-    }
+    if(dirty){setStatus('Save the settings before checking configuration.');return}
+    setStatus('Checking saved configuration…')
+    try{
+      const res=await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/geofence/preview`,{cache:'no-store'})
+      const data=await res.json().catch(()=>({}))
+      if(!res.ok||data.test_mode!=='dry_run')throw Error(detailOf(data,'Configuration check unavailable'))
+      setStatus('Configuration checked. Apple locations: '+(data.apple_locations||[]).length+'. Google stored locations: '+(data.google_locations_stored??'unknown')+'. No notifications sent.')
+    }catch(err){setStatus(err.message)}
   }
 
   const useMyLocation = (index) => {
@@ -185,7 +185,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       <header className="lt-billboard-head">
         <p className="lt-kicker">Digital Billboard</p>
         <h1>Nearby alerts</h1>
-        <p>Three steps. Turn off saves by itself.</p>
+        <p>Manage nearby alerts, daily hours, message and saved locations.</p>
       </header>
 
       <div className="lt-power">
@@ -200,7 +200,19 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       </div>
 
       <div className="lt-billboard-card">
-        <p className="lt-step">2 · What people see</p>
+        <p className="lt-step">2 · Daily schedule</p>
+        {!form.schedule_available?<p className="lt-quiet">Daily scheduling is not activated on the server yet.</p>:<>
+          <label className="lt-field"><span><input type="checkbox" checked={form.schedule_enabled} onChange={e=>patch({schedule_enabled:e.target.checked})}/> Use daily hours</span></label>
+          {form.schedule_enabled&&<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:12}}>
+            <label className="lt-field">Start alerts<input type="time" value={form.start_time} onChange={e=>patch({start_time:e.target.value})}/></label>
+            <label className="lt-field">Stop alerts<input type="time" value={form.end_time} onChange={e=>patch({end_time:e.target.value})}/></label>
+          </div>}
+          <p className="lt-quiet">Repeats daily · Asia/Manila. Overnight hours supported. Saved effective state: {form.effective_enabled?'active':'inactive'}. {dirty?'Save to apply changes.':''}</p>
+          <p className="lt-quiet">Server and Wallet refresh delays can affect the exact start and stop time.</p>
+        </>}
+      </div>
+      <div className="lt-billboard-card">
+        <p className="lt-step">3 · What people see</p>
         <label className="lt-field">Message on iPhone
           <input maxLength={120} value={form.message} onChange={e => patch({ message: e.target.value })} />
         </label>
@@ -214,7 +226,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       </div>
 
       <div className="lt-pins">
-        <p className="lt-step">3 · Where · {placed} of {pinLimit} placed</p>
+        <p className="lt-step">4 · Where · {placed} of {pinLimit} placed</p>
         {(form.pins || []).map((pin, index) => (
           <article className="lt-pin" key={index}>
             <div className="lt-pin-top">
@@ -241,9 +253,9 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
 
       <div className="lt-savebar">
         <button type="button" className="lt-secondary" disabled={(form.pins || []).length >= pinLimit} onClick={() => patch({ pins: [...form.pins, { branch_public_id: form.branches[0]?.public_id || '', label: '', message: form.message, latitude: '', longitude: '' }] })}>Add a location</button>
-        <button type="button" className="lt-primary" disabled={saving || !dirty} onClick={() => save()}>{saving ? 'Saving...' : 'Save message and locations'}</button>
-        <button type="button" className="lt-secondary" disabled={!form.enabled || dirty || saving} onClick={sendTest}>Send a test</button>
-        {dirty && <span className="lt-quiet">Message or locations are not saved yet.</span>}
+        <button type="button" className="lt-primary" disabled={saving || !dirty} onClick={() => save()}>{saving ? 'Saving...' : 'Save settings'}</button>
+        <button type="button" className="lt-secondary" disabled={!form.enabled || dirty || saving} onClick={sendTest}>Check configuration</button>
+        {dirty && <span className="lt-quiet">Changes are not saved yet.</span>}
       </div>
       {status && <p className={status.startsWith('Alerts are') || status.startsWith('Test sent') || status.startsWith('Pin placed') ? 'lt-status good' : 'lt-status bad'}>{status}</p>}
     </section>
