@@ -115,7 +115,7 @@ export default function OwnerAutomations({ API_BASE, user, active = true }) {
   const [savingRetentionSettings, setSavingRetentionSettings] = useState(false)
   const [retentionSettingsMessage, setRetentionSettingsMessage] = useState('')
   const [automationStats, setAutomationStats] = useState({ tracking: 'log', birthday: {}, win_back: {}, recent: [] })
-  const [geofence, setGeofence] = useState({ feature_enabled: false, access_message: 'Nearby notifications are not included on this plan.', enabled: false, message: "You're near us. Open your LoyaltyTree card.", radius_meters: 150, max_per_day: 1, max_per_week: 3, pins: [], branches: [], limits: { min_radius_meters: 100, max_radius_meters: 1000, max_pins: 10 } })
+  const [geofence, setGeofence] = useState({ feature_enabled: false, access_message: 'Nearby notifications are not included on this plan.', enabled: false, message: "You're near us. Open your LoyaltyTree card.", radius_meters: 150, max_per_day: 1, max_per_week: 3, pins: [], branches: [], limits: { min_radius_meters: 100, max_radius_meters: 150, max_pins: 10 } })
   const [geofenceStatus, setGeofenceStatus] = useState('')
   const [savingGeofence, setSavingGeofence] = useState(false)
   const [settingsLoaded, setSettingsLoaded] = useState(false)
@@ -144,6 +144,8 @@ export default function OwnerAutomations({ API_BASE, user, active = true }) {
   useEffect(() => {
     setSettingsLoaded(false)
     setGeofenceLoaded(false)
+    setGeofenceStatus('')
+    setGeofenceError('')
     if (!user?.business_slug || !user?.token) return
     fetchRetentionSettings()
     fetchAutomationStats()
@@ -177,7 +179,7 @@ export default function OwnerAutomations({ API_BASE, user, active = true }) {
         max_per_week: data.max_per_week || 3,
         pins: Array.isArray(data.pins) ? data.pins : [],
         branches: Array.isArray(data.branches) ? data.branches : [],
-        limits: data.limits || { min_radius_meters: 100, max_radius_meters: 1000, max_pins: 10 },
+        limits: data.limits || { min_radius_meters: 100, max_radius_meters: 150, max_pins: 10 },
       })
     } catch (err) { setGeofenceError(err.message || 'Could not load location notification settings') }
   }
@@ -271,14 +273,15 @@ export default function OwnerAutomations({ API_BASE, user, active = true }) {
 
   const testGeofenceNotification = async () => {
     if (!geofenceLoaded || !geofence.feature_enabled) return
-    setGeofenceStatus('Sending test to saved Apple and Google cards...')
+    setGeofenceStatus('Checking saved Wallet location settings. No notifications will be sent…')
     try {
-      const res = await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/geofence/test`, { method: 'POST' })
+      const res = await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/geofence/preview`, { method: 'GET' })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Test notification failed')
-      setGeofenceStatus(`Test sent to saved cards. Apple wakes: ${data.apple_pushes_sent || 0}. Google class: ${data.google_class_notified ? 'sent' : 'not sent'}. Wallet cannot filter by who is standing inside the radius.`)
+      if (!res.ok) throw new Error(data.detail || 'Location configuration check failed')
+      if (data.test_mode !== 'dry_run') throw new Error('Unexpected test response; verify the backend version before testing again.')
+      setGeofenceStatus(`Configuration checked. Apple locations: ${data.apple_locations?.length || 0}. No customer notifications sent. Wallet decides when a nearby pass appears; distance and repeat alerts are not guaranteed.`)
     } catch (err) {
-      setGeofenceStatus(err.message || 'Test notification failed')
+      setGeofenceStatus(err.message || 'Location configuration check failed')
     }
   }
 
@@ -311,6 +314,18 @@ export default function OwnerAutomations({ API_BASE, user, active = true }) {
         <div style={styles.section}>
           <h2 className="an-section-title" style={styles.sectionTitle}>Automations</h2>
           <div style={{...styles.mutedText,marginBottom:16}}>Birthday greetings and churn messages for your business. These settings apply to all programs.</div>
+
+          <div style={{...styles.insightCard,marginBottom:16}}>
+            <h4 style={styles.insightTitle}>Wallet Nearby Locations · Diagnostics</h4>
+            <div style={styles.mutedText}>Apple Wallet may show a saved pass near a configured location. The configured radius is a maximum; iOS may use a smaller distance. Daily and weekly values are not guaranteed notification counts. No foot traffic is recorded by Wallet relevance.</div>
+            <div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:12}}>
+              <button type="button" style={styles.actionBtnCompact} onClick={fetchGeofence}>Load saved settings</button>
+              <button type="button" style={styles.actionBtnCompact} onClick={testGeofenceNotification} disabled={!geofenceLoaded || !geofence.feature_enabled || !geofence.enabled || !geofence.pins.length}>Check configuration (no sends)</button>
+            </div>
+            {geofenceLoaded && <p style={styles.mutedText}>{geofence.feature_enabled ? `${geofence.enabled ? 'Enabled' : 'Disabled'} · ${geofence.radius_meters} m configured · ${geofence.pins.length} saved location(s)` : geofence.access_message}</p>}
+            {geofenceError && <p role="alert" style={styles.errorText}>{geofenceError}</p>}
+            {geofenceStatus && <p role="status" style={styles.mutedText}>{geofenceStatus}</p>}
+          </div>
 
           <div style={{...styles.insightCard,marginBottom:16}}>
             <div style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'flex-start',flexWrap:'wrap',marginBottom:12}}>

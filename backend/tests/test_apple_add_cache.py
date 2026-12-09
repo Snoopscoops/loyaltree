@@ -42,7 +42,7 @@ def fixture():
     env = dict(Optional=Optional, hashlib=hashlib, json=json, time=time, asyncio=asyncio,
                apple_builds=SimpleNamespace(run=asyncio.to_thread),
                wallet_bursts=SimpleNamespace(record=lambda *args:None),
-               lt_wallet=lt_benefits_wallet, lt_benefits_enabled=lambda: False,
+               lt_wallet=lt_benefits_wallet, lt_benefits_feature_enabled=lambda: False,
                Query=Query, HTTPException=HTTPException, Response=Response, wallet_work=memory.wallet_work,
                _APPLE_PKPASS_CACHE=cache, _APPLE_PKPASS_CACHE_TTL_SECONDS=3600,
                _apple_pass_dirty_at=lambda serial: revision[0], APPLE_PASS_REGISTRATION_RELEASE='fixture',
@@ -118,7 +118,9 @@ class AppleAddCacheTests(unittest.TestCase):
 
     def test_container_pressure_keeps_cached_add_fast_and_rejects_only_a_cold_build(self):
         self.env['build_pkpass_bytes'] = memory.wallet_work('apple_pass_build')(self.env['build_pkpass_bytes'])
-        self.get()
+        # Seed the warm cache independently of the CI runner's actual memory.
+        with patch('backend.apple_memory.memory_pressure', SimpleNamespace(paused=lambda: False)):
+            self.get()
         gate = MemoryPressure(lambda: 174, lambda *args, **kwargs: None, read_container=lambda: {
             'container_memory_mb': 420, 'container_limit_mb': 512})
         self.assertTrue(gate.paused())
@@ -144,6 +146,17 @@ class AppleAddCacheTests(unittest.TestCase):
         self.assertFalse(self.get(customer=customer, program=program, announcement=announcement)[1])
         self.assertTrue(self.get(customer=customer, program=program, announcement=announcement)[1])
         self.assertEqual(len(self.builds), 5)
+
+    def test_geofence_configuration_changes_invalidate_existing_pass_cache(self):
+        config={'enabled':True,'radius_meters':150,'pins':[{'latitude':14.5,'longitude':121.0}]}
+        business={**self.business,'geofence_config':config}
+        self.assertFalse(self.get(business=business)[1])
+        self.assertTrue(self.get(business=business)[1])
+        for change in ({'radius_meters':100},{'pins':[{'latitude':14.6,'longitude':121.0}]},{'enabled':False}):
+            updated={**business,'geofence_config':{**config,**change}}
+            self.assertFalse(self.get(business=updated)[1])
+            self.assertTrue(self.get(business=updated)[1])
+        self.assertEqual(len(self.builds),4)
 
     def test_cache_expiry_and_failed_build_allow_fresh_retry(self):
         self.get()

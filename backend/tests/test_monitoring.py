@@ -114,6 +114,25 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(summary['google_pushes'],2)
         self.assertEqual(empty['requests'],0)
 
+    def test_manual_push_audit_uses_request_id_and_omits_copy(self):
+        marker=m.request_context.set({'state':{'request_id':'fixture-request'}})
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                m.begin_apple_delivery()
+                m.log_push('create',{'public_id':'shop'},
+                           {'id':1,'title':'private title','message':'private content','target_scope':'branch','branch_id':3},
+                           'manager',{'sent':True,'google_attempted':2,'google_sent':1,'partial':True})
+            event=json.loads(out.getvalue())
+            self.assertEqual(event['request_id'],'fixture-request')
+            self.assertEqual(event['actor_role'],'manager')
+            self.assertEqual(event['branch_id'],3)
+            self.assertEqual(event['outcome'],'accepted')
+            self.assertTrue(event['partial'])
+            self.assertNotIn('private title',out.getvalue())
+            self.assertNotIn('private content',out.getvalue())
+        finally:
+            m.request_context.reset(marker)
+
     def test_fallback_and_auth_preserved(self):
         @m.resilient_read('stats')
         async def stats(public_id):

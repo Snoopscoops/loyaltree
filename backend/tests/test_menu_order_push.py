@@ -201,10 +201,16 @@ class RecipientsTest(unittest.TestCase):
     def test_order_without_branch_rings_owner_and_all_branch_managers(self):
         self.assertEqual(self.tokens(''), ['t-ben', 't-owner'])
 
-    def test_staff_lookup_failure_falls_back_to_saved_scope(self):
+    def test_staff_lookup_failure_keeps_only_owner_and_logs_reason(self):
         db = DB(self.rows, broken={'staff'})
-        got = sorted(d['token'] for d in recipients(db, 1, 'bgc'))
-        self.assertEqual(got, ['t-ana', 't-ben', 't-gone', 't-moved', 't-owner'])
+        events=[]
+        got = sorted(d['token'] for d in recipients(db, 1, 'bgc', event_logger=lambda *a,**k:events.append((a,k))))
+        self.assertEqual(got, ['t-owner'])
+        self.assertEqual(events[-1][1]['outcome'],'staff_scope_unavailable')
+
+    def test_revoked_role_does_not_receive_order_push(self):
+        self.rows['staff'][0]['role']='disabled_role'
+        self.assertNotIn('t-ana',self.tokens('bgc'))
 
 
 class PusherTest(unittest.TestCase):
@@ -238,6 +244,25 @@ class PusherTest(unittest.TestCase):
         self.assertEqual(self.senders[0].project_id, 'loyaltytree-7a81a')
         self.assertEqual(sorted(t for t, _ in self.senders[0].sent), ['t-ana', 't-owner'])
         self.assertEqual(sorted(d['token'] for d in self.db.rows[TABLE]), ['t-cy', 't-owner'])
+
+    def test_audit_reports_partial_delivery_without_raw_tokens_or_errors(self):
+        rows=base_rows()
+        rows[TABLE]=[device('private-device-owner','owner'),device('private-device-staff','cashier',1,'bgc')]
+        events=[]
+        class Sender:
+            def send(self, token, data):
+                if token=='private-device-owner': raise RuntimeError('private-provider-error-body')
+                return 'ok'
+        push=make_order_pusher(db=DB(rows),environ={ENV_NAME:SA},sender_factory=lambda *a,**k:Sender(),
+                               event_logger=lambda *a,**k:events.append((a,k)))
+        self.assertEqual(push(BUSINESS,ORDER)['sent'],1)
+        args,event=events[-1]
+        self.assertEqual(args,('order_notification_summary','warning'))
+        self.assertEqual((event['outcome'],event['attempted'],event['provider_accepted'],event['failed']),('partial',2,1,1))
+        self.assertEqual(event['error_types'],{'RuntimeError':1})
+        self.assertEqual(event['delivery_status'],'unconfirmed')
+        self.assertNotIn('private-device',str(events))
+        self.assertNotIn('private-provider-error-body',str(events))
 
     def test_one_failing_send_does_not_stop_others(self):
         rows = base_rows()

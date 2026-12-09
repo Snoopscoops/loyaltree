@@ -1733,23 +1733,42 @@ def require_announcement_session(public_id: str, authorization: str):
     their *current* assigned branch; every manager announcement endpoint then
     enforces that branch as the maximum audience scope.
     """
+    def audit(outcome, reason, role=None, branch=None):
+        log_event('notification_authorization', 'info' if outcome == 'allowed' else 'warning',
+                  business_slug=public_id, outcome=outcome, reason=reason,
+                  actor_role=role, branch_id=(branch or {}).get('id'))
+
     if not authorization or not authorization.startswith('Bearer '):
+        audit('denied', 'missing_session')
         raise HTTPException(status_code=401, detail='Authentication required')
     claims = verify_staff_session_token(authorization.split(' ', 1)[1])
     if not claims:
+        audit('denied', 'invalid_session')
         raise HTTPException(status_code=401, detail='Session expired - please log in again')
     if claims.get('business_public_id') != public_id:
+        audit('denied', 'business_mismatch')
         raise HTTPException(status_code=403, detail='Session does not match this business')
     role = str(claims.get('role') or '').lower()
     if role == 'owner':
-        require_owner_session(public_id, authorization)
+        try:
+            require_owner_session(public_id, authorization)
+        except HTTPException:
+            audit('denied', 'owner_session_rejected', 'owner')
+            raise
         business = safe_get_business(public_id)
         if not business:
             raise HTTPException(status_code=404, detail='Business not found')
+        audit('allowed', 'owner', role)
         return role, business, None, None
     if role == 'manager':
-        _, business, manager, branch = require_branch_manager_session(public_id, authorization)
+        try:
+            _, business, manager, branch = require_branch_manager_session(public_id, authorization)
+        except HTTPException:
+            audit('denied', 'manager_session_or_branch_rejected', 'manager')
+            raise
+        audit('allowed', 'manager', role, branch)
         return role, business, manager, branch
+    audit('denied', 'role_not_allowed', 'cashier' if role == 'cashier' else 'other')
     raise HTTPException(status_code=403, detail='Owner or manager access required')
 
 
@@ -9628,7 +9647,7 @@ def _oa_apple_order_status_field(customer: dict, business: dict) -> Optional[dic
         'value': f"{order_no} · {labels.get(status, status.upper())}",
     }
     if status == 'ready':
-        field['changeMessage'] = f"Your order from {business.get('name') or 'this business'} is ready."
+        field['changeMessage'] = 'Your order is ready: %@'
     return field
 
 
@@ -10456,7 +10475,8 @@ def get_latest_active_announcement_for_customer(business: dict, customer: dict) 
             .execute().data or []
         )
     except Exception:
-        return get_latest_active_announcement(business.get('id'))
+        # Never fall back to an unscoped announcement on an audience lookup failure.
+        raise HTTPException(status_code=503, detail='Announcement lookup temporarily unavailable', headers={'Retry-After': '15'})
 
     for ann in rows:
         if ann.get('program_id') is not None and customer.get('program_id') != ann.get('program_id'):
@@ -10471,6 +10491,24 @@ def get_latest_active_announcement_for_customer(business: dict, customer: dict) 
         ):
             return _enrich_announcement_target(business, ann)
     return None
+
+def _apply_apple_alert_preferences(pass_dict: dict, program: Optional[dict]) -> dict:
+    """Preserve pass synchronization. An explicit master opt-out suppresses alerts.
+
+    Legacy NULL settings preserve the existing behavior; they are not a reason
+    to block pass updates or to rewrite merchant records. Location relevance
+    is configured separately.
+    """
+    if (program or {}).get('push_enabled') is False:
+        for style in ('storeCard', 'generic', 'coupon', 'eventTicket', 'boardingPass'):
+            section = pass_dict.get(style)
+            if not isinstance(section, dict):
+                continue
+            for group in ('headerFields', 'primaryFields', 'secondaryFields', 'auxiliaryFields', 'backFields'):
+                for field in section.get(group) or []:
+                    field.pop('changeMessage', None)
+    return pass_dict
+
 
 def build_apple_pass_json(customer: dict, business: dict, program: dict, announcement: Optional[dict] = None) -> dict:
     cust_public_id = customer.get('public_id', '')
@@ -10821,6 +10859,8 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
         if len(current_redeemables) > 8:
             available_text += f"\n• +{len(current_redeemables) - 8} more in LoyaltyTree"
         apple_details.append(('available_now', 'AVAILABLE NOW', available_text))
+    else:
+        apple_details.append(('available_now', 'AVAILABLE NOW', 'No rewards available right now'))
 
     # RESET ON is intentionally hidden from Apple Wallet, including Pass Details.
     # The reset schedule still runs normally in backend logic.
@@ -10988,6 +11028,14 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
         }
         insert_at = 1 if card_type == 'hybrid' and order_ahead_action else 0
         back_fields.insert(insert_at, reminder_field)
+    elif program_has_membership(program):
+        # Keep the key stable across normal days and reminder stages. Clearing
+        # a reminder must not itself display an alert.
+        back_fields.append({
+            'key': 'membership_expiry_reminder',
+            'label': 'MEMBERSHIP REMINDER',
+            'value': 'No current expiry reminder',
+        })
 
     stamp_next_reward_front = {
         'key': 'next_reward',
@@ -11169,7 +11217,6 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
                         'changeMessage': 'Next reward: %@',
                     },
                 ] + cycle_auxiliary_fields,
-                'auxiliaryFields': cycle_auxiliary_fields,
                 'backFields': back_fields,
             }
             if card_type == 'points' else
@@ -11335,7 +11382,8 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
     geofence_locations = apple_geofence_locations(business, customer)
     if geofence_locations:
         pass_dict['locations'] = geofence_locations
-    return lt_wallet.apply_apple(pass_dict, customer, lt_benefits_wallet_action(customer, business))
+        pass_dict['maxDistance'] = _geofence_public(_geofence_load(business))['radius_meters']
+    return _apply_apple_alert_preferences(lt_wallet.apply_apple(pass_dict, customer, lt_benefits_wallet_action(customer, business)), program)
 
 
 def _apple_trial5_validate_pkpass_bytes(pkpass_bytes: bytes) -> dict:
@@ -12424,6 +12472,7 @@ def _apple_pkpass_fingerprint(customer: dict, business: dict, program: dict, ann
             "secondary_color": business.get("secondary_color"),
             "order_ahead_enabled": business.get("order_ahead_enabled"),
             "order_ahead_button_label": business.get("order_ahead_button_label"),
+            "geofence_config": business.get("geofence_config"),
         },
         "program": {
             "updated_at": (program or {}).get("updated_at"),
@@ -14677,6 +14726,22 @@ async def start_keep_alive():
     profiler.checkpoint('http_and_monitor_ready')
     app.state.keepalive_task = asyncio.create_task(_keep_alive_loop())
     app.state.memory_task = asyncio.create_task(memory_sampler(log_event))
+    # Optional bounded notification polling on the existing web instance.
+    # Disabled unless both flags are explicitly enabled after release approval.
+    if os.getenv('LT_NOTIFICATION_WORKER_ENABLED') == 'true' and os.getenv('LT_NOTIFICATION_WEB_LOOP_ENABLED') == 'true':
+        try:
+            # Render may launch main:app from backend/ instead of backend.main:app.
+            import sys
+            from pathlib import Path
+            repo_root = str(Path(__file__).resolve().parent.parent)
+            if repo_root not in sys.path:
+                sys.path.append(repo_root)
+            from backend.platform_notification_runtime import web_worker_loop
+            app.state.platform_notification_task = asyncio.create_task(
+                web_worker_loop(os.environ, log=log_event, paused=memory_pressure.paused))
+        except Exception as exc:
+            log_event('notification_worker_tick','error',outcome='startup_failed',error_type=type(exc).__name__)
+
 
 @app.on_event("shutdown")
 async def stop_monitoring():
@@ -14684,7 +14749,7 @@ async def stop_monitoring():
     if task:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    for name in ('memory_task', 'wallet_worker', 'wallet_burst_sampler', 'apple_release_task', 'storehub_void_worker', 'storehub_offline_worker', 'redemption_code_worker', 'lt_benefits_worker'):
+    for name in ('memory_task', 'wallet_worker', 'wallet_burst_sampler', 'apple_release_task', 'storehub_void_worker', 'storehub_offline_worker', 'redemption_code_worker', 'lt_benefits_worker', 'platform_notification_task'):
         worker = getattr(app.state, name, None)
         if worker:
             worker.cancel()
@@ -28251,10 +28316,15 @@ async def create_announcement(
 
     # Posting is immediate: every newly created announcement is active and the
     # Wallet notification is attempted right away. Editing later remains silent.
+    log_event('notification_attempt', business_slug=public_id, announcement_id=created.get('id'),
+              actor_role=actor_role, action='create', target_scope=created.get('target_scope') or 'business',
+              branch_id=created.get('branch_id'), stage='start')
     begin_apple_delivery()
     try:
         result = await asyncio.to_thread(_send_announcement_notification, business, created, False)
-    except Exception:
+    except Exception as exc:
+        log_event('notification_attempt', 'error', business_slug=public_id, announcement_id=created.get('id'),
+                  action='create', stage='failed', error_type=type(exc).__name__)
         log_push("create", business, created, actor_role, {})
         raise
     log_push("create", business, created, actor_role, result)
@@ -28414,10 +28484,15 @@ async def notify_announcement(
         f"announcement={announcement_id} business={public_id} actor={actor_role} "
         f"scope={ann.get('target_scope') or 'business'} program={ann.get('program_public_id') or 'all'}"
     )
+    log_event('notification_attempt', business_slug=public_id, announcement_id=ann.get('id'),
+              actor_role=actor_role, action='resend', target_scope=ann.get('target_scope') or 'business',
+              branch_id=ann.get('branch_id'), stage='start')
     begin_apple_delivery()
     try:
         result = await asyncio.to_thread(_send_announcement_notification, business, ann, True)
-    except Exception:
+    except Exception as exc:
+        log_event('notification_attempt', 'error', business_slug=public_id, announcement_id=ann.get('id'),
+                  action='resend', stage='failed', error_type=type(exc).__name__)
         log_push("resend", business, ann, actor_role, {})
         raise
     log_push("resend", business, ann, actor_role, result)
@@ -40891,7 +40966,7 @@ async def apple_list_updated_serials(device_library_identifier: str, pass_type_i
     # Response() rather than HTTPException (which always attaches
     # {"detail": ...}, even when detail is None).
     if not supabase:
-        return Response(status_code=204)
+        raise HTTPException(status_code=503, detail='Wallet database temporarily unavailable', headers={'Retry-After': '15'})
     try:
         rows = (
             supabase.table("apple_wallet_registrations")
@@ -40901,7 +40976,7 @@ async def apple_list_updated_serials(device_library_identifier: str, pass_type_i
             .execute()
         ).data or []
     except Exception:
-        rows = []
+        raise HTTPException(status_code=503, detail='Wallet registration lookup temporarily unavailable', headers={'Retry-After': '15'})
     serials = [r['serial_number'] for r in rows]
     if not serials:
         return Response(status_code=204)
@@ -40985,7 +41060,8 @@ async def apple_list_updated_serials(device_library_identifier: str, pass_type_i
         except Exception as e:
             # A single stale/bad registration must not break updates for every
             # other pass on the device. Skip it and log for cleanup.
-            print(f"APPLE WALLET update-list skip {serial}: {e}")
+            # Do not advance the device cursor past a pass we could not inspect.
+            raise HTTPException(status_code=503, detail='Wallet update lookup temporarily unavailable', headers={'Retry-After': '15'}) from e
 
     if not changed_serials:
         return Response(status_code=204)
@@ -41116,16 +41192,10 @@ async def apple_get_updated_pass(pass_type_identifier: str, serial_number: str, 
         customer_ts = _parse_ts(customer.get('updated_at'))
         ann_ts_raw = (announcement or {}).get('updated_at') or (announcement or {}).get('created_at')
         ann_ts = _parse_ts(ann_ts_raw)
-        candidates = [t for t in (contract_ts, customer_ts, ann_ts) if t]
-        if not candidates:
-            last_modified = datetime.utcnow().isoformat()
-            last_modified_ts = None
-        elif ann_ts and ann_ts == max(candidates):
-            last_modified, last_modified_ts = ann_ts_raw, ann_ts
-        elif contract_ts and contract_ts == max(candidates):
-            last_modified, last_modified_ts = (contract or {}).get('updated_at'), contract_ts
-        else:
-            last_modified, last_modified_ts = customer.get('updated_at'), customer_ts
+        dirty_ts = _apple_pass_dirty_at(serial_number)
+        candidates = [t for t in (contract_ts, customer_ts, ann_ts, dirty_ts) if t]
+        last_modified_ts = max(candidates) if candidates else datetime.utcnow()
+        last_modified = last_modified_ts.isoformat()
 
         since_ts = _parse_ts(if_modified_since)
         if (last_modified_ts and since_ts and
@@ -52050,14 +52120,22 @@ def _geofence_public(config, branches=None) -> dict:
             lng = float(pin.get('longitude'))
         except (TypeError, ValueError):
             continue
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            continue
         pins.append({'branch_public_id': pin.get('branch_public_id'), 'label': pin.get('label') or '', 'message': str(pin.get('message') or '')[:120], 'latitude': lat, 'longitude': lng})
     try:
         radius = int(raw.get('radius_meters') or 150)
     except (TypeError, ValueError):
         radius = 150
     radius = max(GEOFENCE_MIN_RADIUS_METERS, min(GEOFENCE_MAX_RADIUS_METERS, radius))
-    per_day = max(1, min(5, int(raw.get('max_per_day') or 1)))
-    per_week = max(per_day, min(20, int(raw.get('max_per_week') or 3)))
+    try:
+        per_day = max(1, min(5, int(raw.get('max_per_day') or 1)))
+    except (TypeError, ValueError, OverflowError):
+        per_day = 1
+    try:
+        per_week = max(per_day, min(20, int(raw.get('max_per_week') or 3)))
+    except (TypeError, ValueError, OverflowError):
+        per_week = max(per_day, 3)
     return {
         'enabled': bool(raw.get('enabled')),
         'message': str(raw.get('message') or GEOFENCE_DEFAULT_MESSAGE)[:120],
@@ -52100,7 +52178,7 @@ def _branch_region_rows(business_id):
     if not supabase or not business_id:
         return []
     try:
-        return supabase.table("branches").select("public_id,name,geo_region").eq("business_id", business_id).execute().data or []
+        return [row for row in (supabase.table("branches").select("public_id,name,geo_region,is_active").eq("business_id", business_id).execute().data or []) if row.get("is_active") is not False]
     except Exception:
         return []
 
@@ -52154,7 +52232,6 @@ def _apple_location(pin, config, label):
         "latitude": float(pin["latitude"]),
         "longitude": float(pin["longitude"]),
         "relevantText": _apple_nearby_text(pin.get("message") or config.get("message"), label),
-        "maxDistance": int(config.get("radius_meters") or GEOFENCE_MIN_RADIUS_METERS),
     }
 
 
@@ -52167,21 +52244,27 @@ def apple_geofence_locations(business: dict, customer: dict = None) -> list:
     branches = {row.get("public_id"): row for row in _branch_region_rows(business.get("id"))}
     region = _customer_geo_region(customer, business)
     own = []
+    seen = set()
     for pin in config.get("pins") or []:
+        if pin.get("branch_public_id") and pin["branch_public_id"] not in branches:
+            continue
         try:
             latitude = float(pin.get("latitude"))
             longitude = float(pin.get("longitude"))
         except (TypeError, ValueError):
+            continue
+        point = (round(latitude, 6), round(longitude, 6))
+        if point in seen:
             continue
         pin_region = _pin_region(pin, business, branches)
         if region and pin_region and _region_key(pin_region) != _region_key(region):
             continue
         branch = branches.get(pin.get("branch_public_id")) or {}
         name = branch.get("name") or business.get("name") or "this store"
-        own.append(_apple_location({**pin, "latitude": latitude, "longitude": longitude}, config, "You're near " + name))
+        own.append(_apple_location({**pin, "latitude": point[0], "longitude": point[1]}, config, "You're near " + name))
+        seen.add(point)
         if len(own) >= GEOFENCE_APPLE_LOCATION_CAP:
             return own[:GEOFENCE_APPLE_LOCATION_CAP]
-    seen = {(item["latitude"], item["longitude"]) for item in own}
     for row in _highlighted_businesses(region):
         if len(own) >= GEOFENCE_APPLE_LOCATION_CAP:
             break
@@ -52196,6 +52279,8 @@ def apple_geofence_locations(business: dict, customer: dict = None) -> list:
             continue
         other_branches = {item.get("public_id"): item for item in _branch_region_rows(other.get("id"))}
         for pin in other_config.get("pins") or []:
+            if pin.get("branch_public_id") and pin["branch_public_id"] not in other_branches:
+                continue
             pin_region = _pin_region(pin, other, other_branches)
             if region and pin_region and _region_key(pin_region) != _region_key(region):
                 continue
@@ -52219,7 +52304,7 @@ def _geofence_branch_rows(business_id) -> list:
         rows = supabase.table('branches').select('id,public_id,name,address,is_active').eq('business_id', business_id).execute().data or []
     except Exception:
         rows = []
-    return [{'public_id': row.get('public_id'), 'name': row.get('name'), 'address': row.get('address')} for row in rows]
+    return [{'public_id': row.get('public_id'), 'name': row.get('name'), 'address': row.get('address')} for row in rows if row.get('is_active') is not False]
 
 
 @app.get('/api/v1/business/{public_id}/geofence')
@@ -52238,18 +52323,32 @@ def get_geofence_config(public_id: str, authorization: str = Header(default=''))
 
 
 def _refresh_saved_geofence_passes(business: dict) -> int:
-    """Ask saved Apple cards to download again after nearby alerts are switched."""
+    """Refresh registered passes in bounded pages without a provider-wide message."""
     if not supabase or not business.get('id'):
         return 0
-    try:
-        customers = supabase.table('customers').select('public_id').eq('business_id', business.get('id')).limit(5000).execute().data or []
-    except Exception as exc:
-        print(f'GEOFENCE pass refresh lookup error: {exc}')
-        return 0
-    public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
-    _mark_apple_pass_dirty(public_ids)
-    sent = _push_apple_wallet_to_customer_public_ids(public_ids, business=business)
-    log_event('geofence_power', 'info', business_slug=business.get('public_id'), enabled=int(bool((_geofence_load(business) or {}).get('enabled'))), apple_targets=len(public_ids), apple_pushes=sent)
+    sent = 0
+    total = 0
+    offset = 0
+    page_size = 200
+    while True:
+        try:
+            customers = (supabase.table('customers').select('public_id')
+                .eq('business_id', business.get('id')).order('id')
+                .range(offset, offset + page_size - 1).execute().data or [])
+        except Exception as exc:
+            log_event('geofence_refresh_incomplete', 'warning', business_slug=business.get('public_id'),
+                processed=total, error_type=type(exc).__name__)
+            break
+        public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
+        if public_ids:
+            sent += int(_push_apple_wallet_to_customer_public_ids(public_ids, business=business))
+            total += len(public_ids)
+        if len(customers) < page_size:
+            break
+        offset += page_size
+    log_event('geofence_power', 'info', business_slug=business.get('public_id'),
+        enabled=int(bool((_geofence_load(business) or {}).get('enabled'))),
+        apple_targets=total, apple_pushes=sent, delivery_status='unconfirmed')
     return sent
 
 
@@ -52272,12 +52371,16 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         raise HTTPException(status_code=400, detail=f'This business can save {pin_cap} location{"s" if pin_cap != 1 else ""}, one per branch. Apple Wallet also caps a pass at {GEOFENCE_APPLE_LOCATION_CAP}.')
     seen = set()
     pins = []
+    allowed_branches = {row.get('public_id') for row in branches if row.get('public_id')}
     for pin in payload.pins:
         branch_id = pin.branch_public_id or ''
-        if branch_id and branch_id in seen:
+        if branch_id and branch_id not in allowed_branches:
+            raise HTTPException(status_code=400, detail='Choose an active branch belonging to this business.')
+        if not branch_id and len(allowed_branches) > 1:
+            raise HTTPException(status_code=400, detail='Select a branch for each nearby location.')
+        if branch_id in seen:
             raise HTTPException(status_code=400, detail='Each branch can have only one nearby location.')
-        if branch_id:
-            seen.add(branch_id)
+        seen.add(branch_id)
         pins.append({
             'branch_public_id': pin.branch_public_id,
             'label': (pin.label or '').strip()[:80],
@@ -52294,9 +52397,13 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         'pins': pins,
         'updated_at': datetime.utcnow().isoformat(),
     }
-    was_on = bool(_geofence_load(business).get('enabled'))
+    previous = _geofence_public(_geofence_load(business))
+    current = _geofence_public(config)
+    relevant_keys = ('enabled', 'message', 'radius_meters', 'pins')
+    apple_changed = any(previous.get(key) != current.get(key) for key in relevant_keys)
+    should_refresh = apple_changed and (previous['enabled'] or current['enabled'])
     try:
-        supabase.table('businesses').update({'geofence_config': config}).eq('id', business.get('id')).execute()
+        supabase.table('businesses').update({'geofence_config': config, 'updated_at': config['updated_at']}).eq('id', business.get('id')).execute()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f'Run geofence_notifications.sql first. {friendly_db_error(exc)}')
     business['geofence_config'] = config
@@ -52304,7 +52411,7 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         sync_google_geofence_locations(business)
     except Exception as exc:
         print(f'GEOFENCE Google class update warning: {exc}')
-    if was_on != bool(config.get('enabled')):
+    if should_refresh:
         _refresh_saved_geofence_passes(business)
     return _geofence_public(config, branches)
 
@@ -52362,60 +52469,47 @@ def resolve_geofence_link(public_id: str, payload: dict, authorization: str = He
     return {'latitude': round(direct[0], 6), 'longitude': round(direct[1], 6), 'source_url': final_url}
 
 
+@app.get('/api/v1/business/{public_id}/geofence/preview')
 @app.post('/api/v1/business/{public_id}/geofence/test')
-def test_geofence_notification(public_id: str, authorization: str = Header(default='')):
-    """Wake every saved Apple and Google card for this business.
-
-    LoyaltyTree cannot see which phones are physically inside the radius.
-    Wallet delivers this test to every saved card. Apple still shows the
-    location alert only when that phone is inside the saved pin.
-    """
+def test_geofence_notification(public_id: str, authorization: str = Header(default=''), customer_public_id: Optional[str] = None):
+    """Inspect the stored configuration without contacting any Wallet devices."""
     require_owner_session(public_id, authorization)
     business = safe_get_business(public_id)
     if not business:
         raise HTTPException(status_code=404, detail='Business not found')
     if not business_has_plan_feature(business, 'geofence_notifications'):
         raise HTTPException(status_code=403, detail='Nearby notifications are not included on this plan.')
-    config = _geofence_load(business)
+    config = _geofence_public(_geofence_load(business))
     if not config.get('enabled') or not config.get('pins'):
-        raise HTTPException(status_code=400, detail='Save an enabled pin before sending a test.')
-    message = (config.get('message') or GEOFENCE_DEFAULT_MESSAGE)[:120]
-    try:
-        customers = supabase.table('customers').select('public_id').eq('business_id', business.get('id')).limit(5000).execute().data or []
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=friendly_db_error(exc))
-    public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
-    try:
-        supabase.table('businesses').update({'updated_at': datetime.utcnow().isoformat()}).eq('id', business.get('id')).execute()
-    except Exception as exc:
-        print(f'GEOFENCE TEST stamp error: {exc}')
-    _mark_apple_pass_dirty(public_ids)
-    apple_sent = _push_apple_wallet_to_customer_public_ids(public_ids, business=business)
-    google_sent = 0
-    tested = []
-    stamp = int(datetime.utcnow().timestamp())
-    for class_id in _google_geofence_class_ids(business):
-        accepted = bool(send_wallet_class_message(class_id, business.get('name') or 'LoyaltyTree', message, f"geo-test-{business.get('public_id')}-{stamp}"))
-        google_sent += int(accepted)
-        tested.append(class_id)
-        log_event('geofence_test', 'info' if accepted else 'warning',
-            business_slug=business.get('public_id'), class_id=class_id,
-            google_accepted=int(accepted), apple_targets=len(public_ids),
-            benefits_class=class_id.endswith(lt_wallet.GOOGLE_CLASS_SUFFIX),
-            pins=len(config.get('pins') or []))
-    class_id = tested[0] if tested else None
+        raise HTTPException(status_code=400, detail='Save an enabled pin before testing.')
+    # A targeted preview never sends a push or returns customer identity.
+    # Scope the lookup to the authenticated merchant, even for shared Wallet topics.
+    if customer_public_id is not None:
+        try:
+            rows = (supabase.table('customers').select('*').eq('business_id', business['id'])
+                    .eq('public_id', customer_public_id).limit(1).execute().data or [])
+        except Exception:
+            raise HTTPException(status_code=503, detail='Customer preview temporarily unavailable.')
+        if not rows:
+            raise HTTPException(status_code=404, detail='Customer not found.')
+        locations = apple_geofence_locations(business, rows[0])
+    else:
+        locations = apple_geofence_locations(business)
     verify = verify_google_geofence_locations(business)
     stored_counts = [row.get('stored') for row in verify if row.get('stored') is not None]
     return {
-        'apple_pushes_sent': apple_sent,
-        'google_class_notified': bool(google_sent),
+        'test_mode': 'dry_run',
+        'apple_pushes_sent': 0,
+        'google_class_notified': False,
+        'apple_locations': locations,
+        'apple_max_distance_meters': config['radius_meters'],
         'google_locations_sent': len(google_merchant_locations(business)),
         'google_locations_stored': max(stored_counts) if stored_counts else 0,
         'google_locations_matched': int(bool(verify) and all(row.get('matched') for row in verify)),
-        'members_checked': len(public_ids),
-        'message': message,
-        'radius_filter': 'unavailable',
-        'note': 'Sent to every saved Wallet card. The server cannot see who is inside the radius.',
+        'members_checked': int(customer_public_id is not None),
+        'message': config['message'],
+        'radius_filter': 'device_managed',
+        'note': 'Configuration check only. No customer notifications sent. Wallet controls nearby display.',
     }
 
 
@@ -52550,6 +52644,13 @@ except ImportError:
     from menu_order_access import register_menu_order_access_routes
 register_menu_order_access_routes(app, operator=_menu_order_operator)
 try:
+    from .staff_notifications import register_staff_notification_routes
+except ImportError:
+    from staff_notifications import register_staff_notification_routes
+register_staff_notification_routes(app, db=supabase, operator=_menu_order_operator,
+    enabled=lambda: os.getenv('LT_STAFF_NOTICES_ENABLED') == 'true', event_logger=log_event)
+
+try:
     from .menu_staff_intelligence import register_menu_staff_intelligence
 except ImportError:
     from menu_staff_intelligence import register_menu_staff_intelligence
@@ -52561,7 +52662,7 @@ except ImportError:
     from menu_order_push import register_menu_order_push_routes
 # New-order push (FCM). Off until FIREBASE_SERVICE_ACCOUNT_JSON is set on Render.
 _menu_order_push = register_menu_order_push_routes(app, db=supabase, operator=_menu_order_operator,
-    get_business=safe_get_business)
+    get_business=safe_get_business, event_logger=log_event)
 def _verify_menu_void_credential(request, business, scope, credential):
     """Fresh credential check scoped to the authenticated actor, never persisted in an audit row."""
     role = scope.get('role')

@@ -38,7 +38,8 @@ def build_merchant_sender(environ,*,sender_factory=FcmSender):
         if payload.get("audience")!="merchant" or payload.get("type") not in {"support_message","weekly_recap"}:
             return False
         data={**payload,"business":device["business"]}
-        return sender.send(device["token"],data,platform="android")=="ok"
+        result=sender.send(device["token"],data,platform="android")
+        return "unregistered" if result=="unregistered" else result=="ok"
     return send
 
 def run_notification_batch(repository,worker,*,resolve,authorize_device,send,limit=20):

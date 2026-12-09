@@ -1,14 +1,14 @@
 """Private notification worker; independent of the web process.
 Inbox and push are separate gates. Team push and iOS remain unavailable.
 """
-import os,json
+import os,json,asyncio,time
 from .platform_notifications import NotificationRepository
 from .platform_notification_worker import NotificationWorker
 from .platform_notification_access import resolve_recipients
 from .platform_merchant_push import build_merchant_device_resolver,build_merchant_sender,run_notification_batch
 from .platform_feature_repository import FeatureRepository
 
-def run(config,*,connect=None,source_db=None,sender_factory=None,limit=20):
+def run(config,*,connect=None,source_db=None,sender_factory=None,limit=20,log=None):
     if config.get("LT_NOTIFICATION_WORKER_ENABLED")!="true":
         return {"status":"disabled"}
     if not 1<=limit<=50:raise ValueError("Invalid batch size")
@@ -30,7 +30,7 @@ def run(config,*,connect=None,source_db=None,sender_factory=None,limit=20):
             source_db=create_client(config["LT_NOTIFICATION_SOURCE_URL"],config["LT_NOTIFICATION_SOURCE_KEY"])
         devices,authorize=build_merchant_device_resolver(source_db,available)
         send=build_merchant_sender(config,**({"sender_factory":sender_factory} if sender_factory else {}))
-        return {"status":"enabled",**run_notification_batch(repository,NotificationWorker(db),
+        return {"status":"enabled",**run_notification_batch(repository,NotificationWorker(db,log=log),
             resolve=lambda cur,event:resolve_recipients(cur,event,devices),
             authorize_device=authorize,send=send,limit=limit)}
     # Inbox-only mode does not claim or cancel existing push jobs.
@@ -39,6 +39,33 @@ def run(config,*,connect=None,source_db=None,sender_factory=None,limit=20):
         stats["inbox"]+=repository.materialize(event,resolve_recipients=resolve_recipients)
         stats["events"]+=1
     return stats
+
+def web_worker_enabled(config):
+    return (config.get("LT_NOTIFICATION_WORKER_ENABLED")=="true"
+            and config.get("LT_NOTIFICATION_WEB_LOOP_ENABLED")=="true")
+
+async def web_worker_loop(config,*,log,run_once=run,sleep=asyncio.sleep,paused=lambda:False):
+    """Single bounded batch at a time per web process, no keep-alive pings.
+    Durable DB leases protect concurrent instances. A restart may interrupt
+    a batch; the queue is recovered on the next run, not kept in memory.
+    """
+    if not web_worker_enabled(config):
+        return
+    while True:
+        started=time.monotonic()
+        try:
+            if paused():
+                log("notification_worker_tick","info",outcome="memory_pressure_skip")
+            else:
+                result=await asyncio.to_thread(run_once,config,limit=3,log=log)
+                log("notification_worker_tick","info",outcome=result.get("status","unknown"),
+                    elapsed_ms=round((time.monotonic()-started)*1000),
+                    **{k:int(result.get(k,0)) for k in ("events","inbox","sent","retry","failed","cancelled","lease_lost")})
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log("notification_worker_tick","warning",outcome="failed",error_type=type(exc).__name__)
+        await sleep(60)
 
 def main():
     print(json.dumps(run(os.environ)))
