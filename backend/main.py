@@ -14728,13 +14728,19 @@ async def start_keep_alive():
     app.state.memory_task = asyncio.create_task(memory_sampler(log_event))
     # Optional bounded notification polling on the existing web instance.
     # Disabled unless both flags are explicitly enabled after release approval.
-    try:
-        from .platform_notification_runtime import web_worker_enabled, web_worker_loop
-    except ImportError:
-        from platform_notification_runtime import web_worker_enabled, web_worker_loop
-    if web_worker_enabled(os.environ):
-        app.state.platform_notification_task = asyncio.create_task(
-            web_worker_loop(os.environ, log=log_event, paused=memory_pressure.paused))
+    if os.getenv('LT_NOTIFICATION_WORKER_ENABLED') == 'true' and os.getenv('LT_NOTIFICATION_WEB_LOOP_ENABLED') == 'true':
+        try:
+            # Render may launch main:app from backend/ instead of backend.main:app.
+            import sys
+            from pathlib import Path
+            repo_root = str(Path(__file__).resolve().parent.parent)
+            if repo_root not in sys.path:
+                sys.path.append(repo_root)
+            from backend.platform_notification_runtime import web_worker_loop
+            app.state.platform_notification_task = asyncio.create_task(
+                web_worker_loop(os.environ, log=log_event, paused=memory_pressure.paused))
+        except Exception as exc:
+            log_event('notification_worker_tick','error',outcome='startup_failed',error_type=type(exc).__name__)
 
 
 @app.on_event("shutdown")
