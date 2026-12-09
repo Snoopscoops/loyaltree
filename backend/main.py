@@ -1733,23 +1733,42 @@ def require_announcement_session(public_id: str, authorization: str):
     their *current* assigned branch; every manager announcement endpoint then
     enforces that branch as the maximum audience scope.
     """
+    def audit(outcome, reason, role=None, branch=None):
+        log_event('notification_authorization', 'info' if outcome == 'allowed' else 'warning',
+                  business_slug=public_id, outcome=outcome, reason=reason,
+                  actor_role=role, branch_id=(branch or {}).get('id'))
+
     if not authorization or not authorization.startswith('Bearer '):
+        audit('denied', 'missing_session')
         raise HTTPException(status_code=401, detail='Authentication required')
     claims = verify_staff_session_token(authorization.split(' ', 1)[1])
     if not claims:
+        audit('denied', 'invalid_session')
         raise HTTPException(status_code=401, detail='Session expired - please log in again')
     if claims.get('business_public_id') != public_id:
+        audit('denied', 'business_mismatch')
         raise HTTPException(status_code=403, detail='Session does not match this business')
     role = str(claims.get('role') or '').lower()
     if role == 'owner':
-        require_owner_session(public_id, authorization)
+        try:
+            require_owner_session(public_id, authorization)
+        except HTTPException:
+            audit('denied', 'owner_session_rejected', 'owner')
+            raise
         business = safe_get_business(public_id)
         if not business:
             raise HTTPException(status_code=404, detail='Business not found')
+        audit('allowed', 'owner', role)
         return role, business, None, None
     if role == 'manager':
-        _, business, manager, branch = require_branch_manager_session(public_id, authorization)
+        try:
+            _, business, manager, branch = require_branch_manager_session(public_id, authorization)
+        except HTTPException:
+            audit('denied', 'manager_session_or_branch_rejected', 'manager')
+            raise
+        audit('allowed', 'manager', role, branch)
         return role, business, manager, branch
+    audit('denied', 'role_not_allowed', 'cashier' if role == 'cashier' else 'other')
     raise HTTPException(status_code=403, detail='Owner or manager access required')
 
 
@@ -28281,10 +28300,15 @@ async def create_announcement(
 
     # Posting is immediate: every newly created announcement is active and the
     # Wallet notification is attempted right away. Editing later remains silent.
+    log_event('notification_attempt', business_slug=public_id, announcement_id=created.get('id'),
+              actor_role=actor_role, action='create', target_scope=created.get('target_scope') or 'business',
+              branch_id=created.get('branch_id'), stage='start')
     begin_apple_delivery()
     try:
         result = await asyncio.to_thread(_send_announcement_notification, business, created, False)
-    except Exception:
+    except Exception as exc:
+        log_event('notification_attempt', 'error', business_slug=public_id, announcement_id=created.get('id'),
+                  action='create', stage='failed', error_type=type(exc).__name__)
         log_push("create", business, created, actor_role, {})
         raise
     log_push("create", business, created, actor_role, result)
@@ -28444,10 +28468,15 @@ async def notify_announcement(
         f"announcement={announcement_id} business={public_id} actor={actor_role} "
         f"scope={ann.get('target_scope') or 'business'} program={ann.get('program_public_id') or 'all'}"
     )
+    log_event('notification_attempt', business_slug=public_id, announcement_id=ann.get('id'),
+              actor_role=actor_role, action='resend', target_scope=ann.get('target_scope') or 'business',
+              branch_id=ann.get('branch_id'), stage='start')
     begin_apple_delivery()
     try:
         result = await asyncio.to_thread(_send_announcement_notification, business, ann, True)
-    except Exception:
+    except Exception as exc:
+        log_event('notification_attempt', 'error', business_slug=public_id, announcement_id=ann.get('id'),
+                  action='resend', stage='failed', error_type=type(exc).__name__)
         log_push("resend", business, ann, actor_role, {})
         raise
     log_push("resend", business, ann, actor_role, result)
