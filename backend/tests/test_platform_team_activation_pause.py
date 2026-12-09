@@ -26,3 +26,10 @@ def test_pause_rejects_invitation_accept_before_repository_call():
     app.include_router(build_team_router(verified_session=lambda: VerifiedSession("subject","owner@example.com",True,True), repository=object(), send_invitation=forbidden, invitations_enabled=False))
     response = TestClient(app).post("/api/v1/platform/team/invitations/accept", json={"token":"a"*43})
     assert response.status_code == 503
+
+
+def test_runtime_signin_config_exposes_only_public_fields():
+    app=FastAPI()
+    assert register_platform_team(app,send_email=forbidden,connect=forbidden,env={**CONFIG,"LT_TEAM_INVITATIONS_DISABLED":"true","LT_PHASE5_MONITORING_ENABLED":"true"},monitoring_source=lambda:None)
+    result=TestClient(app).get("/api/v1/platform/team/sign-in-config").json()
+    assert result=={"auth_origin":"https://test.supabase.co","publishable_key":"sb_publishable_test","modules_enabled":False,"monitoring_enabled":True}

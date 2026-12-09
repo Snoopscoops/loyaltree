@@ -5,9 +5,6 @@ import PlatformFeatureAdmin from './PlatformFeatureAdmin'
 import PlatformHelpCenter from './PlatformHelpCenter'
 import PlatformAdminMonitoring from './PlatformAdminMonitoring'
 
-const authOrigin = (import.meta.env.VITE_LT_TEAM_AUTH_URL || '').replace(/\/$/, '')
-const publicKey = import.meta.env.VITE_LT_TEAM_AUTH_PUBLISHABLE_KEY || ''
-const enabled = import.meta.env.VITE_LT_PLATFORM_TEAM_ENABLED === 'true' && /^https:\/\/[^/]+$/.test(authOrigin) && Boolean(publicKey)
 const baseStyle = {maxWidth: 460, margin: '32px auto', padding: 24, background: '#fff', borderRadius: 16, color: '#163b38'}
 const inputStyle = {width:'100%',boxSizing:'border-box',padding:12,margin:'8px 0 16px',border:'1px solid #b7ccc8',borderRadius:8}
 const buttonStyle = {padding:'12px 18px',border:0,borderRadius:8,background:'#087b70',color:'white'}
@@ -19,7 +16,31 @@ export default function PlatformTeamPortal({API_BASE}) {
     return /^[A-Za-z0-9_-]{43}$/.test(value || '') ? value : ''
   })
   const [tab,setTab]=useState('account')
-  const modules=import.meta.env.VITE_LT_MODULES_ENABLED==='true'
+  const [config,setConfig]=useState(null)
+  const [configLoading,setConfigLoading]=useState(true)
+  const authOrigin=config?.auth_origin||''
+  const publicKey=config?.publishable_key||''
+  const enabled=Boolean(config)
+  const modules=config?.modules_enabled===true
+  const monitoring=config?.monitoring_enabled===true
+  useEffect(()=>{
+    let active=true
+    const controller=new AbortController()
+    setConfig(null);setConfigLoading(true)
+    async function load(){
+      try{
+        const res=await fetch(API_BASE+'/api/v1/platform/team/sign-in-config',{credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal})
+        if(!res.ok)throw Error('Team disabled')
+        const data=await res.json()
+        const origin=new URL(data.auth_origin)
+        if(origin.protocol!=='https:'||!/^([a-z0-9-]+)\.supabase\.co$/.test(origin.hostname)||origin.origin!==data.auth_origin||typeof data.publishable_key!=='string'||!data.publishable_key.startsWith('sb_publishable_'))throw Error('Invalid team configuration')
+        if(active)setConfig({auth_origin:data.auth_origin,publishable_key:data.publishable_key,modules_enabled:data.modules_enabled===true,monitoring_enabled:data.monitoring_enabled===true})
+      }catch{if(active)setConfig(null)}
+      finally{if(active)setConfigLoading(false)}
+    }
+    load()
+    return()=>{active=false;controller.abort()}
+  },[API_BASE])
   const [email,setEmail] = useState('')
   const [password,setPassword] = useState('')
   const [access,setAccess] = useState('')
@@ -36,14 +57,14 @@ export default function PlatformTeamPortal({API_BASE}) {
     })
     if(!response.ok) throw new Error('Team API request rejected')
     return response.json()
-  },[API_BASE])
+  },[API_BASE,enabled])
   const request = useCallback((path,options)=>requestWith(access,path,options),[access,requestWith])
   const moduleRequest=useCallback(async(base,path,{method='GET',body}={})=>{
-    if(!modules||!access)throw Error('Module disabled')
+    if((base==='/api/v1/platform/monitoring'?!monitoring:!modules)||!access)throw Error('Module disabled')
     const response=await fetch(API_BASE+base+path,{method,credentials:'omit',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+access,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})})
     if(!response.ok)throw Error('Request rejected')
     return response.json()
-  },[modules,access,API_BASE])
+  },[modules,monitoring,access,API_BASE])
   const supportRequest=useCallback((path,opts)=>moduleRequest('/api/v1/support',path,opts),[moduleRequest])
   const featureRequest=useCallback((path,opts)=>moduleRequest('/api/v1/platform/features',path,opts),[moduleRequest])
   const monitoringRequest=useCallback((path,opts)=>moduleRequest('/api/v1/platform/monitoring',path,opts),[moduleRequest])
@@ -78,6 +99,7 @@ export default function PlatformTeamPortal({API_BASE}) {
     } catch {setAccess('');setMember(null);setFreshUntil(0);setError('Team sign-in failed. Check your verified identity, invitation and account access.')}
     finally{setPassword('');setBusy(false)}
   }
+  if(configLoading) return <main style={baseStyle}><h1>LoyaltyTree Team</h1><p role="status">Checking team availability…</p></main>
   if(!enabled) return <main style={baseStyle}><h1>LoyaltyTree Team</h1><p>Team access is not enabled.</p></main>
   if(!member) return <main style={baseStyle}><h1>LoyaltyTree Team</h1><p>{inviteToken?'Sign in to activate your invitation.':'Sign in using your individual team account.'}</p>
     {error&&<p role="alert">{error}</p>}
@@ -85,14 +107,15 @@ export default function PlatformTeamPortal({API_BASE}) {
     <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)} style={inputStyle}/></label>
     <button disabled={busy} style={buttonStyle}>{busy?'Signing in…':'Sign in'}</button></form></main>
   return <main><header style={{padding:16,display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><strong>LoyaltyTree Team</strong><button onClick={signOut} style={buttonStyle}>Sign out / Reauthenticate</button></header>
-    {modules&&<nav style={{display:'flex',gap:8,padding:16,flexWrap:'wrap'}}>
+    {(modules||monitoring)&&<nav style={{display:'flex',gap:8,padding:16,flexWrap:'wrap'}}>
       <button onClick={()=>setTab('account')}>Team account</button>
       {member.roles.some(r=>['super_admin','operations_admin','finance_admin','technical_admin','support_lead','support_agent','sales_accounts'].includes(r))&&<button onClick={()=>setTab('support')}>Chats</button>}
-      {member.roles.includes('super_admin')&&<><button onClick={()=>setTab('features')}>Feature Controls</button><button onClick={()=>setTab('monitoring')}>Business & Notification Health</button></>}
+      {modules&&member.roles.includes('super_admin')&&<button onClick={()=>setTab('features')}>Feature Controls</button>}
+      {monitoring&&member.roles.includes('super_admin')&&<button onClick={()=>setTab('monitoring')}>Business & Notification Health</button>}
       <button onClick={()=>setTab('help')}>Help Center</button>
     </nav>}
     {modules&&tab==='support'&&member.roles.some(r=>['super_admin','operations_admin','finance_admin','technical_admin','support_lead','support_agent','sales_accounts'].includes(r))?<SupportConversation mode="team" request={supportRequest} enabled/>:
-    modules&&tab==='monitoring'&&member.roles.includes('super_admin')?<PlatformAdminMonitoring request={monitoringRequest} sessionKey={access}/>: 
+    monitoring&&tab==='monitoring'&&member.roles.includes('super_admin')?<PlatformAdminMonitoring request={monitoringRequest} sessionKey={access}/>: 
     modules&&tab==='features'&&member.roles.includes('super_admin')?<PlatformFeatureAdmin request={featureRequest} reauthenticate={reauthenticate} enabled/>:
     modules&&tab==='help'?<PlatformHelpCenter audience="team" enabled/>:
     member.roles.includes('super_admin')?<PlatformTeamManagement request={request} reauthenticate={reauthenticate} selfId={member.id} enabled/>:
