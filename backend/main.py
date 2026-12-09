@@ -52485,6 +52485,39 @@ def resolve_geofence_link(public_id: str, payload: dict, authorization: str = He
     return {'latitude': round(direct[0], 6), 'longitude': round(direct[1], 6), 'source_url': final_url}
 
 
+@app.post('/api/v1/business/{public_id}/geofence/sync')
+def sync_saved_geofence(public_id: str, authorization: str = Header(default='')):
+    """Apply saved nearby settings to real Wallet cards, not a sample broadcast."""
+    require_owner_session(public_id, authorization)
+    business = safe_get_business(public_id)
+    if not business:
+        raise HTTPException(status_code=404, detail='Business not found')
+    if not business_has_plan_feature(business, 'geofence_notifications'):
+        raise HTTPException(status_code=403, detail='Nearby notifications are not included on this plan.')
+    config = _geofence_public(_geofence_load(business))
+    if config.get('enabled') and not config.get('pins'):
+        raise HTTPException(status_code=400, detail='Save a location before syncing enabled alerts.')
+    # The pass generator evaluates the saved effective schedule on retrieval.
+    # Never inject a promotional message or override a disabled schedule.
+    apple_accepted = _refresh_saved_geofence_passes(business)
+    google_verified = False
+    try:
+        sync_google_geofence_locations(business)
+        observations = verify_google_geofence_locations(business)
+        existing = [row for row in observations if row.get('status') != 404]
+        google_verified = bool(existing) and all(
+            row.get('status') == 200 and row.get('matched') for row in existing)
+    except Exception as exc:
+        log_event('geofence_refresh_incomplete', 'warning', business_slug=public_id,
+                  error_type=type(exc).__name__, provider='google')
+    log_event('geofence_live_sync', 'info', business_slug=public_id,
+              apple_accepted=apple_accepted, google_verified=google_verified,
+              effective_enabled=config.get('effective_enabled', config.get('enabled')))
+    return {'mode': 'live', 'apple_accepted': apple_accepted,
+            'google_verified': google_verified, 'delivery_status': 'unconfirmed',
+            'effective_enabled': config.get('effective_enabled', config.get('enabled'))}
+
+
 @app.get('/api/v1/business/{public_id}/geofence/preview')
 @app.post('/api/v1/business/{public_id}/geofence/test')
 def test_geofence_notification(public_id: str, authorization: str = Header(default=''), customer_public_id: Optional[str] = None):

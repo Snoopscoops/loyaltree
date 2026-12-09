@@ -131,15 +131,20 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
     setSaving(false)
   }
 
-  const sendTest = async () => {
-    if(dirty){setStatus('Save the settings before checking configuration.');return}
-    setStatus('Checking saved configuration…')
-    try{
-      const res=await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/geofence/preview`,{cache:'no-store'})
-      const data=await res.json().catch(()=>({}))
-      if(!res.ok||data.test_mode!=='dry_run')throw Error(detailOf(data,'Configuration check unavailable'))
-      setStatus('Configuration checked. Apple locations: '+(data.apple_locations||[]).length+'. Google stored locations: '+(data.google_locations_stored??'unknown')+'. No notifications sent.')
-    }catch(err){setStatus(err.message)}
+  const syncWalletCards = async () => {
+    if (dirty || saving) return
+    setSaving(true)
+    setStatus('Applying saved settings to Wallet cards…')
+    try {
+      const res = await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/geofence/sync`, {method:'POST'})
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.mode !== 'live') throw Error(detailOf(data, 'Wallet sync unavailable'))
+      setStatus('Wallet sync requested. Apple accepted: '+(data.apple_accepted ?? 0)+'. Google locations: '+(data.google_verified ? 'verified' : 'not confirmed')+'. Nearby alerts follow saved hours; device display is controlled by Wallet.')
+    } catch (err) {
+      setStatus(err.message || 'Wallet sync failed')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const useMyLocation = (index) => {
@@ -254,10 +259,10 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       <div className="lt-savebar">
         <button type="button" className="lt-secondary" disabled={(form.pins || []).length >= pinLimit} onClick={() => patch({ pins: [...form.pins, { branch_public_id: form.branches[0]?.public_id || '', label: '', message: form.message, latitude: '', longitude: '' }] })}>Add a location</button>
         <button type="button" className="lt-primary" disabled={saving || !dirty} onClick={() => save()}>{saving ? 'Saving...' : 'Save settings'}</button>
-        <button type="button" className="lt-secondary" disabled={!form.enabled || dirty || saving} onClick={sendTest}>Check configuration</button>
+        <button type="button" className="lt-secondary" disabled={dirty || saving} onClick={syncWalletCards}>Sync Wallet cards now</button>
         {dirty && <span className="lt-quiet">Changes are not saved yet.</span>}
       </div>
-      {status && <p className={status.startsWith('Alerts are') || status.startsWith('Test sent') || status.startsWith('Pin placed') ? 'lt-status good' : 'lt-status bad'}>{status}</p>}
+      {status && <p className={status.startsWith('Alerts are') || status.startsWith('Wallet sync requested') || status.startsWith('Settings saved') || status.startsWith('Pin placed') ? 'lt-status good' : 'lt-status bad'}>{status}</p>}
     </section>
   )
 }
