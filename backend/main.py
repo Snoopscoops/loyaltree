@@ -40893,7 +40893,7 @@ async def apple_list_updated_serials(device_library_identifier: str, pass_type_i
     # Response() rather than HTTPException (which always attaches
     # {"detail": ...}, even when detail is None).
     if not supabase:
-        return Response(status_code=204)
+        raise HTTPException(status_code=503, detail='Wallet database temporarily unavailable', headers={'Retry-After': '15'})
     try:
         rows = (
             supabase.table("apple_wallet_registrations")
@@ -40987,7 +40987,8 @@ async def apple_list_updated_serials(device_library_identifier: str, pass_type_i
         except Exception as e:
             # A single stale/bad registration must not break updates for every
             # other pass on the device. Skip it and log for cleanup.
-            print(f"APPLE WALLET update-list skip {serial}: {e}")
+            # Do not advance the device cursor past a pass we could not inspect.
+            raise HTTPException(status_code=503, detail='Wallet update lookup temporarily unavailable', headers={'Retry-After': '15'}) from e
 
     if not changed_serials:
         return Response(status_code=204)
