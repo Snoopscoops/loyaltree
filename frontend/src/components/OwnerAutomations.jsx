@@ -271,14 +271,15 @@ export default function OwnerAutomations({ API_BASE, user, active = true }) {
 
   const testGeofenceNotification = async () => {
     if (!geofenceLoaded || !geofence.feature_enabled) return
-    setGeofenceStatus('Sending test to saved Apple and Google cards...')
+    setGeofenceStatus('Checking saved Wallet location settings. No notifications will be sent…')
     try {
       const res = await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/geofence/test`, { method: 'POST' })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Test notification failed')
-      setGeofenceStatus(`Test sent to saved cards. Apple wakes: ${data.apple_pushes_sent || 0}. Google class: ${data.google_class_notified ? 'sent' : 'not sent'}. Wallet cannot filter by who is standing inside the radius.`)
+      if (!res.ok) throw new Error(data.detail || 'Location configuration check failed')
+      if (data.test_mode !== 'dry_run') throw new Error('Unexpected test response; verify the backend version before testing again.')
+      setGeofenceStatus(`Configuration checked. Apple locations: ${data.apple_locations?.length || 0}. No customer notifications sent. Wallet decides when a nearby pass appears; distance and repeat alerts are not guaranteed.`)
     } catch (err) {
-      setGeofenceStatus(err.message || 'Test notification failed')
+      setGeofenceStatus(err.message || 'Location configuration check failed')
     }
   }
 
