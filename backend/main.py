@@ -8109,12 +8109,20 @@ def verify_google_geofence_locations(business: dict) -> list:
                     continue
                 if response.status_code == 200:
                     try:
-                        stored = len((response.json() or {}).get('merchantLocations') or [])
+                        stored_locations = (response.json() or {}).get('merchantLocations') or []
+                        stored = len(stored_locations)
                     except Exception:
                         error_code = 'BAD_BODY'
                 else:
                     error_code, error_message = _google_wallet_error(response)
-                matched = stored == len(sent) if stored is not None else False
+                matched = False
+                if stored is not None:
+                    try:
+                        def points(items):
+                            return sorted((round(float(p['latitude']), 6), round(float(p['longitude']), 6)) for p in items)
+                        matched = points(stored_locations) == points(sent)
+                    except (KeyError, TypeError, ValueError):
+                        error_code = 'BAD_BODY'
                 log_event('geofence_google_verify', 'info' if matched else 'warning',
                     business_slug=slug, class_id=class_id, status=response.status_code,
                     sent=len(sent), stored=stored, matched=int(bool(matched)),
@@ -42495,6 +42503,7 @@ def rearm_google_nearby_alerts():
 
 
 _geofence_applied = {}
+_geofence_google_applied = {}
 _geofence_attempted = {}
 
 
@@ -42533,7 +42542,7 @@ def reconcile_geofence_schedules(limit=2):
         config = row['geofence_config']
         desired = state_key(config, now)
         key = (desired, highlight_key if desired[1] else ())
-        if _geofence_applied.get(slug) != key:
+        if _geofence_applied.get(slug) != key or _geofence_google_applied.get(slug) != desired:
             due.append((slug, row, key))
     # Prefer disabling, then least recently attempted; failed merchants cannot
     # monopolize the worker. Do not send any marketing notification.
@@ -42551,11 +42560,21 @@ def reconcile_geofence_schedules(limit=2):
             if not latest or latest[0].get('geofence_config') != row['geofence_config']:
                 continue
             business['geofence_config'] = latest[0]['geofence_config']
-            sync_google_geofence_locations(business, strict=True)
-            _refresh_saved_geofence_passes(business, strict=True)
-            _geofence_applied[slug] = key
-            completed += 1
-            log_event('geofence_schedule', 'info', business_slug=slug, active=int(key[0][1]), delivery_status='unconfirmed')
+            if _geofence_applied.get(slug) != key:
+                try:
+                    _refresh_saved_geofence_passes(business, strict=True)
+                    _geofence_applied[slug] = key
+                except Exception as exc:
+                    log_event('geofence_schedule', 'warning', business_slug=slug, provider='apple', reason='retry', error_type=type(exc).__name__)
+            if _geofence_google_applied.get(slug) != key[0]:
+                try:
+                    sync_google_geofence_locations(business, strict=True)
+                    _geofence_google_applied[slug] = key[0]
+                except Exception as exc:
+                    log_event('geofence_schedule', 'warning', business_slug=slug, provider='google', reason='retry', error_type=type(exc).__name__)
+            if _geofence_applied.get(slug) == key and _geofence_google_applied.get(slug) == key[0]:
+                completed += 1
+                log_event('geofence_schedule', 'info', business_slug=slug, active=int(key[0][1]), delivery_status='unconfirmed')
         except Exception as exc:
             log_event('geofence_schedule', 'warning', business_slug=slug, reason='retry', error_type=type(exc).__name__)
     return completed
@@ -52433,7 +52452,12 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
     except ImportError:
         from geofence_schedule import valid_schedule
     if not valid_schedule(start, end):
-        raise HTTPException(status_code=400, detail='Choose two different valid times (HH:MM), or clear both for all-day operation.')
+        if payload.enabled:
+            raise HTTPException(status_code=400, detail='Choose two different valid times (HH:MM), or clear both for all-day operation.')
+        # Never prevent emergency OFF due to an invalid schedule edit.
+        start, end = stored.get('daily_start'), stored.get('daily_end')
+        if not valid_schedule(start, end):
+            start = end = None
     config = {
         'enabled': bool(payload.enabled),
         'daily_start': start,
@@ -52460,7 +52484,7 @@ def save_geofence_config(public_id: str, payload: GeofenceConfigUpdate, authoriz
         print(f'GEOFENCE Google class update warning: {exc}')
     if should_refresh:
         _refresh_saved_geofence_passes(business)
-    return _geofence_public(config, branches)
+    return {**_geofence_public(config, branches), 'feature_enabled': business_has_plan_feature(business, 'geofence_notifications')}
 
 
 
@@ -52518,58 +52542,20 @@ def resolve_geofence_link(public_id: str, payload: dict, authorization: str = He
 
 @app.post('/api/v1/business/{public_id}/geofence/test')
 def test_geofence_notification(public_id: str, authorization: str = Header(default='')):
-    """Wake every saved Apple and Google card for this business.
-
-    LoyaltyTree cannot see which phones are physically inside the radius.
-    Wallet delivers this test to every saved card. Apple still shows the
-    location alert only when that phone is inside the saved pin.
-    """
+    """Read-only configuration diagnostic. Never broadcast to customer Wallets."""
     require_owner_session(public_id, authorization)
     business = safe_get_business(public_id)
     if not business:
         raise HTTPException(status_code=404, detail='Business not found')
-    if not business_has_plan_feature(business, 'geofence_notifications'):
-        raise HTTPException(status_code=403, detail='Nearby notifications are not included on this plan.')
-    config = _geofence_load(business)
-    if not config.get('enabled') or not config.get('pins'):
-        raise HTTPException(status_code=400, detail='Save an enabled pin before sending a test.')
-    message = (config.get('message') or GEOFENCE_DEFAULT_MESSAGE)[:120]
-    try:
-        customers = supabase.table('customers').select('public_id').eq('business_id', business.get('id')).limit(5000).execute().data or []
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=friendly_db_error(exc))
-    public_ids = [row.get('public_id') for row in customers if row.get('public_id')]
-    try:
-        supabase.table('businesses').update({'updated_at': datetime.utcnow().isoformat()}).eq('id', business.get('id')).execute()
-    except Exception as exc:
-        print(f'GEOFENCE TEST stamp error: {exc}')
-    _mark_apple_pass_dirty(public_ids)
-    apple_sent = _push_apple_wallet_to_customer_public_ids(public_ids, business=business)
-    google_sent = 0
-    tested = []
-    stamp = int(datetime.utcnow().timestamp())
-    for class_id in _google_geofence_class_ids(business):
-        accepted = bool(send_wallet_class_message(class_id, business.get('name') or 'LoyaltyTree', message, f"geo-test-{business.get('public_id')}-{stamp}"))
-        google_sent += int(accepted)
-        tested.append(class_id)
-        log_event('geofence_test', 'info' if accepted else 'warning',
-            business_slug=business.get('public_id'), class_id=class_id,
-            google_accepted=int(accepted), apple_targets=len(public_ids),
-            benefits_class=class_id.endswith(lt_wallet.GOOGLE_CLASS_SUFFIX),
-            pins=len(config.get('pins') or []))
-    class_id = tested[0] if tested else None
-    verify = verify_google_geofence_locations(business)
-    stored_counts = [row.get('stored') for row in verify if row.get('stored') is not None]
+    config = _geofence_public(_geofence_load(business))
     return {
-        'apple_pushes_sent': apple_sent,
-        'google_class_notified': bool(google_sent),
-        'google_locations_sent': len(google_merchant_locations(business)),
-        'google_locations_stored': max(stored_counts) if stored_counts else 0,
-        'google_locations_matched': int(bool(verify) and all(row.get('matched') for row in verify)),
-        'members_checked': len(public_ids),
-        'message': message,
-        'radius_filter': 'unavailable',
-        'note': 'Sent to every saved Wallet card. The server cannot see who is inside the radius.',
+        'mode': 'simulation',
+        'active_now': bool(config['active_now'] and business_has_plan_feature(business, 'geofence_notifications')),
+        'apple_pushes_sent': 0,
+        'google_class_notified': False,
+        'configured_pins': len(config['pins']),
+        'device_delivery': 'unverified',
+        'note': 'Read-only diagnostic. No notifications were sent. Wallet location relevance requires a physical device.',
     }
 
 
