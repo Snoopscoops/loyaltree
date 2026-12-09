@@ -3456,6 +3456,8 @@ class PointsBalanceAdjustRequest(BaseModel):
 
 
 class CampaignCreate(BaseModel):
+    qualification_window: Optional[dict] = None
+    redemption_window: Optional[dict] = None
     name: str = Field(min_length=2, max_length=160)
     description: Optional[str] = Field(default=None, max_length=1000)
     scope: Literal['nationwide', 'selected_branches', 'single_branch'] = 'nationwide'
@@ -3477,6 +3479,8 @@ class CampaignCreate(BaseModel):
 
 
 class CampaignUpdate(BaseModel):
+    qualification_window: Optional[dict] = None
+    redemption_window: Optional[dict] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=160)
     description: Optional[str] = Field(default=None, max_length=1000)
     scope: Optional[Literal['nationwide', 'selected_branches', 'single_branch']] = None
@@ -5918,6 +5922,36 @@ def safe_get_active_coupon(customer_id: int):
     coupons = safe_get_active_coupons(customer_id)
     return coupons[0] if coupons else None
 
+try:
+    from .campaign_coupon_policy import campaign_window as _campaign_window, normalize_window as _normalize_campaign_window
+except ImportError:
+    from campaign_coupon_policy import campaign_window as _campaign_window, normalize_window as _normalize_campaign_window
+
+
+def _campaign_has_hours(row):
+    return any(_normalize_campaign_window(row.get(key))['mode'] != 'all_day'
+               for key in ('qualification_window', 'redemption_window'))
+
+
+def _campaign_check_hours(payload, existing=None):
+    merged = {**(existing or {}), **payload}
+    for key in ('qualification_window', 'redemption_window'):
+        try:
+            window = _normalize_campaign_window(merged.get(key))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if key in payload:
+            if window['mode'] == 'all_day' and not (existing or {}).get(key):
+                payload.pop(key)
+            else:
+                payload[key] = window
+    # Publishing timed campaigns is intentionally blocked until all redemption
+    # routes share transactional enforcement. Date-only legacy campaigns stay live.
+    if _campaign_has_hours(merged) and merged.get('status', 'scheduled') != 'draft':
+        raise HTTPException(409, 'Timed campaigns are draft-only until checkout and Wallet safeguards are activated.')
+    return merged
+
+
 def _parse_campaign_date(value, field_name='date'):
     try:
         return datetime.fromisoformat(str(value)).date()
@@ -5983,6 +6017,8 @@ def _campaign_public(row: dict, branch_name_by_id: Optional[dict] = None) -> dic
     return {
         **row,
         'effective_status': _campaign_effective_status(row),
+        'qualification_availability': _campaign_window(row.get('qualifying_start_date'), row.get('qualifying_end_date'), row.get('qualification_window')),
+        'redemption_availability': _campaign_window(row.get('coupon_start_date'), row.get('coupon_end_date'), row.get('redemption_window')),
         'branch_ids': list(branch_ids),
         'branch_names': [branch_name_by_id.get(bid) for bid in branch_ids if branch_name_by_id.get(bid)],
     }
@@ -34139,6 +34175,7 @@ async def create_campaign(public_id: str, req: CampaignCreate, background_tasks:
         raise HTTPException(status_code=404, detail='Business not found')
     payload = req.dict()
     _campaign_validate_payload(payload)
+    _campaign_check_hours(payload)
     scope = payload.get('scope') or 'nationwide'
     branch_public_ids = list(dict.fromkeys(payload.pop('branch_public_ids', []) or []))
     if scope == 'single_branch' and len(branch_public_ids) != 1:
@@ -34183,7 +34220,8 @@ async def update_campaign(public_id: str, campaign_public_id: str, req: Campaign
     if current.get('automation_kind') == 'winback':
         raise HTTPException(409, 'Edit automatic win-back settings instead.')
     patch = req.dict(exclude_unset=True)
-    date_fields = {'qualifying_start_date', 'qualifying_end_date', 'coupon_start_date', 'coupon_end_date'}
+    _campaign_check_hours(patch, current)
+    date_fields = {'qualifying_start_date', 'qualifying_end_date', 'coupon_start_date', 'coupon_end_date', 'qualification_window', 'redemption_window'}
     schedule_edit = bool(date_fields.intersection(patch))
     if schedule_edit:
         if current.get('status') != 'draft' or set(patch) - date_fields:
