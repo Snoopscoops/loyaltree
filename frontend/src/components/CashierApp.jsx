@@ -1,3 +1,4 @@
+import StaffNotices from './StaffNotices'
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Html5QrcodeScanner } from 'html5-qrcode'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -1375,6 +1376,7 @@ function CashierApp({ API_BASE }) {
         {showDailyStock && <MenuDailyServings API_BASE={API_BASE} slug={businessSlug} request={inventoryRequest} />}
       </section>}
 
+      {!isOwner && sessionToken && businessSlug && <StaffNotices API_BASE={API_BASE} businessSlug={businessSlug} token={sessionToken} role="cashier"/>}
       {/* Message Area */}
       {message && (
         <div style={message.includes('✅') || message.includes('🎉') ? styles.successToast : styles.errorToast}>

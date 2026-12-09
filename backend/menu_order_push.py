@@ -31,6 +31,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 
 from fastapi import Header, HTTPException, Request
@@ -214,7 +215,7 @@ def order_message(business, order):
     }
 
 
-def recipients(db, business_id, branch_public_id):
+def recipients(db, business_id, branch_public_id, *, event_logger=None):
     """Device rows that should ring for an order of this branch."""
     devices = _rows(db.table(TABLE).select('*').eq('business_id', business_id).limit(MAX_DEVICES).execute())
     if not devices:
@@ -233,7 +234,12 @@ def recipients(db, business_id, branch_public_id):
                 branch_map = {b.get('id'): b for b in branch_rows}
             fresh = True
         except Exception as e:
-            _log(f'staff lookup failed, using saved branch scope: {e}')
+            if event_logger:
+                try:
+                    event_logger('order_notification_summary','warning',business_id=business_id,
+                                 branch_id=branch_public_id,outcome='staff_scope_unavailable',error_type=type(e).__name__)
+                except Exception:
+                    pass
     wanted = str(branch_public_id or '')
     picked = []
     for device in devices:
@@ -241,14 +247,16 @@ def recipients(db, business_id, branch_public_id):
         if role == 'owner':
             picked.append(device)
             continue
-        if role not in ('manager', 'cashier'):
+        if role not in ('manager', 'cashier') or not fresh:
             continue
         branch = str(device.get('branch_public_id') or '')
         if fresh:
             staff = staff_map.get(device.get('staff_id'))
             if not staff or staff.get('is_active') is False:
                 continue
-            role = str(staff.get('role') or role).lower()
+            role = str(staff.get('role') or '').lower()
+            if role not in ('manager','cashier'):
+                continue
             if staff.get('branch_id') is None:
                 branch = ''
             else:
@@ -264,7 +272,7 @@ def recipients(db, business_id, branch_public_id):
     return picked
 
 
-def make_order_pusher(*, db, environ=None, sender_factory=None):
+def make_order_pusher(*, db, environ=None, sender_factory=None, event_logger=None):
     """Returns push(business, order). Safe to call from a FastAPI background task."""
     state = {'sender': None, 'key': None}
     lock = threading.Lock()
@@ -284,48 +292,79 @@ def make_order_pusher(*, db, environ=None, sender_factory=None):
             return state['sender']
 
     def push(business, order):
+        operation_id = uuid.uuid4().hex
+        started = time.monotonic()
+        context = dict(operation_id=operation_id, business_slug=(business or {}).get('public_id'),
+                       order_id=(order or {}).get('public_id'), branch_id=(order or {}).get('branch_public_id'))
+        def audit(outcome, **fields):
+            if event_logger:
+                try:
+                    event_logger('order_notification_summary', 'warning' if outcome in ('partial','failed','skipped') else 'info',
+                                 **context, outcome=outcome, elapsed_ms=round((time.monotonic()-started)*1000),
+                                 delivery_status='unconfirmed', **fields)
+                except Exception:
+                    pass  # Logging must never interrupt order creation.
         try:
             fcm = sender()
             if fcm is None or not business or not order:
+                audit('skipped', reason='provider_unavailable' if fcm is None else 'missing_context')
                 return {'sent': 0, 'removed': 0, 'skipped': True}
-            devices = recipients(db, business.get('id'), order.get('branch_public_id'))
+            devices = recipients(db, business.get('id'), order.get('branch_public_id'), event_logger=event_logger)
             if not devices:
+                audit('no_recipients', targets=0)
                 return {'sent': 0, 'removed': 0, 'skipped': False}
             data = order_message(business, order)
             sent, dead = 0, []
+            attempted = failed = muted_count = missing = cleanup_failed = 0
+            platforms = {'android':0,'ios':0}
+            errors = {}
             for device in devices:
                 token = device.get('token')
                 if not token:
+                    missing += 1
                     continue
                 platform = str(device.get('platform') or 'android').lower()
                 if platform == 'ios':
                     if device.get('alerts_on') is False:
+                        muted_count += 1
                         continue
                     muted = device.get('muted_branches') or []
                     if isinstance(muted, list) and str(order.get('branch_public_id') or '') in muted:
+                        muted_count += 1
                         continue
+                attempted += 1
+                platforms['ios' if platform == 'ios' else 'android'] += 1
                 try:
                     if platform == 'ios':
                         result = fcm.send(token, data, platform='ios')
                     else:
                         result = fcm.send(token, data)
                 except Exception as e:
-                    _log(f'send failed: {e}')
+                    kind = type(e).__name__
+                    errors[kind] = errors.get(kind,0) + 1
                     result = 'error'
                 if result == 'ok':
                     sent += 1
                 elif result == 'unregistered':
                     dead.append(token)
+                else:
+                    failed += 1
             for token in dead:
                 try:
-                    db.table(TABLE).delete().eq('token', token).execute()
+                    db.table(TABLE).delete().eq('token', token).eq('business_id',business.get('id')).execute()
                 except Exception as e:
-                    _log(f'could not remove dead token: {e}')
-            return {'sent': sent, 'removed': len(dead), 'skipped': False}
+                    cleanup_failed += 1
+                    kind = type(e).__name__
+                    errors[kind] = errors.get(kind,0) + 1
+            audit('partial' if sent and (failed or dead or missing) else 'failed' if failed or dead or missing else 'accepted' if sent else 'no_attempts',
+                  targets=len(devices), attempted=attempted, provider_accepted=sent, failed=failed,
+                  unregistered=len(dead), removed=len(dead)-cleanup_failed, cleanup_failed=cleanup_failed,
+                  muted=muted_count, missing_device=missing, platforms=platforms, error_types=errors)
+            return {'sent': sent, 'removed': len(dead)-cleanup_failed, 'skipped': False}
         except Exception as e:
             # Never let a push problem surface anywhere near order creation.
-            _log(f'push skipped: {e}')
-            return {'sent': 0, 'removed': 0, 'skipped': True, 'error': str(e)}
+            audit('failed', error_type=type(e).__name__)
+            return {'sent': 0, 'removed': 0, 'skipped': True, 'error': type(e).__name__}
 
     return push
 
@@ -337,8 +376,16 @@ def _clean_token(value):
     return token
 
 
-def register_menu_order_push_routes(app, *, db, operator, get_business, environ=None, sender_factory=None):
+def register_menu_order_push_routes(app, *, db, operator, get_business, environ=None, sender_factory=None, event_logger=None):
     """Device token routes for the LoyaltyTree app. Returns the order pusher."""
+
+    def audit_device(public_id, action, outcome, **fields):
+        if event_logger:
+            try:
+                event_logger('device_registration', 'warning' if outcome=='failed' else 'info',
+                             business_slug=public_id, action=action, outcome=outcome, **fields)
+            except Exception:
+                pass
 
     @app.post('/api/v1/business/{public_id}/app-devices')
     async def register_app_device(public_id: str, request: Request, authorization: str = Header(default='')):
@@ -373,8 +420,9 @@ def register_menu_order_push_routes(app, *, db, operator, get_business, environ=
         try:
             await asyncio.to_thread(lambda: db.table(TABLE).upsert(row, on_conflict='token').execute())
         except Exception as e:
-            _log(f'device register failed: {e}')
+            audit_device(public_id,'register','failed',error_type=type(e).__name__, actor_role=row['role'], platform=platform if platform in ('ios','android') else 'other')
             raise HTTPException(status_code=503, detail='Order alerts are not set up on the server yet.')
+        audit_device(public_id,'register','saved',actor_role=row['role'],branch_id=row['branch_public_id'],platform=platform if platform in ('ios','android') else 'other')
         return {'success': True, 'push_ready': load_credentials(environ) is not None,
                 'role': row['role'], 'branch': row['branch_public_id']}
 
@@ -390,7 +438,9 @@ def register_menu_order_push_routes(app, *, db, operator, get_business, environ=
         try:
             await asyncio.to_thread(lambda: db.table(TABLE).delete().eq('token', token).eq('business_id', business.get('id')).execute())
         except Exception as e:
-            _log(f'device remove failed: {e}')
+            audit_device(public_id,'remove','failed',error_type=type(e).__name__)
+        else:
+            audit_device(public_id,'remove','completed')
         return {'success': True}
 
-    return make_order_pusher(db=db, environ=environ, sender_factory=sender_factory)
+    return make_order_pusher(db=db, environ=environ, sender_factory=sender_factory, event_logger=event_logger)

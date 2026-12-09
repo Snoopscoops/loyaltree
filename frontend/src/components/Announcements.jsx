@@ -1,3 +1,4 @@
+import StaffNotices from './StaffNotices'
 import React, { useState, useEffect } from 'react'
 import OwnerAutomations from './OwnerAutomations'
 
@@ -308,6 +309,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
           </div>
         )}
         <div style={styles.body}>
+          <StaffNotices API_BASE={API_BASE} businessSlug={businessSlug} token={ownerToken} role={managerMode?'manager':'owner'} branches={branches} lockedBranch={lockedBranch}/>
           <div hidden={section !== 'announcements'}>
           {banner && (
             <div style={{

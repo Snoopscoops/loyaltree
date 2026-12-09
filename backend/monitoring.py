@@ -18,7 +18,7 @@ from shared_http import shared_http
 from runtime_profiling import profiler
 
 request_context = contextvars.ContextVar('monitor_request', default=None)
-PERSISTED = {'error', 'push', 'wallet_sync', 'hourly_summary', 'apple_push_summary', 'google_push_summary', 'wallet_refresh_summary', 'notification_worker_delivery', 'notification_worker_tick', 'notification_worker_preflight', 'geofence_rearm'}
+PERSISTED = {'error', 'push', 'wallet_sync', 'hourly_summary', 'apple_push_summary', 'google_push_summary', 'wallet_refresh_summary', 'notification_worker_delivery', 'notification_worker_tick', 'notification_worker_preflight', 'geofence_rearm', 'geofence_schedule_tick', 'geofence_refresh_incomplete', 'geofence_power', 'staff_notice', 'notification_authorization', 'notification_attempt', 'order_notification_summary', 'device_registration'}
 SENSITIVE = re.compile(r'email|phone|token|secret|password|authorization|cookie', re.I)
 
 
@@ -360,8 +360,11 @@ def log_push(kind, business, ann, actor, result):
     log_event('push', kind=kind, announcement_id=ann.get('id'),
               business_slug=business.get('public_id'), business_name=business.get('name'),
               program_id=ann.get('program_public_id') or ann.get('program_id'),
-              sent_by='staff' if actor == 'manager' else actor,
-              title=ann.get('title'), message=ann.get('message'), notification_header=result.get('header'),
+              sent_by='staff' if actor == 'manager' else actor, actor_role=actor,
+              target_scope=ann.get('target_scope') or 'business', branch_id=ann.get('branch_id'),
+              partial=bool(result.get('partial')), google_attempted=int(result.get('google_attempted') or 0),
+              google_missing=int(result.get('google_missing') or 0),
+              outcome='accepted' if result.get('sent') else 'not_accepted',
               targets=int(result.get('target_count') or 0),
               google_ok=int(result.get('google_sent') or 0), google_failed=int(result.get('google_failed') or 0),
               apple_ok=int(result.get('apple_sent') or 0),
