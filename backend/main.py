@@ -52639,7 +52639,7 @@ except ImportError:
     from menu_order_push import register_menu_order_push_routes
 # New-order push (FCM). Off until FIREBASE_SERVICE_ACCOUNT_JSON is set on Render.
 _menu_order_push = register_menu_order_push_routes(app, db=supabase, operator=_menu_order_operator,
-    get_business=safe_get_business)
+    get_business=safe_get_business, event_logger=log_event)
 def _verify_menu_void_credential(request, business, scope, credential):
     """Fresh credential check scoped to the authenticated actor, never persisted in an audit row."""
     role = scope.get('role')
