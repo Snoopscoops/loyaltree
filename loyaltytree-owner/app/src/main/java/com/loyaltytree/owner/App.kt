@@ -3053,8 +3053,8 @@ private fun BillboardScreen(store: CounterStore) {
         }
     }
     Scroll {
-        Text("150 meters. iPhone can show your line. Android only says they are nearby.", color = Muted)
-        if (!store.billboardAllowed) {
+        Text("Nearby Wallet alerts use provider-controlled location relevance and may update with a delay.", color = Muted)
+        if (!store.billboardAllowed && !store.billboardOn) {
             Card { Text(store.billboardNote.ifBlank { "Nearby alerts are not on this plan." }) }
         } else {
             Card {
@@ -3063,8 +3063,16 @@ private fun BillboardScreen(store: CounterStore) {
                         Text(if (store.billboardOn) "On" else "Off", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
                         Text(store.pinLabel.ifBlank { "Saved pin" }, color = Muted, fontSize = 13.sp)
                     }
-                    Switch(store.billboardOn, { store.billboardOn = it }, colors = switchColors())
+                    Switch(store.billboardOn, { if (!it || store.billboardAllowed) store.billboardOn = it }, colors = switchColors())
                 }
+            }
+            Card {
+                Text("Daily schedule · Philippine time", fontWeight = FontWeight.Bold, color = Ink)
+                Text(if (!store.billboardOn) "Off" else if (store.billboardActiveNow) "Active when last checked" else "Outside scheduled hours when last checked", color = Muted)
+                Field("Start (HH:MM, 24-hour)", store.billboardDailyStart, { store.billboardDailyStart = it.take(5) })
+                Field("End (HH:MM, 24-hour)", store.billboardDailyEnd, { store.billboardDailyEnd = it.take(5) })
+                Secondary("Active all day") { store.billboardDailyStart = ""; store.billboardDailyEnd = "" }
+                Text("Overnight hours supported. Off overrides the schedule.", color = Muted, fontSize = 13.sp)
             }
             Card {
                 Text("Lock screen", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
