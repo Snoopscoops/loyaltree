@@ -15,10 +15,10 @@ REDEMPTIONS={"stamp_reward_redeem","points_redeem"}
 PAGE=500
 CAP=20000
 HEALTH_EVENTS=("notification_worker_tick","notification_worker_preflight","notification_worker_delivery",
-    "apple_push_summary","google_push_summary","wallet_refresh_summary","geofence_rearm","geofence_schedule_tick","campaign_expiry_tick","order_notification_summary","staff_notice")
+    "apple_push_summary","google_push_summary","wallet_refresh_summary","geofence_rearm","geofence_schedule_tick","campaign_expiry_tick","campaign_daily_tick","order_notification_summary","staff_notice")
 SAFE_NUMBERS=("events","inbox","sent","retry","failed","cancelled","lease_lost","elapsed_ms","firebase_http_status",
     "attempted","apns_accepted","retryable_failed","permanent_failed","retry_exhausted","deferred","queued",
-    "google_ok","google_failed","google_accepted","apple_attempted","apple_queued","businesses","recipient_count","expired","skipped")
+    "google_ok","google_failed","google_accepted","apple_attempted","apple_queued","businesses","recipient_count","expired","skipped","issued")
 SAFE_OUTCOMES={"inbox_only","enabled","disabled","failed","memory_pressure_skip","startup_failed","sent","retry","cancelled","lease_lost","ok","not_configured","queued","pending","saved","denied","memory_pressure"}
 
 def parsed(value):
@@ -126,7 +126,7 @@ def health(db,config,queue_read,certificate_read,now):
             for key in ("outcome","source","firebase"):
                 if p.get(key) in SAFE_OUTCOMES:item[key]=p[key]
             if event=="notification_worker_tick" and item["age_seconds"]>420:item["status"]="stale"
-            if event=="campaign_expiry_tick" and item["age_seconds"]>180:item["status"]="stale"
+            if event in ("campaign_expiry_tick","campaign_daily_tick") and item["age_seconds"]>180:item["status"]="stale"
             signals[event]=item
         except Exception:signals[event]={"status":"unavailable"}
     try:queue=queue_read()
@@ -138,7 +138,8 @@ def health(db,config,queue_read,certificate_read,now):
         "merchant_push_enabled":config.get("LT_MERCHANT_ANDROID_PUSH_ENABLED")=="true",
         "dedicated_source_configured":bool(config.get("LT_NOTIFICATION_SOURCE_DSN")),
         "notification_center_ready":config.get("LT_READY_NOTIFICATION_CENTER")=="true",
-        "campaign_expiry_enabled":config.get("LT_CAMPAIGN_EXPIRY_ENABLED")=="true"},
+        "campaign_expiry_enabled":config.get("LT_CAMPAIGN_EXPIRY_ENABLED")=="true",
+        "campaign_daily_enabled":config.get("LT_CAMPAIGN_DAILY_ENABLED")=="true" and config.get("LT_CAMPAIGN_EXPIRY_ENABLED")=="true"},
         basis="Latest persisted observations, not proof of handset delivery. Missing or stale telemetry is not success. Apple certificate dates describe pass-signing credentials, not APNs reachability.")
 
 def build_monitoring_router(verified_session,repository,source,queue_read,certificate_read,config):
