@@ -49,7 +49,7 @@ def classify(created,day,new30,events30,nc,np,ac,ap):
     if nc<=np and ac<=ap and ((nc<np and nc*10<=np*9) or (ac<ap and ac*10<=ap*9)):return "needs_attention"
     return "stable_or_mixed"
 
-def aggregate(businesses,identities,cards,events,branches,now):
+def aggregate(businesses,identities,cards,events,branches,now,*,orders=(),campaigns=(),issues=()):
     now=now.astimezone(timezone.utc)
     day=now.astimezone(MANILA).replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
     dates=[(day-timedelta(days=n)).astimezone(MANILA).date().isoformat() for n in range(29,-1,-1)]
@@ -69,6 +69,34 @@ def aggregate(businesses,identities,cards,events,branches,now):
             action_groups[row["business_id"]].append((dt,row.get("action"),card_map.get((row["business_id"],row.get("customer_id")))))
     for row in branches:
         if row.get("is_active") and row.get("business_id") in records:branch_counts[row["business_id"]]+=1
+    # Read-only feature usage. These collections are bounded by collect().
+    # Report one row per active non-demo merchant, never per customer.
+    order_counts=Counter()
+    campaign_counts=Counter()
+    issue_counts=defaultdict(Counter)
+    cohort_start=day-timedelta(days=29)
+    for row in orders:
+        dt=parsed(row.get("created_at"))
+        if row.get("business_id") in records and dt and cohort_start<=dt<now and row.get("status")=="completed" and row.get("payment_status")=="paid":
+            order_counts[row["business_id"]]+=1
+    campaign_owner={}
+    for row in campaigns:
+        bid=row.get("business_id")
+        if bid not in records:continue
+        campaign_owner[row["id"]]=bid
+        if row.get("status") in ("active","scheduled"):
+            campaign_counts[bid]+=1
+    for row in issues:
+        bid=row.get("business_id")
+        dt=parsed(row.get("issued_at"))
+        if bid not in records or campaign_owner.get(row.get("campaign_id"))!=bid or not dt or not cohort_start<=dt<now:continue
+        counters=issue_counts[bid]
+        counters["issued"]+=1
+        if row.get("status")=="redeemed":counters["redeemed"]+=1
+        elif row.get("status")=="expired":counters["expired"]+=1
+        elif row.get("status")=="cancelled":counters["cancelled"]+=1
+        elif row.get("status")=="issued":counters["open"]+=1
+        else:counters["other"]+=1
     output=[]
     for bid,b in records.items():
         signups=groups[bid]; activity=action_groups[bid]
@@ -94,12 +122,30 @@ def aggregate(businesses,identities,cards,events,branches,now):
             previous_new_30d=np,completed_new_30d=nc,previous_events_30d=ap,completed_events_30d=ac,
             last_observed_activity=max((dt.isoformat() for dt,_,_ in activity),default=None),
             daily=[dict(date=d,new=day_count[d],events=event_count[d]) for d in dates])
+        previous_members={i for dt,_,i in activity if day-timedelta(days=60)<=dt<day-timedelta(days=30) and (bid,i) in identity_lookup}
+        completed_members={i for dt,_,i in activity if day-timedelta(days=30)<=dt<day and (bid,i) in identity_lookup}
+        retained=len(previous_members & completed_members)
+        actions=Counter(a for _,a,_ in recent)
+        ci=issue_counts[bid]
+        row.update(previous_active_members=len(previous_members),retained_members=retained,
+            activity_retention_pct=round(100*retained/len(previous_members),1) if previous_members else None,
+            stamp_events_30d=actions["stamp_add"]+actions["tier_stamp"],points_events_30d=actions["points_sale"],
+            menu_paid_completed_30d=order_counts[bid],published_campaigns=campaign_counts[bid],
+            campaign_issued_30d=ci["issued"],campaign_redeemed_30d=ci["redeemed"],
+            campaign_expired_recorded_30d=ci["expired"],campaign_cancelled_30d=ci["cancelled"],campaign_open_recorded_30d=ci["open"],
+            campaign_redemption_pct=round(100*ci["redeemed"]/ci["issued"],1) if ci["issued"] else None)
         row["trend"]=classify(parsed(b.get("created_at")),day,row["new_30d"],row["events_30d"],nc,np,ac,ap)
         output.append(row)
     output.sort(key=lambda b:b["name"].casefold())
-    fields=("customers","new_today","new_7d","new_30d","events_today","events_7d","events_30d","active_members_30d","redemptions_30d","unlinked_events_30d")
+    fields=("customers","new_today","new_7d","new_30d","events_today","events_7d","events_30d","active_members_30d","redemptions_30d","unlinked_events_30d","previous_active_members","retained_members","stamp_events_30d","points_events_30d","menu_paid_completed_30d","published_campaigns","campaign_issued_30d","campaign_redeemed_30d","campaign_expired_recorded_30d","campaign_cancelled_30d","campaign_open_recorded_30d")
+    totals={f:sum(b[f] for b in output) for f in fields}
+    totals.update(activity_retention_pct=round(100*totals["retained_members"]/totals["previous_active_members"],1) if totals["previous_active_members"] else None,
+        campaign_redemption_pct=round(100*totals["campaign_redeemed_30d"]/totals["campaign_issued_30d"],1) if totals["campaign_issued_30d"] else None,
+        merchants_using_menu_30d=sum(b["menu_paid_completed_30d"]>0 for b in output),
+        merchants_issuing_campaigns_30d=sum(b["campaign_issued_30d"]>0 for b in output))
     return dict(generated_at=now.isoformat(),timezone="Asia/Manila",businesses=output,
-        summary={**{f:sum(b[f] for b in output) for f in fields},"business_count":len(output),"trends":dict(Counter(b["trend"] for b in output))},
+        summary={**totals,"business_count":len(output),"trends":dict(Counter(b["trend"] for b in output))},
+        feature_basis="Menu usage counts paid completed orders created in the current 30 calendar days. Coupon conversion is the share of issues created in that same window now recorded redeemed; older issues redeemed during this window are excluded. Expired/open are ledger states, not a live validity check. Published campaigns are stored scheduled/active states. Retention is activity overlap between two completed 30-day windows, not customer churn or location tracking.",
         basis="Unique registered customer identities; selected successful loyalty audit events, not visits, sales, or revenue. Today plus preceding calendar days for 7/30-day totals. Trend compares two completed 30-day windows; businesses younger than 60 days or sparse data are limited. Repeat uses distinct activity days; returning means enrolled before current window. Last observed activity covers 60 days.")
 
 def growth(db,now):
@@ -110,7 +156,12 @@ def growth(db,now):
         collect(db,"customers","id,business_id,identity_id"),
         collect(db,"transaction_audit","id,business_id,customer_id,action,status,created_at",
             lambda q:q.eq("status","success").in_("action",list(ACTIONS)).gte("created_at",(day-timedelta(days=60)).isoformat()).lt("created_at",now.isoformat())),
-        collect(db,"branches","id,business_id,is_active"),now)
+        collect(db,"branches","id,business_id,is_active"),now,
+        orders=collect(db,"menu_counter_orders","id,business_id,status,payment_status,created_at",
+            lambda q:q.eq("status","completed").eq("payment_status","paid").gte("created_at",(day-timedelta(days=29)).isoformat()).lt("created_at",now.isoformat())),
+        campaigns=collect(db,"campaigns","id,business_id,status"),
+        issues=collect(db,"campaign_coupon_issues","id,business_id,campaign_id,status,issued_at",
+            lambda q:q.gte("issued_at",(day-timedelta(days=29)).isoformat()).lt("issued_at",now.isoformat())))
 
 def health(db,config,queue_read,certificate_read,now):
     signals={}
@@ -139,7 +190,9 @@ def health(db,config,queue_read,certificate_read,now):
         "dedicated_source_configured":bool(config.get("LT_NOTIFICATION_SOURCE_DSN")),
         "notification_center_ready":config.get("LT_READY_NOTIFICATION_CENTER")=="true",
         "campaign_expiry_enabled":config.get("LT_CAMPAIGN_EXPIRY_ENABLED")=="true",
-        "campaign_daily_enabled":config.get("LT_CAMPAIGN_DAILY_ENABLED")=="true" and config.get("LT_CAMPAIGN_EXPIRY_ENABLED")=="true"},
+        "campaign_daily_enabled":config.get("LT_CAMPAIGN_DAILY_ENABLED")=="true" and config.get("LT_CAMPAIGN_EXPIRY_ENABLED")=="true",
+        "campaign_one_time_enabled":config.get("LT_CAMPAIGN_ONCE_NOTICES_ENABLED")=="true" and config.get("LT_CAMPAIGN_DAILY_PUBLISH_ENABLED")=="true" and config.get("LT_CAMPAIGN_DAILY_ENABLED")=="true" and config.get("LT_CAMPAIGN_EXPIRY_ENABLED")=="true",
+        "campaign_checkout_enabled":config.get("LT_CAMPAIGN_CHECKOUT_ENABLED")=="true"},
         basis="Latest persisted observations, not proof of handset delivery. Missing or stale telemetry is not success. Apple certificate dates describe pass-signing credentials, not APNs reachability.")
 
 def build_monitoring_router(verified_session,repository,source,queue_read,certificate_read,config):
