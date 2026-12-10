@@ -28896,6 +28896,9 @@ def get_current_card_redeemables(business: dict, customer: dict, program: Option
     for coupon in safe_get_active_coupons(customer.get('id')):
         expires_at = coupon.get('expires_at')
         detail = f'Expires {str(expires_at)[:10]}' if expires_at else 'One-time coupon'
+        window = (coupon.get('campaign') or {}).get('redemption_window') or {}
+        if window.get('mode') == 'daily':
+            detail = f"Until {window.get('end_time')} PHT · participating branches only" if expires_at else detail
         add(
             'coupon', coupon.get('reward_text') or 'Coupon', detail,
             public_id=coupon.get('public_id'), expires_at=expires_at,
@@ -33937,6 +33940,11 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
             if campaign_net_amount is None and campaign_discount_amount is not None:
                 campaign_net_amount = round(max(0.0, gross - float(campaign_discount_amount)), 2)
         scope = str(campaign_row.get('scope') or 'nationwide')
+        if (campaign_issue.get('redemption_window') or {}).get('mode') == 'daily':
+            if campaign_row.get('status') not in ('scheduled','active'):
+                raise HTTPException(409, 'This daily campaign is not active')
+            if scope != 'nationwide' and redeeming_branch_id is None:
+                raise HTTPException(403, 'A participating branch is required for this daily coupon')
         if scope != 'nationwide' and redeeming_branch_id is not None:
             if redeeming_branch_id not in _campaign_branch_ids(campaign_row.get('id')):
                 raise HTTPException(status_code=403, detail='This campaign coupon is not valid at this branch')
