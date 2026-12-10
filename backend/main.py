@@ -5871,7 +5871,7 @@ def safe_get_active_coupons(customer_id: int) -> list:
         if coupon_ids:
             try:
                 campaign_issues = (supabase.table('campaign_coupon_issues')
-                                   .select('coupon_public_id,campaign_id,starts_at,expires_at,reward_type,reward_value,min_redemption_spend,applicable_product_text,source_transaction_id')
+                                   .select('coupon_public_id,campaign_id,status,starts_at,expires_at,reward_type,reward_value,min_redemption_spend,applicable_product_text,source_transaction_id')
                                    .in_('coupon_public_id', coupon_ids).execute().data or [])
                 campaign_ids = list({row.get('campaign_id') for row in campaign_issues if row.get('campaign_id') is not None})
                 campaign_names = {}
@@ -5889,6 +5889,9 @@ def safe_get_active_coupons(customer_id: int) -> list:
             except Exception:
                 campaign_by_coupon = {}
         for coupon in rows:
+            issue = campaign_by_coupon.get(str(coupon.get('public_id')))
+            if issue and issue.get('status') != 'issued':
+                continue
             starts_at = coupon.get('starts_at')
             if starts_at:
                 try:
@@ -33901,6 +33904,8 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
             raise HTTPException(status_code=409, detail=f'Campaign coupon data is unavailable: {friendly_db_error(exc)}')
         if not campaign_issue or not campaign_row:
             raise HTTPException(status_code=409, detail='Campaign coupon record is incomplete')
+        if campaign_issue.get('status') != 'issued':
+            raise HTTPException(status_code=409, detail='This campaign coupon is no longer available')
         today = _loyalty_today()
         starts = _parse_campaign_date(campaign_issue.get('starts_at'), 'coupon start date')
         expires = _parse_campaign_date(campaign_issue.get('expires_at'), 'coupon end date')
@@ -42563,6 +42568,23 @@ async def _geofence_rearm_loop():
         await asyncio.sleep(24 * 60 * 60)
 
 
+async def _campaign_expiry_loop():
+    try:
+        from backend.campaign_expiry_worker import tick
+    except ImportError:
+        from campaign_expiry_worker import tick
+    await asyncio.sleep(20)
+    while True:
+        try:
+            if not memory_pressure.paused():
+                await asyncio.to_thread(tick, supabase, log_event)
+            else:
+                log_event('campaign_expiry_tick','info',outcome='memory_pressure')
+        except Exception as exc:
+            log_event('campaign_expiry_tick','warning',outcome='failed',error_type=type(exc).__name__)
+        await asyncio.sleep(60)
+
+
 async def _scheduled_geofence_loop():
     try:
         from .geofence_schedule import ScheduleWorker
@@ -42586,6 +42608,8 @@ async def start_wallet_queue_worker():
     app.state.geofence_rearm_worker = asyncio.create_task(_geofence_rearm_loop())
     if os.getenv('LT_GEOFENCE_SCHEDULE_ENABLED')=='true':
         app.state.geofence_schedule_worker=asyncio.create_task(_scheduled_geofence_loop())
+    if os.getenv('LT_CAMPAIGN_EXPIRY_ENABLED')=='true':
+        app.state.campaign_expiry_worker=asyncio.create_task(_campaign_expiry_loop())
     app.state.wallet_burst_sampler = asyncio.create_task(wallet_bursts.run())
     if lt_benefits_enabled():
         app.state.lt_benefits_worker = asyncio.create_task(_lt_benefits_worker())
