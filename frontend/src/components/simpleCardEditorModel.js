@@ -1,8 +1,8 @@
 // Shared validation for the owner card wizard. No writes or provider calls.
 export const CARD_EDITOR_STEPS = [
-  'Choose your card type', 'What is your card name?', 'Choose your card color',
-  'Upload your logo and cover photo', 'Do you want to give a welcome reward?',
-  'Add your rewards', 'Does your card expire?', 'Review and publish',
+  'Choose your card type', 'Name your card', 'Choose your card color',
+  'Add your logo and cover photo', 'Offer a welcome reward?',
+  'Set up your rewards', 'Does your card expire?', 'Review and publish',
 ]
 export const SOLID_WALLET_STYLE = 'minimal'
 const integerBetween = (v,min,max) => Number.isInteger(Number(v)) && Number(v)>=min && Number(v)<=max

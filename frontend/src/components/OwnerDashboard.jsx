@@ -5679,9 +5679,9 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
           <div className="lt-setup-overlay" onClick={canExitSetupGuide ? closeOnboarding : undefined}>
             <div className="lt-setup-shell" role="dialog" aria-modal="true" aria-label="LoyaltyTree setup" onClick={e=>e.stopPropagation()}>
               <header className="lt-setup-header">
-                <div className="lt-setup-top"><span>LoyaltyTree setup · {safeStep+1}/{totalSteps}</span>{canExitSetupGuide&&<button type="button" onClick={closeOnboarding}>Exit setup</button>}</div>
+                <div className="lt-setup-top"><span>LoyaltyTree setup · Step {safeStep+1} of {totalSteps}</span>{canExitSetupGuide&&<button type="button" onClick={closeOnboarding}>Exit setup</button>}</div>
                 <div className="lt-setup-progress" aria-label={'Step '+(safeStep+1)+' of '+totalSteps}>{Array.from({length:totalSteps},(_,i)=><span key={i} className={i<=safeStep?'done':''}/>)}</div>
-                <h2>{['Loyalty card','Set up your team','Customer Wi-Fi','Digital Billboard','Reservations','Digital menu / services','Business QR','Free NFC tags','Setup complete'][safeStep]}</h2>
+                <h2>{['Loyalty card','Staff setup','Customer Wi-Fi','Digital Billboard','Reservations','Digital menu','Business QR','Free NFC tags','Setup complete'][safeStep]}</h2>
               </header>
               <div className="lt-setup-body" ref={setupScrollRef}>
                 {safeStep === 0 && <LoyaltyCardCustomizer API_BASE={API_BASE} user={user} programPublicId={selectedProgramPublicId} onSaved={goNextAfterCard} guided/>}
@@ -5696,36 +5696,36 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
                 {safeStep === 6 && (
                   <section style={{background:'white',border:'1px solid #dce9e3',borderRadius:18,padding:isMobile?16:24,textAlign:'center',color:'#073f36'}}>
-                    <h3 style={{fontSize:23,margin:'0 0 8px'}}>Everything starts with a tap.</h3>
-                    <p style={{color:'#47675e',fontSize:14,lineHeight:1.55}}>Share one business QR. Customers can open your loyalty card, menu, reservations and guest Wi-Fi when those features are enabled.</p>
+                    <h3 className="lt-setup-question">Everything starts with a tap.</h3>
+                    <p style={{color:'#47675e',fontSize:14,lineHeight:1.55}}>One QR connects customers to your enabled services.</p>
                     {nfcJoinUrl ? <>
                       <img src={joinQrImageUrl(nfcJoinUrl,320)} alt="Business QR code" style={{width:240,height:240,maxWidth:'100%',boxSizing:'border-box',border:'1px solid #dce9e3',borderRadius:16,padding:10,background:'white'}}/>
                       <p style={{fontSize:12,overflowWrap:'anywhere'}}><a href={nfcJoinUrl} target="_blank" rel="noreferrer" style={{color:'#0f766e'}}>{nfcJoinUrl}</a></p>
                       <div style={{display:'flex',flexWrap:'wrap',justifyContent:'center',gap:8}}>
-                        <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{try{await navigator.clipboard.writeText(nfcJoinUrl);setSetupShareNotice('Business link copied.')}catch(_){setSetupShareNotice('Select the business link and copy it manually.')}}}>Copy link</button>
-                        <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{try{if(navigator.share)await navigator.share({title:business?.name||user?.business_name||'LoyaltyTree',url:nfcJoinUrl});else{await navigator.clipboard.writeText(nfcJoinUrl);setSetupShareNotice('Business link copied for sharing.')}}catch(e){if(e.name!=='AbortError')setSetupShareNotice('Copy the link above to share it.')}}}>Share</button>
-                        <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{const url=joinQrImageUrl(nfcJoinUrl,600);try{const response=await fetch(url);if(!response.ok)throw Error('QR unavailable');const blob=await response.blob();if(!blob.type.startsWith('image/'))throw Error('Invalid QR image');const objectUrl=URL.createObjectURL(blob);const a=document.createElement('a');a.href=objectUrl;a.download='loyaltree-business-qr.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);setSetupShareNotice('QR download started.')}catch(_){setSetupShareNotice('Could not download. Open the printable QR link instead.')}}}>Download QR</button>
+                        <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{try{await navigator.clipboard.writeText(nfcJoinUrl);setSetupShareNotice('Business link copied.')}catch(_){setSetupShareNotice('Select the business link and copy it manually.')}}}>Copy link</button>
+                        <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{try{if(navigator.share)await navigator.share({title:business?.name||user?.business_name||'LoyaltyTree',url:nfcJoinUrl});else{await navigator.clipboard.writeText(nfcJoinUrl);setSetupShareNotice('Business link copied for sharing.')}}catch(e){if(e.name!=='AbortError')setSetupShareNotice('Copy the link above to share it.')}}}>Share</button>
+                        <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{const url=joinQrImageUrl(nfcJoinUrl,600);try{const response=await fetch(url);if(!response.ok)throw Error('QR unavailable');const blob=await response.blob();if(!blob.type.startsWith('image/'))throw Error('Invalid QR image');const objectUrl=URL.createObjectURL(blob);const a=document.createElement('a');a.href=objectUrl;a.download='loyaltree-business-qr.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);setSetupShareNotice('QR download started.')}catch(_){setSetupShareNotice('Could not download. Open the printable QR link instead.')}}}>Download QR</button>
                       </div>
                       <p style={{fontSize:12}}><a href={joinQrImageUrl(nfcJoinUrl,600)} target="_blank" rel="noreferrer" style={{color:'#0f766e'}}>Open printable QR</a></p>
                     </>:<p role="alert">Business link is unavailable. Reopen setup after your account loads.</p>}
                     {setupShareNotice&&<p role="status" style={{fontSize:13,color:'#0f766e'}}>{setupShareNotice}</p>}
-                    <button type="button" disabled={!nfcJoinUrl} onClick={()=>{setSetupShareNotice('');setOnboardingStep(7)}} style={{...styles.submitBtn,background:'#0f766e'}}>Next</button>
+                    <button type="button" className="lt-setup-primary" disabled={!nfcJoinUrl} onClick={()=>{setSetupShareNotice('');setOnboardingStep(7)}} style={{...styles.submitBtn,background:'#0f766e'}}>Next</button>
                   </section>
                 )}
 
                 {safeStep === 7 && (
                   <section style={{background:'white',border:'1px solid #dce9e3',borderRadius:18,padding:isMobile?16:24,color:'#073f36'}}>
                     <div style={{textAlign:'center',background:'#e7f4ed',padding:18,borderRadius:14}}>
-                      <h3 style={{fontSize:22,margin:'0 0 8px'}}>Let’s get your NFC tags ready.</h3>
-                      <p style={{fontSize:14,lineHeight:1.55,margin:0}}>Coordinate your free NFC tags directly with the LoyaltyTree team. We’ll confirm availability, branch requirements and delivery arrangements with you.</p>
+                      <h3 className="lt-setup-question">Get your free NFC tags</h3>
+                      <p style={{fontSize:14,lineHeight:1.55,margin:0}}>Contact our team to confirm tag availability, quantity and delivery.</p>
                     </div>
-                    <p style={{fontSize:13,lineHeight:1.6,color:'#47675e'}}>Your NFC tags use the same business link as your QR. No separate purchase or payment is initiated here.</p>
+                    <p style={{fontSize:13,lineHeight:1.6,color:'#47675e'}}>Your tags use the same link as your business QR. No payment is initiated.</p>
                     <div style={{display:'grid',gap:8}}>
-                      <a href={FACEBOOK_SUPPORT_URL} target="_blank" rel="noopener noreferrer" style={{...styles.submitBtn,background:'#0f766e',display:'block',textAlign:'center',textDecoration:'none'}} onClick={()=>{const msg=['Hi LoyaltyTree! I would like to coordinate my free NFC tags.','Business: '+(business?.name||user?.business_name||''),'Business ID: '+(business?.public_id||user?.business_slug||''),'Business link: '+nfcJoinUrl,'Please help me confirm the tag quantity, branch locations and delivery arrangements.'].join('\n');setSetupShareNotice('Messenger opened. Send your request to the team.');navigator.clipboard?.writeText(msg).then(()=>setSetupShareNotice('Request message copied. Paste it into Messenger and send it.')).catch(()=>{})}}>Coordinate free NFC tags</a>
-                      <p style={{fontSize:12,color:'#47675e',margin:0}}>Opening Messenger does not submit an order or confirm shipping. If copying is unavailable, mention your business name and free NFC tags in the chat.</p>
+                      <a href={FACEBOOK_SUPPORT_URL} className="lt-setup-primary" target="_blank" rel="noopener noreferrer" style={{...styles.submitBtn,background:'#0f766e',display:'block',textAlign:'center',textDecoration:'none'}} onClick={()=>{const msg=['Hi LoyaltyTree! I would like to coordinate my free NFC tags.','Business: '+(business?.name||user?.business_name||''),'Business ID: '+(business?.public_id||user?.business_slug||''),'Business link: '+nfcJoinUrl,'Please help me confirm the tag quantity, branch locations and delivery arrangements.'].join('\n');setSetupShareNotice('Messenger opened. Send your request to the team.');navigator.clipboard?.writeText(msg).then(()=>setSetupShareNotice('Request message copied. Paste it into Messenger and send it.')).catch(()=>{})}}>Coordinate free NFC tags</a>
+                      <p style={{fontSize:12,color:'#47675e',margin:0}}>Send your request in Messenger. Opening the chat does not place an order.</p>
                       {setupShareNotice&&<p role="status" style={{fontSize:13,color:'#0f766e'}}>{setupShareNotice}</p>}
-                      <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(8)}}>Continue to dashboard</button>
-                      <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(6)}}>Back to business QR</button>
+                      <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(8)}}>Next</button>
+                      <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(6)}}>Back</button>
                     </div>
                   </section>
                 )}
@@ -5743,7 +5743,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                       Your LoyaltyTree is ready
                     </h3>
                     <p style={{margin: '0 auto 22px', maxWidth: 430, color: '#64748b', fontSize: 14, lineHeight: 1.6}}>
-                      Your card is configured and your business QR can now be shared. You can manage your team, menu and optional features anytime.
+                      Your card and business QR are ready. You can manage your settings anytime.
                     </p>
 
                     <div style={{
@@ -5765,7 +5765,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                     </div>
 
                     <button
-                      type="button"
+                      type="button" className="lt-setup-primary"
                       onClick={finishSetup}
                       style={{
                         ...styles.submitBtn,
@@ -5773,7 +5773,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                         background: cardExperience.accent,
                       }}
                     >
-                      Open My Dashboard
+                      Open dashboard
                     </button>
                   </div>
                 )}

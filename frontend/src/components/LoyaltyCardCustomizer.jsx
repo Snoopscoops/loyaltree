@@ -2028,7 +2028,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
             </>
           )}
 
-          {guidedStep === 4 && <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{[true,false].map(value=><button key={String(value)} type="button" aria-pressed={welcomeAnswered&&form.welcome_reward_enabled===value} style={{...styles.pickerCard,...(welcomeAnswered&&form.welcome_reward_enabled===value?{borderColor:'#0d9488',background:'#f0fdfa'}:{})}} onClick={()=>{update('welcome_reward_enabled',value);setWelcomeAnswered(true);setGuidedError('')}}>{value?'Yes':'No'}</button>)}</div>}
+          {guidedStep === 4 && <div className="lt-setup-choice" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{[true,false].map(value=><button key={String(value)} type="button" aria-pressed={welcomeAnswered&&form.welcome_reward_enabled===value} style={{...styles.pickerCard,...(welcomeAnswered&&form.welcome_reward_enabled===value?{borderColor:'#0d9488',background:'#f0fdfa'}:{})}} onClick={()=>{update('welcome_reward_enabled',value);setWelcomeAnswered(true);setGuidedError('')}}>{value?'Yes':'No'}</button>)}</div>}
           {guidedStep === 6 && <>
             {isHybrid ? <><p style={styles.hint}>Choose expiration separately for each reward program. Subscription duration remains independent.</p>{[['points','Points',hybridPointsEnabled],['stamps','Stamps',hybridStampsEnabled],['tier','Tier',hybridTierEnabled]].filter(x=>x[2]).map(([part,label])=><div key={part} style={{...styles.fieldGroup,marginBottom:14}}><label style={styles.label}>{label} expiration</label><select style={styles.input} value={form['hybrid_'+part+'_expiration_enabled']?'yes':'no'} onChange={e=>update('hybrid_'+part+'_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form['hybrid_'+part+'_expiration_enabled']&&<label>Days <input style={styles.input} type="number" min="1" max="3650" value={form['hybrid_'+part+'_validity_days']} onChange={e=>update('hybrid_'+part+'_validity_days',e.target.value)}/></label>}</div>)}</>:<><label style={styles.label}>Card expiration</label><select style={styles.input} value={form.card_expiration_enabled?'yes':'no'} onChange={e=>update('card_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form.card_expiration_enabled&&<><label>Valid for (days) <input style={styles.input} type="number" min="1" max="3650" value={form.card_validity_days} onChange={e=>update('card_validity_days',e.target.value)}/></label><p style={styles.hint}>At expiry, the configured card cycle ends. Turning expiration on starts a cycle for existing members; changing the duration applies to new or next cycles.</p></>}</>}
             {hasMembership&&<p style={styles.hint}>Subscription duration still applies separately.</p>}{form.card_type==='multipass'&&<p style={styles.hint}>Multi-pass session validity still applies separately.</p>}
@@ -2066,18 +2066,18 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
         </div>
 
         <div className="lt-setup-card-actions" style={{display:'flex',flexDirection:'row',justifyContent:'space-between',gap:10,marginTop:16,flexWrap:'wrap'}}>
-          <button type="button" onClick={guidedBack} disabled={guidedStep===0 || publishing}
+          <button type="button" className="lt-setup-secondary" onClick={guidedBack} disabled={guidedStep===0 || publishing}
             style={{...styles.typeChangeBtn,padding:'11px 18px',width:guidedMobile?'100%':'auto',opacity:guidedStep===0?.45:1}}>
-            ← Back
+            Back
           </button>
 
           {guidedStep < CARD_EDITOR_STEPS.length-1 ? (
-            <button type="button" onClick={guidedNext} disabled={publishing||imagesUploading} style={{...styles.pickerContinueBtn,margin:0,width:guidedMobile?'100%':'auto',minWidth:guidedMobile?0:170}}>
-              {guidedStep===0 ? `Choose ${guidedCardLabel} →` : 'Continue →'}
+            <button type="button" className="lt-setup-primary" onClick={guidedNext} disabled={publishing||imagesUploading} style={{...styles.pickerContinueBtn,margin:0,width:guidedMobile?'100%':'auto',minWidth:guidedMobile?0:170}}>
+              Next
             </button>
           ) : (
-            <button type="button" onClick={guidedPublish} disabled={publishing||imagesUploading} style={{...styles.publishBtn,flex:guidedMobile?'1 1 auto':'0 1 240px',width:guidedMobile?'100%':'auto'}}>
-              {publishing ? 'Publishing…' : guided?'Publish card & continue':'Publish card'}
+            <button type="button" className="lt-setup-primary" onClick={guidedPublish} disabled={publishing||imagesUploading} style={{...styles.publishBtn,flex:guidedMobile?'1 1 auto':'0 1 240px',width:guidedMobile?'100%':'auto'}}>
+              {publishing ? 'Publishing…' : guided?'Publish and continue':'Publish card'}
             </button>
           )}
         </div>
