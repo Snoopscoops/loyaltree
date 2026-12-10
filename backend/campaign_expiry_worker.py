@@ -26,3 +26,35 @@ def tick(db, log, *, batch_size=100):
         stats={"outcome":"failed","error_type":type(exc).__name__}
         log("campaign_expiry_tick","warning",**stats)
         return stats
+
+
+def daily_tick(db, log, *, batch_size=100, max_campaigns=10, after_id=0):
+    """Keyset scan; SQL validates each occurrence against the database clock."""
+    if os.getenv("LT_CAMPAIGN_DAILY_ENABLED") != "true":
+        return {"outcome":"disabled","cursor":0}
+    try:
+        rows=(db.table("campaigns").select("id")
+              .in_("status",["active","scheduled"]).eq("scope","nationwide")
+              .eq("redemption_window->>mode","daily").gt("id",after_id)
+              .order("id").limit(max(1,min(20,int(max_campaigns)))).execute().data)
+        if not isinstance(rows,list):
+            raise RuntimeError("Invalid campaign list")
+        issued=queued=failures=0
+        limit=max(1,min(200,int(batch_size)))
+        for row in rows:
+            try:
+                result=db.rpc("campaign_issue_daily_batch",{"p_campaign_id":row["id"],"p_limit":limit}).execute().data
+                n,q=int(result["issued"]),int(result["wallet_queued"])
+                if not 0<=q<=n<=limit:
+                    raise RuntimeError("Invalid daily counters")
+                issued+=n
+                queued+=q
+            except Exception as exc:
+                failures+=1
+                log("campaign_daily_issue_failed","warning",campaign_id=row["id"],error_type=type(exc).__name__)
+        stats={"outcome":"failed" if failures else "ok","issued":issued,"queued":queued,"failed":failures,"cursor":rows[-1]["id"] if rows else 0}
+        log("campaign_daily_tick","warning" if failures else "info",**stats)
+        return stats
+    except Exception as exc:
+        log("campaign_daily_tick","warning",outcome="failed",error_type=type(exc).__name__)
+        return {"outcome":"failed","cursor":after_id}
