@@ -16,7 +16,10 @@ def tick(db, log, *, batch_size=100):
         expired,skipped=int(result["expired"]),int(result["skipped"])
         if expired<0 or skipped<0 or expired+skipped>max(1,min(200,int(batch_size))):
             raise RuntimeError("Invalid expiry counters")
-        stats={"outcome":"ok","expired":expired,"skipped":skipped}
+        queued=int(result["wallet_queued"])
+        if not 0<=queued<=expired:
+            raise RuntimeError("Invalid Wallet queue counter")
+        stats={"outcome":"ok","expired":expired,"skipped":skipped,"queued":queued}
         log("campaign_expiry_tick","info",**stats)
         return stats
     except Exception as exc:
