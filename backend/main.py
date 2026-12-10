@@ -42577,14 +42577,17 @@ async def _geofence_rearm_loop():
 
 async def _campaign_expiry_loop():
     try:
-        from backend.campaign_expiry_worker import tick
+        from backend.campaign_expiry_worker import tick, daily_tick
     except ImportError:
-        from campaign_expiry_worker import tick
+        from campaign_expiry_worker import tick, daily_tick
     await asyncio.sleep(20)
+    daily_cursor=0
     while True:
         try:
             if not memory_pressure.paused():
                 await asyncio.to_thread(tick, supabase, log_event)
+                result=await asyncio.to_thread(daily_tick, supabase, log_event, after_id=daily_cursor)
+                daily_cursor=result.get('cursor',0)
             else:
                 log_event('campaign_expiry_tick','info',outcome='memory_pressure')
         except Exception as exc:
