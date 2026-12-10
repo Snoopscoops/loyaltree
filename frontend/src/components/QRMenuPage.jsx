@@ -91,7 +91,7 @@ function MenuCardLink({ apiBase, business, label, className = 'lt-qr-card-link',
     fetch(`${apiBase}/api/v1/public/menu/${encodeURIComponent(business.public_id)}/card`, { headers: { Authorization: `Bearer ${saved}` }, cache: 'no-store' })
       .then(response => response.ok ? response.json() : Promise.reject())
       .then(body => { if (active) setCard(body) })
-      .catch(() => { try { localStorage.removeItem(storageKey); localStorage.removeItem(`lt-menu-card-name:${business.public_id}`) } catch { /* ignore */ } })
+      .catch(() => { if (active) setNote('Could not verify your saved card. Reconnect using your existing email.') })
     return () => { active = false }
   }, [apiBase, business.public_id, storageKey])
   // Keep every Connect card button on the page (header + checkout) in sync.
@@ -102,6 +102,7 @@ function MenuCardLink({ apiBase, business, label, className = 'lt-qr-card-link',
   }, [business.public_id])
   useEffect(() => {
     if (!storefront) return
+    if (new URLSearchParams(window.location.search).get('connect') === 'card') setOpen(true)
     const openConnection = event => { if(event.detail?.business===business.public_id) setOpen(true) }
     window.addEventListener('lt-menu-connect-card',openConnection)
     return ()=>window.removeEventListener('lt-menu-connect-card',openConnection)
@@ -657,7 +658,7 @@ export function QRMenuBrowser({ data, preview = false, initialBranch, onBranchCh
           if (body.name && body.name !== 'Loyalty card') { saved = body.name; try { localStorage.setItem(`lt-menu-card-name:${business.public_id}`, saved) } catch { /* storage is optional */ } }
         } else if (response.status === 401) {
           token = ''; saved = ''
-          try { localStorage.removeItem(`lt-menu-card:${business.public_id}`); localStorage.removeItem(`lt-menu-card-name:${business.public_id}`) } catch { /* ignore */ }
+          // Retain the saved connection for recovery; do not use an unverified token here.
         }
       } catch { /* temporary connection problem: rewards remain unavailable */ }
     }
