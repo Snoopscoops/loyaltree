@@ -12,6 +12,7 @@ begin
     if p_window is not null and jsonb_typeof(p_window)<>'object' then return null;end if;
     if v_mode='all_day' then return (p_end+1)::timestamp at time zone 'Asia/Manila';end if;
     if v_mode not in ('once','daily','weekly') then return null;end if;
+    if p_window->'full_day'='true'::jsonb then return (p_end+1)::timestamp at time zone 'Asia/Manila';end if;
     if coalesce(p_window->>'start_time','') !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$'
       or coalesce(p_window->>'end_time','') !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$' then return null;end if;
     v_begin:=(p_window->>'start_time')::time;v_end:=(p_window->>'end_time')::time;
