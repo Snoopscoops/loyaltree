@@ -34,7 +34,7 @@ def daily_tick(db, log, *, batch_size=100, max_campaigns=10, after_id=0):
         return {"outcome":"disabled","cursor":0}
     try:
         rows=(db.table("campaigns").select("id")
-              .in_("status",["active","scheduled"]).eq("scope","nationwide")
+              .in_("status",["active","scheduled"]).in_("scope",["nationwide","single_branch","selected_branches"])
               .eq("redemption_window->>mode","daily").gt("id",after_id)
               .order("id").limit(max(1,min(20,int(max_campaigns)))).execute().data)
         if not isinstance(rows,list):
