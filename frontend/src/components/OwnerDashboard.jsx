@@ -17,6 +17,7 @@ import DigitalBillboard from './DigitalBillboard'
 import CustomerDashboard from './CustomerDashboard'
 import PlatformPromoBanner from './PlatformPromoBanner'
 import LoyaltyCardCustomizer from './LoyaltyCardCustomizer'
+import StaffSetup from './StaffSetup'
 import MenuEarningSettings from './MenuEarningSettings'
 import StaffIntelligence from './StaffIntelligence'
 import GiftCards from './GiftCards'
@@ -1228,13 +1229,13 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   // the owner can return to the dashboard at any time.
   const cardSetUp = !!program?.google_wallet_class_id
   const canExitSetupGuide = cardSetUp
-  const cashierSetUp = staff.some(member => String(member?.role || '').toLowerCase() === 'cashier')
+  const staffSetUp = staff.some(member => ['cashier','manager'].includes(String(member?.role || '').toLowerCase()) && member.is_active !== false)
 
   useEffect(()=>{
     if (!isActive || !user?.business_slug) return
-    const step = !cardSetUp ? 5 : !cashierSetUp ? 6 : 7
+    const step = !cardSetUp ? 5 : !staffSetUp ? 6 : 7
     if ((business?.onboarding_step||0) < step) saveOnboardingProgress(step, false)
-  }, [isActive, cardSetUp, cashierSetUp, user?.business_slug])
+  }, [isActive, cardSetUp, staffSetUp, user?.business_slug])
 
   useEffect(() => {
     if (announcementsCheckedKey) setAnnouncementsChecked(localStorage.getItem(announcementsCheckedKey) === '1')
@@ -1266,17 +1267,17 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   // later visits while no card has been selected/published yet. Once a card
   // exists, the guide continues from cashier setup instead of restarting.
   useEffect(() => {
-    if (loading || !isActive || !onboardingKey) return
+    if (loading || !isActive || !onboardingKey || showOnboarding) return
     if (activeTab !== 'tree') return
 
     const seen = business?.onboarding_completed === true || localStorage.getItem(onboardingKey) === '1'
-    const firstIncompleteStep = !cardSetUp ? 0 : !cashierSetUp ? 1 : 2
+    const firstIncompleteStep = !cardSetUp ? 0 : 1
 
-    if (!seen || !cardSetUp || !cashierSetUp) {
+    if (!seen || !cardSetUp) {
       setOnboardingStep(firstIncompleteStep)
       setShowOnboarding(true)
     }
-  }, [loading, isActive, onboardingKey, activeTab, cardSetUp, cashierSetUp])
+  }, [loading, isActive, onboardingKey, activeTab, cardSetUp, staffSetUp])
 
   const saveOnboardingProgress = async (step, completed=false) => {
     if (!user?.business_slug) return
@@ -1284,7 +1285,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   }
 
   const closeOnboarding = () => {
-    if (onboardingKey && cardSetUp && cashierSetUp) {
+    if (onboardingKey && cardSetUp) {
       localStorage.setItem(onboardingKey, '1')
       saveOnboardingProgress(9, true)
     }
@@ -5654,20 +5655,17 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
         const goNextAfterCard = () => {
           loadData()
-          setOnboardingStep(cashierSetUp ? 2 : 1)
+          setOnboardingStep(1)
         }
 
-        const submitCashierInsideTutorial = async (e) => {
-          e.preventDefault()
-          await inviteStaff(e)
-          setTimeout(() => {
-            loadData()
-            setOnboardingStep(2)
-          }, 350)
+        const inviteFromSetup = async (payload) => {
+          const res=await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/staff/invite`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+          if(!res.ok){const data=await res.json().catch(()=>({}));throw Error(typeof data.detail==='string'&&res.status<500?data.detail:'Could not add staff. Check Team settings before retrying.')}
         }
 
         const finishSetup = () => {
           if (onboardingKey) localStorage.setItem(onboardingKey, '1')
+          saveOnboardingProgress(9, true)
           setShowOnboarding(false)
           setActiveTab('tree')
         }
@@ -5712,7 +5710,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                       {safeStep === 0
                         ? `Welcome ${business?.name || user?.business_name || ''}! Let’s build your loyalty card`
                         : safeStep === 1
-                        ? 'Create your cashier'
+                        ? 'Set up your team'
                         : safeStep === 2
                         ? 'Welcome to your dashboard'
                         : safeStep === 3
@@ -5802,92 +5800,8 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                 )}
 
                 {safeStep === 1 && (
-                  <div style={{
-                    background: 'white',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 18,
-                    padding: 22,
-                  }}>
-                    {cashierSetUp ? (
-                      <div style={{textAlign:'center', padding:'12px 4px'}}>
-                        <div style={{fontSize:46, marginBottom:8}}>✅</div>
-                        <h3 style={{margin:'0 0 8px', color:'#0f172a'}}>Cashier already set up</h3>
-                        <p style={{margin:'0 auto 18px', maxWidth:420, color:'#64748b', fontSize:14, lineHeight:1.55}}>
-                          We found an existing cashier for {business?.name || user?.business_name || 'your business'}, so you do not need to create another one.
-                        </p>
-                        <button type="button" style={{...styles.submitBtn,width:'100%'}} onClick={() => setOnboardingStep(2)}>
-                          Continue to Join QR →
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                    <p style={{margin: '0 0 18px', color: '#64748b', fontSize: 14, lineHeight: 1.55}}>
-                      Create the cashier account that will scan customer cards and record visits, stamps, points, or sessions.
-                    </p>
-
-                    <form onSubmit={submitCashierInsideTutorial}>
-                      <label style={styles.label}>Cashier name</label>
-                      <input
-                        style={styles.input}
-                        value={inviteForm.name}
-                        onChange={e => setInviteForm({...inviteForm, name: e.target.value})}
-                        placeholder="Full name"
-                        required
-                      />
-
-                      <label style={styles.label}>Email</label>
-                      <input
-                        style={styles.input}
-                        type="email"
-                        value={inviteForm.email}
-                        onChange={e => setInviteForm({...inviteForm, email: e.target.value})}
-                        placeholder="cashier@example.com"
-                        required
-                      />
-
-                      <label style={styles.label}>Phone</label>
-                      <input
-                        style={styles.input}
-                        value={inviteForm.phone}
-                        onChange={e => setInviteForm({...inviteForm, phone: e.target.value})}
-                        placeholder="09XXXXXXXXX"
-                      />
-
-                      {branches.length > 0 && (
-                        <>
-                          <label style={styles.label}>Branch</label>
-                          <select
-                            style={styles.input}
-                            value={inviteForm.branch_public_id}
-                            onChange={e => setInviteForm({...inviteForm, branch_public_id: e.target.value})}
-                          >
-                            <option value="">Unassigned</option>
-                            {branches.map(branch => (
-                              <option key={branch.public_id} value={branch.public_id}>{branch.name}</option>
-                            ))}
-                          </select>
-                        </>
-                      )}
-
-                      <div style={{
-                        background: '#f0fdfa',
-                        border: '1px solid #99f6e4',
-                        borderRadius: 12,
-                        padding: 13,
-                        margin: '4px 0 16px',
-                        color: '#0f766e',
-                        fontSize: 13,
-                        lineHeight: 1.5,
-                      }}>
-                        The initial cashier PIN is <strong>0000</strong>. You can change it later from the Team section.
-                      </div>
-
-                      <button type="submit" style={{...styles.submitBtn, width: '100%'}}>
-                        Create Cashier and Continue
-                      </button>
-                    </form>
-                      </>
-                    )}
+                  <div style={{background:'white',border:'1px solid #e2e8f0',borderRadius:18,padding:isMobile?14:22}}>
+                    <StaffSetup staff={staff} branches={branches} invite={inviteFromSetup} onAdded={()=>loadData({background:true})} onNext={()=>setOnboardingStep(2)}/>
                   </div>
                 )}
 
@@ -5981,7 +5895,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                       Your LoyaltyTree is ready
                     </h3>
                     <p style={{margin: '0 auto 22px', maxWidth: 430, color: '#64748b', fontSize: 14, lineHeight: 1.6}}>
-                      Your card is configured, your cashier is ready, and your customer join link can now be shared.
+                      Your card is configured and your customer join link can now be shared. You can manage your team anytime.
                     </p>
 
                     <div style={{
@@ -5995,7 +5909,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                         ✅ Card configured
                       </div>
                       <div style={{padding: 13, borderRadius: 12, background: '#f0fdf4', color: '#166534', fontWeight: 750, fontSize: 13}}>
-                        ✅ Cashier created
+                        {staffSetUp ? '✅ Team set up' : 'Team can be added later'}
                       </div>
                       <div style={{padding: 13, borderRadius: 12, background: '#f0fdf4', color: '#166534', fontWeight: 750, fontSize: 13}}>
                         ✅ Join QR ready
