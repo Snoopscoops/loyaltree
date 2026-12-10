@@ -159,6 +159,7 @@ begin
 end $$;
 
 
+create table public.wallet_sync_jobs(id bigint generated always as identity primary key,business_id integer,customer_id integer,reason text,status text,attempts integer,next_attempt_at timestamptz);
 \ir ../campaign_coupon_expiry.draft.sql
 do $$
 declare v jsonb;
@@ -174,8 +175,9 @@ begin
  update public.pos_coupon_reservations set status='released' where coupon_id=2;
  v:=public.campaign_expire_coupon_batch(100);
  if (v->>'expired')::integer<>1 or (select status from public.campaign_coupon_issues where id=2)<>'expired' then raise exception 'expiry did not update ledger';end if;
+ if (v->>'wallet_queued')::integer<>1 or (select count(*) from public.wallet_sync_jobs where business_id=1 and customer_id=10 and reason='campaign_coupon_expired' and status='pending')<>1 then raise exception 'expiry wallet refresh not queued';end if;
  v:=public.campaign_expire_coupon_batch(100);
- if (v->>'expired')::integer<>0 then raise exception 'expiry not idempotent';end if;
+ if (v->>'expired')::integer<>0 or (v->>'wallet_queued')::integer<>0 or (select count(*) from public.wallet_sync_jobs)<>1 then raise exception 'expiry not idempotent';end if;
  if has_function_privilege('anon','public.campaign_expire_coupon_batch(integer)','execute') then raise exception 'unsafe expiry grant';end if;
 end $$;
 
