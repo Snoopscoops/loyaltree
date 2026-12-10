@@ -1,5 +1,6 @@
 -- REVIEW ONLY. Requires campaign_time_windows, campaign coupon holds and Wallet queue.
--- Initial rollout supports business-wide daily fixed/percent campaigns only.
+-- Daily fixed/percent campaigns: branch selections restrict redemption, not membership ownership.
+-- Every member of the merchant can receive one coupon, usable at participating branches only.
 -- The campaign row lock serializes issuance for the same campaign.
 begin;
 create or replace function public.campaign_issue_daily_batch(p_campaign_id bigint,p_limit integer default 100)
@@ -13,7 +14,10 @@ declare
 begin
   select * into ca from public.campaigns where id=p_campaign_id for update;
   if not found or ca.status not in ('scheduled','active')
-    or ca.scope is distinct from 'nationwide'
+    or coalesce(ca.scope,'') not in ('nationwide','single_branch','selected_branches')
+    or (ca.scope<>'nationwide' and not exists(select 1 from public.campaign_branches cb
+      join public.branches b on b.id=cb.branch_id and b.business_id=ca.business_id and b.is_active
+      where cb.campaign_id=ca.id))
     or ca.automation_kind='winback'
     or ca.redemption_window->>'mode' is distinct from 'daily'
     or ca.reward_type not in ('fixed_discount','percent_discount')
