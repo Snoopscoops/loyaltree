@@ -223,10 +223,14 @@ function CustomerJoin({ API_BASE }) {
     }
   })()
 
+  const [connectionRetry, setConnectionRetry] = useState(0)
   useEffect(()=>{
-    fetch(`${API_BASE}/api/v1/public/business/${businessSlug}/join-config`)
-      .then(r=>r.ok?r.json():null).then(setBusinessInfo).catch(()=>setBusinessInfo(null))
-  },[API_BASE,businessSlug])
+    const controller = new AbortController()
+    setBusinessInfo(null)
+    fetch(`${API_BASE}/api/v1/public/business/${businessSlug}/join-config`, {signal:controller.signal,cache:'no-store'})
+      .then(r=>r.ok?r.json():null).then(data=>{if(!controller.signal.aborted)setBusinessInfo(data)}).catch(()=>{if(!controller.signal.aborted)setBusinessInfo(null)})
+    return ()=>controller.abort()
+  },[API_BASE,businessSlug,connectionRetry])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -250,7 +254,6 @@ function CustomerJoin({ API_BASE }) {
   const welcomeIds = [businessSlug, businessInfo?.public_id]
   const [connectionIssue, setConnectionIssue] = useState(false)
   const [connectionVerified, setConnectionVerified] = useState(false)
-  const [connectionRetry, setConnectionRetry] = useState(0)
   const [knownCard, setKnownCard] = useState(() => {
     try { return readKnownCard(window.localStorage, [businessSlug]) } catch { return null }
   })
@@ -264,6 +267,7 @@ function CustomerJoin({ API_BASE }) {
     setConnectionIssue(false)
     setConnectionVerified(false)
     if (!found) return undefined
+    if (!businessInfo?.public_id) return undefined
     const controller = new AbortController()
     // A failed API lookup is not evidence that a saved card was deleted.
     const retryable = () => { if (!controller.signal.aborted) setConnectionIssue(true) }
@@ -271,7 +275,7 @@ function CustomerJoin({ API_BASE }) {
       const response = await fetch(`${API_BASE}/api/v1/customer/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
       if (!response.ok) return retryable()
       const payload = await response.json()
-      if (!businessInfo?.public_id || !payload?.customer || !payload?.business?.public_id || !sameBusiness(payload, welcomeIds)) return retryable()
+      if (!businessInfo?.public_id || !payload?.customer || payload?.business?.public_id !== businessInfo.public_id || !sameBusiness(payload, welcomeIds)) return retryable()
       if (businessInfo.program_public_id && payload?.program?.public_id !== businessInfo.program_public_id) return retryable()
       if (controller.signal.aborted) return undefined
       const liveName = String(payload?.customer?.name || name || '')
@@ -493,9 +497,9 @@ function CustomerJoin({ API_BASE }) {
                     {knownProgress.note ? <span style={styles.guestHint}>{knownProgress.note}</span> : null}
                   </>
                 ) : (
-                  <span style={styles.guestHint}>{connectionVerified ? 'Your card is already connected on this phone.' : connectionIssue ? 'We could not verify your saved card. Your connection has been kept. Please try again.' : 'Checking your existing card…'}</span>
+                  <span style={styles.guestHint}>{connectionVerified ? 'Your card is already connected on this phone.' : (connectionIssue || !businessInfo) ? 'We could not verify your saved card. Your connection has been kept. Please try again.' : 'Checking your existing card…'}</span>
                 )}
-                {connectionIssue && <button type="button" onClick={() => setConnectionRetry(n => n + 1)} style={styles.guestWelcomeBtn}>Retry connection</button>}
+                {(connectionIssue || !businessInfo) && <button type="button" onClick={() => setConnectionRetry(n => n + 1)} style={styles.guestWelcomeBtn}>Retry connection</button>}
                 {connectionVerified && knownCard.customerId ? (
                   <a href={`${API_BASE}/wallet/${encodeURIComponent(knownCard.customerId)}`} style={styles.guestWelcomeBtn}>View my card</a>
                 ) : null}
