@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import WalletPassPreview from './WalletPassPreview'
 import { buildWalletPassPreview } from './walletPassPreviewModel'
+import { CARD_EDITOR_STEPS, SOLID_WALLET_STYLE, cardStepError, cardPublishError } from './simpleCardEditorModel'
 
 const DESCRIPTION_LIMIT = 140
 
@@ -116,7 +117,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
     wallet_progress_align: 'center',
     wallet_progress_offset: 0.5,
     wallet_detail_font_scale: 1,
-    wallet_style: 'gradient',
+    wallet_style: 'classic',
     wallet_secondary_color: '#14b8a6',
     wallet_show_background: true,
     description: '',
@@ -197,6 +198,11 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
   // the picker any time via the "Change card type" button in the form.
   const [step, setStep] = useState('picker')
   const [guidedStep, setGuidedStep] = useState(0)
+  const [advancedEditing, setAdvancedEditing] = useState(false)
+  const [configReady, setConfigReady] = useState(false)
+  const [welcomeAnswered, setWelcomeAnswered] = useState(false)
+  const [existingCardType, setExistingCardType] = useState(null)
+  const simpleEditor = guided || !advancedEditing
   const [guidedError, setGuidedError] = useState('')
   const [guidedMobile, setGuidedMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 640)
   const [previewSurface, setPreviewSurface] = useState('apple')
@@ -268,6 +274,9 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
   }, [programPublicId, user?.business_slug, user?.token])
 
   const fetchConfig = async () => {
+    setConfigReady(false)
+    setGuidedStep(0)
+    setWelcomeAnswered(false)
     setLoading(true)
     setError('')
     try {
@@ -407,6 +416,9 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
           multipass_validity_days: data.multipass_validity_days ?? 90,
         }))
         setWalletClassId(data.google_wallet_class_id || null)
+        setExistingCardType(data.is_configured ? data.card_type : null)
+        setWelcomeAnswered(data.is_configured === true)
+        setConfigReady(true)
         // Already chose a card type (at onboarding or a previous edit) -
         // skip straight to the editor instead of making them re-pick.
         if (data.is_configured && !guided) setStep('form')
@@ -931,8 +943,8 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
     wallet_detail_font_scale: Math.max(0.75, Math.min(1.5, Number(form.wallet_detail_font_scale) || 1)),
     // UI calls the legacy backend styles Gradient/Classic. Persist the
     // schema-compatible values so FastAPI + the DB CHECK constraint accept it.
-    wallet_style: form.wallet_style === 'classic' ? 'minimal' : form.wallet_style === 'gradient' ? 'modern' : (['modern','premium','minimal','dark'].includes(form.wallet_style) ? form.wallet_style : 'modern'),
-    wallet_secondary_color: form.wallet_secondary_color || null,
+    wallet_style: SOLID_WALLET_STYLE,
+    wallet_secondary_color: form.primary_color,
     wallet_show_background: form.wallet_show_background !== false,
     description: form.description || '',
     google_review_url: form.google_review_url || null,
@@ -1192,7 +1204,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
   }
   const removeEmployeeBenefit = (id) => update('employee_benefits', (form.employee_benefits || []).filter(b => b.id !== id))
 
-  const renderWelcomeRewardEditor = () => {
+  const renderWelcomeRewardEditor = (showToggle = true) => {
     const type = form.welcome_reward_type || 'redeemable'
     const needsValue = ['points','stamps','fixed_discount','percentage_discount'].includes(type)
     const couponLike = ['redeemable','fixed_discount','percentage_discount'].includes(type)
@@ -1202,7 +1214,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
       <section style={{...styles.editorSection,border:'1px solid #bbf7d0',background:'#f7fff9'}}>
         <div style={styles.editorSectionHead}>
           <div><div style={styles.editorSectionEyebrow}>WELCOME REWARD</div><h3 style={styles.editorSectionTitle}>Give new members a reason to come back</h3></div>
-          <label style={{display:'flex',gap:8,alignItems:'center',fontSize:13,fontWeight:800}}><input type="checkbox" checked={form.welcome_reward_enabled===true} onChange={e=>update('welcome_reward_enabled',e.target.checked)}/> Enable</label>
+          {showToggle && <label style={{display:'flex',gap:8,alignItems:'center',fontSize:13,fontWeight:800}}><input type="checkbox" checked={form.welcome_reward_enabled===true} onChange={e=>update('welcome_reward_enabled',e.target.checked)}/> Enable</label>}
         </div>
         <p style={{...styles.hint,margin:'0 0 14px'}}>Issued only once per customer identity + program. Deleting or re-adding a Wallet pass will not issue it again.</p>
         {form.welcome_reward_enabled && <div style={{display:'grid',gap:12}}>
@@ -1294,7 +1306,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
 
   const handlePublish = async (e) => {
     if (e?.preventDefault) e.preventDefault()
-    if (publishing) return
+    if (publishing || !configReady) return
 
     setPublishing(true)
     setError('')
@@ -1349,6 +1361,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
       if (!published) throw lastError || new Error('Publish failed')
 
       setWalletClassId(published.class_id)
+      setForm(current => ({...current, wallet_style:'classic', wallet_secondary_color:current.primary_color}))
       setSaved(true)
       await fetchCustomerAgreement()
       if (onSaved) await onSaved()
@@ -1363,6 +1376,8 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
   if (loading) {
     return <div style={styles.loading}>Loading your card settings...</div>
   }
+
+  if (!configReady) return <div style={styles.error} role="alert">{error || 'Could not load your saved card settings.'} <button type="button" onClick={fetchConfig}>Try again</button></div>
 
   const rawStampGoal = Math.max(1, Number(form.stamp_goal) || 8)
   const stampGoal = Math.min(20, Math.max(3, rawStampGoal))
@@ -1485,7 +1500,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
     )
   }
 
-  const walletPreset = form.wallet_style === 'minimal' ? 'classic' : (form.wallet_style || 'gradient')
+  const walletPreset = 'classic'
   const previewPrimary = (form.card_type === 'vip' || (form.card_type === 'hybrid' && hybridTierEnabled)) ? (previewVipTier.color || form.primary_color || '#0d9488') : (form.primary_color || '#0d9488')
   const previewSecondary = form.card_type === 'vip'
     ? (previewVipTier.secondary_color || form.wallet_secondary_color || '#111827')
@@ -1577,60 +1592,54 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
     ? 'Multi-Pass'
     : 'Stamp Card'
 
+  const imagesUploading = Object.values(imageUpload).some(x=>x.uploading)
+  const wizardOptions = {hybridAllowed, uploading:imagesUploading}
   const guidedNext = () => {
     setGuidedError('')
-    if (guidedStep === 1 && !String(form.card_name || '').trim()) {
-      setGuidedError('Give your card a name before continuing.')
+    if (guidedStep === 4 && !welcomeAnswered) {
+      setGuidedError('Choose Yes or No to continue.')
       return
     }
-    if (guidedStep === 2 && !String(form.description || '').trim()) {
-      setGuidedError('Add a short card description before continuing.')
-      return
-    }
-    setGuidedStep(s => Math.min(6, s + 1))
+    const problem=cardStepError(guidedStep,form,wizardOptions)
+    if(problem){setGuidedError(problem);return}
+    setGuidedStep(s => Math.min(CARD_EDITOR_STEPS.length-1, s + 1))
   }
-
   const guidedBack = () => {
     setGuidedError('')
     setGuidedStep(s => Math.max(0, s - 1))
   }
-
   const guidedPublish = async () => {
     setGuidedError('')
-    try {
-      await handlePublish({ preventDefault: () => {} })
-    } catch (err) {
-      setGuidedError(err?.message || 'Could not publish your card.')
-    }
+    const invalid=cardPublishError(form,wizardOptions)
+    if(invalid){setGuidedStep(invalid.step);setGuidedError(invalid.error);return}
+    if(!welcomeAnswered){setGuidedStep(4);setGuidedError('Choose Yes or No to continue.');return}
+    await handlePublish({ preventDefault: () => {} })
   }
-
-  if (guided) {
+  if (simpleEditor) {
     const businessName = user?.business_name || 'your business'
-    const guidedTitles = [
-      'Choose your card type',
-      'What’s your card name?',
-      'What should customers know about it?',
-      `Set up your ${guidedCardLabel}`,
-      'Choose your card colors',
-      'Add your branding',
-      'Review and publish',
-    ]
-
+    const guidedTitles = CARD_EDITOR_STEPS
     return (
       <div style={{...styles.page, maxWidth:920, margin:'0 auto', padding: guidedMobile ? '4px 0 10px' : styles.page.padding}}>
         <div style={{marginBottom:18}}>
           <div style={{fontSize:12,fontWeight:850,color:'#0d9488',textTransform:'uppercase',letterSpacing:.7}}>
-            Card setup · {guidedStep + 1} of 7
+            Card editor · {guidedStep + 1} of {CARD_EDITOR_STEPS.length}
           </div>
           <h2 style={{...styles.title,margin:'5px 0 5px'}}>{guidedTitles[guidedStep]}</h2>
           <div style={{display:'flex',gap:5,marginTop:10}}>
-            {Array.from({length:7}).map((_,i)=><span key={i} style={{
+            {Array.from({length:CARD_EDITOR_STEPS.length}).map((_,i)=><span key={i} style={{
               height:7,flex:1,borderRadius:99,background:i<=guidedStep?'#0d9488':'#e2e8f0'
             }}/>)}
           </div>
         </div>
 
-        {guidedError && <div style={{...styles.error,marginBottom:14}}>{guidedError}</div>}
+        {!guided && <button type="button" disabled={publishing||imagesUploading} style={{...styles.typeChangeBtn,marginBottom:12}} onClick={()=>{setAdvancedEditing(true);setStep('form')}}>Advanced settings</button>}
+        {guidedError && <div role="alert" style={{...styles.error,marginBottom:14}}>{guidedError}</div>}
+        {saved && <div role="status" style={styles.success}>Card published successfully.</div>}
+        <div style={{maxWidth:420,margin:'0 auto 16px',background:form.primary_color||'#0d9488',color:'#fff',borderRadius:16,padding:16,overflow:'hidden'}} aria-label="Card preview">
+          <div style={{display:'flex',gap:10,alignItems:'center'}}>{form.program_logo_url && <img src={form.program_logo_url} alt="Logo" style={{width:44,height:44,objectFit:'contain'}}/>}<div><small>{businessName}</small><div style={{fontWeight:850,fontSize:19}}>{form.card_name||'Your card name'}</div></div></div>
+          {form.hero_image_url && <img src={form.hero_image_url} alt="Cover photo" style={{marginTop:12,width:'100%',height:100,objectFit:'cover',borderRadius:8}}/>}
+          <div style={{marginTop:12,fontSize:13}}>{guidedCardLabel}</div>
+        </div>
         {error && <div style={{...styles.error,marginBottom:14}}>{error}</div>}
 
         <div style={{background:'#fff',border:'1px solid #e2e8f0',borderRadius:guidedMobile?14:18,padding:guidedMobile?14:22,minWidth:0,overflow:'hidden'}}>
@@ -1647,6 +1656,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
                   ['hybrid','✨','Hybrid Card','Subscription + Points, Stamp Rewards, and optional Tier on one Wallet card. Enable Points, Stamps, or both.'],
                   ['vip','👑','Tier Card','Customers build tier progress and automatically move through reward levels.'],
                   ['multipass','🎫','Multi-Pass','Customers receive a fixed number of sessions or visits that count down.'],
+                  ...(existingCardType==='employee'?[['employee','🪪','Employee Card','Existing employee program']]:[]),
                 ].map(([type,icon,label,desc])=>(
                   <button key={type} type="button"
                     onClick={()=>{
@@ -1655,6 +1665,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
                         return
                       }
                       setGuidedError('')
+                      if(type!==form.card_type && existingCardType && !window.confirm('Changing the card type may affect existing members. Continue editing?')) return
                       update('card_type',type)
                     }}
                     aria-disabled={type==='hybrid' && !hybridAllowed}
@@ -1684,29 +1695,10 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
             </>
           )}
 
-          {guidedStep === 2 && (
+          {guidedStep === 5 && (
             <>
-              <p style={{margin:'0 0 16px',color:'#64748b',lineHeight:1.6}}>
-                Now add a short description. Tell customers what this card is for or what they can look forward to.
-              </p>
-              <label style={styles.label}>Card description</label>
-              <textarea autoFocus style={{...styles.textarea,fontSize:15}} rows={4}
-                value={form.description} maxLength={DESCRIPTION_LIMIT}
-                onChange={e=>update('description',e.target.value)}
-                placeholder={hasMembership
-                  ? 'Subscription benefits plus rewards every time customers visit.'
-                  : form.card_type==='multipass'
-                  ? 'Use your sessions whenever you visit.'
-                  : 'Earn rewards every time you visit.'}/>
-              <p style={styles.hint}>{form.description.length}/{DESCRIPTION_LIMIT} characters</p>
-            </>
-          )}
-
-          {guidedStep === 3 && (
-            <>
-              <p style={{margin:'0 0 18px',color:'#64748b',lineHeight:1.6}}>
-                Great. Now let’s set the basic rules for your <b>{guidedCardLabel}</b>.
-              </p>
+              {form.welcome_reward_enabled && renderWelcomeRewardEditor(false)}
+              <p style={{margin:'0 0 18px',color:'#64748b',lineHeight:1.6}}>Add the rewards for your {guidedCardLabel}.</p>
 
               {isHybrid && (
                 <div style={{...styles.fieldGroup,background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:12,padding:14,marginBottom:18}}>
@@ -1991,18 +1983,16 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
             </>
           )}
 
-          {guidedStep === 4 && (
+          {guidedStep === 2 && (
             <>
-              <p style={{margin:'0 0 18px',color:'#64748b',lineHeight:1.6}}>
-                Pick the main color customers will associate with your card. You can fine-tune the Wallet style later.
-              </p>
+              <p style={{margin:'0 0 18px',color:'#64748b',lineHeight:1.6}}>Choose one solid color for your card.</p>
               <label style={styles.label}>Primary color</label>
               <div style={{display:'flex',gap:12,alignItems:'center'}}>
                 <input type="color" value={form.primary_color || '#0d9488'} onChange={e=>update('primary_color',e.target.value)}
                   style={{width:58,height:48,border:'1px solid #cbd5e1',borderRadius:10,padding:4,background:'#fff'}}/>
                 <input style={{...styles.input,maxWidth:180}} value={form.primary_color || '#0d9488'} onChange={e=>update('primary_color',e.target.value)}/>
               </div>
-              <div style={{marginTop:18,borderRadius:16,padding:20,color:'#fff',background:`linear-gradient(135deg,${form.primary_color || '#0d9488'},${form.wallet_secondary_color || '#14b8a6'})`}}>
+              <div style={{marginTop:18,borderRadius:16,padding:20,color:'#fff',background:form.primary_color || '#0d9488'}}>
                 <div style={{fontSize:12,opacity:.85}}>{businessName}</div>
                 <div style={{fontSize:22,fontWeight:850,marginTop:4}}>{form.card_name || `${businessName} Rewards`}</div>
                 <div style={{fontSize:13,opacity:.9,marginTop:22}}>{guidedCardLabel}</div>
@@ -2010,25 +2000,32 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
             </>
           )}
 
-          {guidedStep === 5 && (
+          {guidedStep === 3 && (
             <>
               <p style={{margin:'0 0 18px',color:'#64748b',lineHeight:1.6}}>
-                Add your logo and optional background image. You can skip either one and add it later from Edit Card.
+                Add your logo and optional cover photo. You can skip either one and add it later from Edit Card.
               </p>
               <label style={styles.label}>Business / card logo</label>
               <input type="file" accept="image/png,image/webp,image/*" onChange={e=>uploadImage('program_logo_url',e.target.files?.[0])}/>
               {imageUpload.program_logo_url.uploading && <p style={styles.hint}>Uploading logo…</p>}
+              {imageUpload.program_logo_url.error && <p role="alert" style={styles.uploadError}>{imageUpload.program_logo_url.error}</p>}
               <p style={styles.hint}>PNG with a transparent background works on Google Wallet. Do not export the logo on a white square.</p>
               {form.program_logo_url && <img src={form.program_logo_url} alt="Logo preview" style={{width:72,height:72,objectFit:'contain',borderRadius:14,marginTop:10,border:'1px solid #e2e8f0',background:'repeating-conic-gradient(#e2e8f0 0% 25%, #fff 0% 50%) 50% / 12px 12px'}}/>}
               <div style={{height:18}}/>
-              <label style={styles.label}>Card background / hero image <span style={{fontWeight:500,color:'#94a3b8'}}>(optional)</span></label>
+              <label style={styles.label}>Cover photo <span style={{fontWeight:500,color:'#94a3b8'}}>(optional)</span></label>
               <input type="file" accept="image/*" onChange={e=>uploadImage('hero_image_url',e.target.files?.[0])}/>
               {imageUpload.hero_image_url.uploading && <p style={styles.hint}>Uploading image…</p>}
+              {imageUpload.hero_image_url.error && <p role="alert" style={styles.uploadError}>{imageUpload.hero_image_url.error}</p>}
               {form.hero_image_url && <img src={form.hero_image_url} alt="Background preview" style={{width:'100%',maxWidth:360,height:130,objectFit:'cover',borderRadius:14,marginTop:10,border:'1px solid #e2e8f0'}}/>}
             </>
           )}
 
-          {guidedStep === 6 && (
+          {guidedStep === 4 && <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{[true,false].map(value=><button key={String(value)} type="button" aria-pressed={welcomeAnswered&&form.welcome_reward_enabled===value} style={{...styles.pickerCard,...(welcomeAnswered&&form.welcome_reward_enabled===value?{borderColor:'#0d9488',background:'#f0fdfa'}:{})}} onClick={()=>{update('welcome_reward_enabled',value);setWelcomeAnswered(true);setGuidedError('')}}>{value?'Yes':'No'}</button>)}</div>}
+          {guidedStep === 6 && <>
+            {isHybrid ? <><p style={styles.hint}>Choose expiration separately for each reward program. Subscription duration remains independent.</p>{[['points','Points',hybridPointsEnabled],['stamps','Stamps',hybridStampsEnabled],['tier','Tier',hybridTierEnabled]].filter(x=>x[2]).map(([part,label])=><div key={part} style={{...styles.fieldGroup,marginBottom:14}}><label style={styles.label}>{label} expiration</label><select style={styles.input} value={form['hybrid_'+part+'_expiration_enabled']?'yes':'no'} onChange={e=>update('hybrid_'+part+'_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form['hybrid_'+part+'_expiration_enabled']&&<label>Days <input style={styles.input} type="number" min="1" max="3650" value={form['hybrid_'+part+'_validity_days']} onChange={e=>update('hybrid_'+part+'_validity_days',e.target.value)}/></label>}</div>)}</>:<><label style={styles.label}>Card expiration</label><select style={styles.input} value={form.card_expiration_enabled?'yes':'no'} onChange={e=>update('card_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form.card_expiration_enabled&&<><label>Valid for (days) <input style={styles.input} type="number" min="1" max="3650" value={form.card_validity_days} onChange={e=>update('card_validity_days',e.target.value)}/></label><p style={styles.hint}>At expiry, the configured card cycle ends. Existing balances are not reset merely by saving.</p></>}</>}
+            {hasMembership&&<p style={styles.hint}>Subscription duration still applies separately.</p>}{form.card_type==='multipass'&&<p style={styles.hint}>Multi-pass session validity still applies separately.</p>}
+          </>}
+          {guidedStep === 7 && (
             <>
               <p style={{margin:'0 0 18px',color:'#64748b',lineHeight:1.6}}>
                 Here’s what we’ll publish. You can change any advanced setting later from <b>Edit Card</b>.
@@ -2036,7 +2033,8 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
               <div style={{display:'grid',gap:10}}>
                 <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Card type:</b> {guidedCardLabel}</div>
                 <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Card name:</b> {form.card_name || `${businessName} Rewards`}</div>
-                <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Description:</b> {form.description || '—'}</div>
+                <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Welcome reward:</b> {form.welcome_reward_enabled?'Enabled':'None'}</div>
+                <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Card expiration:</b> {isHybrid?'Separate reward cycles':form.card_expiration_enabled?form.card_validity_days+' days':'N/A'}</div>
                 {isHybrid && <>
                   <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Subscription:</b> {form.membership_name || 'Subscription'} · ₱{Number(form.membership_price || 0).toLocaleString()} / {Number(form.membership_duration_days || 30)} days · {form.subscription_enrollment_mode === 'automatic' ? 'Automatic enrollment' : 'Manual enrollment'}</div>
                   <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Subscription benefits:</b> {(form.membership_benefits || []).length ? (form.membership_benefits || []).map(b=>b.name).join(', ') : 'None added yet'}</div>
@@ -2060,13 +2058,13 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
             ← Back
           </button>
 
-          {guidedStep < 6 ? (
-            <button type="button" onClick={guidedNext} style={{...styles.pickerContinueBtn,margin:0,width:guidedMobile?'100%':'auto',minWidth:guidedMobile?0:170}}>
+          {guidedStep < CARD_EDITOR_STEPS.length-1 ? (
+            <button type="button" onClick={guidedNext} disabled={publishing||imagesUploading} style={{...styles.pickerContinueBtn,margin:0,width:guidedMobile?'100%':'auto',minWidth:guidedMobile?0:170}}>
               {guidedStep===0 ? `Choose ${guidedCardLabel} →` : 'Continue →'}
             </button>
           ) : (
-            <button type="button" onClick={guidedPublish} disabled={publishing} style={{...styles.publishBtn,flex:guidedMobile?'1 1 auto':'0 1 240px',width:guidedMobile?'100%':'auto'}}>
-              {publishing ? 'Publishing…' : '✓ Publish Card & Continue'}
+            <button type="button" onClick={guidedPublish} disabled={publishing||imagesUploading} style={{...styles.publishBtn,flex:guidedMobile?'1 1 auto':'0 1 240px',width:guidedMobile?'100%':'auto'}}>
+              {publishing ? 'Publishing…' : guided?'Publish card & continue':'Publish card'}
             </button>
           )}
         </div>
@@ -2189,7 +2187,8 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
       `}</style>
 
       <div style={styles.header}>
-        <h2 style={styles.title}>🎨 Customize Your Card</h2>
+        <h2 style={styles.title}>Advanced card settings</h2>
+        <button type="button" style={styles.typeChangeBtn} disabled={publishing} onClick={()=>setAdvancedEditing(false)}>Back to simple editor</button>
         <p style={styles.subtitle}>Changes here update what customers see on their wallet pass and join page.</p>
       </div>
 
@@ -3205,69 +3204,10 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
             </div>
 
             <div style={styles.fieldGroup}>
-              <label style={styles.label}>1. Choose a look</label>
-              <div style={styles.walletStyleGrid}>
-                {[
-                  ['classic','Classic','One clean brand color'],
-                  ['gradient','Gradient','Two brand colors · recommended'],
-                  ['premium','Dark Premium','Dark base with your brand color'],
-                ].map(([value,label,desc]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => update('wallet_style', value)}
-                    style={{...styles.walletStyleBtn,...(walletPreset===value?styles.walletStyleBtnActive:{})}}
-                  >
-                    <b>{label}</b>
-                    <small>{desc}</small>
-                  </button>
-                ))}
-              </div>
-              <p style={styles.hint}>Gradient gives the closest matching branded look across the website, Apple Wallet and Google Wallet.</p>
+              <label style={styles.label}>Card color</label>
+              <div style={styles.colorRow}><input type="color" style={styles.colorSwatch} value={form.primary_color} onChange={e=>update('primary_color',e.target.value)}/><input style={{...styles.input,flex:1}} value={form.primary_color} onChange={e=>update('primary_color',e.target.value)}/></div>
+              <p style={styles.hint}>One solid color. Existing Tier cards keep their individual tier colors.</p>
             </div>
-
-            {form.card_type !== 'vip' ? (
-              <div style={styles.fieldGroup}>
-                <label style={styles.label}>2. Choose your brand colors</label>
-                <div style={styles.simpleColorGrid}>
-                  <div>
-                    <span style={styles.miniLabel}>Main color</span>
-                    <div style={styles.colorRow}>
-                      <input type="color" style={styles.colorSwatch} value={form.primary_color} onChange={e=>update('primary_color',e.target.value)}/>
-                      <input style={{...styles.input,flex:1}} value={form.primary_color} onChange={e=>update('primary_color',e.target.value)}/>
-                    </div>
-                  </div>
-                  {walletPreset === 'gradient' && (
-                    <div>
-                      <span style={styles.miniLabel}>Accent color</span>
-                      <div style={styles.colorRow}>
-                        <input type="color" style={styles.colorSwatch} value={form.wallet_secondary_color || '#14b8a6'} onChange={e=>update('wallet_secondary_color',e.target.value)}/>
-                        <input style={{...styles.input,flex:1}} value={form.wallet_secondary_color || ''} onChange={e=>update('wallet_secondary_color',e.target.value)}/>
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <p style={styles.hint}>
-                  {walletPreset === 'classic'
-                    ? 'Your main color becomes the clean native card color.'
-                    : walletPreset === 'premium'
-                    ? 'Your main color is blended with a dark premium base.'
-                    : 'Main + accent create the two-tone branded header. Native wallet areas use the closest matching main color.'}
-                </p>
-              </div>
-            ) : (
-              <div style={styles.vipColorNotice}>
-                <strong>Tier Card colors follow the member's tier.</strong><br/>
-                Bronze, Silver, Gold and your custom tiers keep their own main colors. The accent color below gives every tier the same branded two-tone finish.
-                {walletPreset === 'gradient' && (
-                  <div style={{...styles.colorRow,marginTop:10}}>
-                    <input type="color" style={styles.colorSwatch} value={form.wallet_secondary_color || '#111827'} onChange={e=>update('wallet_secondary_color',e.target.value)}/>
-                    <input style={{...styles.input,flex:1}} value={form.wallet_secondary_color || ''} onChange={e=>update('wallet_secondary_color',e.target.value)}/>
-                  </div>
-                )}
-              </div>
-            )}
-
             <div style={styles.fieldGroup}>
               <label style={styles.label}>3. Add your logo</label>
               <div style={styles.uploadRow}>
