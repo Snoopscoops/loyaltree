@@ -1697,7 +1697,6 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
 
           {guidedStep === 5 && (
             <>
-              {form.welcome_reward_enabled && renderWelcomeRewardEditor(false)}
               <p style={{margin:'0 0 18px',color:'#64748b',lineHeight:1.6}}>Add the rewards for your {guidedCardLabel}.</p>
 
               {isHybrid && (
@@ -1970,6 +1969,13 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
                 </div>
               </>}
 
+              {hybridTierEnabled && <div style={{marginTop:20}}>
+                <label style={styles.label}>Tier levels and rewards</label>
+                {!tierUsesStamps && <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><span>Earn</span><input style={{...styles.input,width:100}} type="number" min="1" value={form.vip_points_per_amount} onChange={e=>update('vip_points_per_amount',e.target.value)}/><span>tier points per ₱</span><input style={{...styles.input,width:100}} type="number" min="1" value={form.vip_amount_pesos} onChange={e=>update('vip_amount_pesos',e.target.value)}/></div>}
+                {(form.vip_tiers||[]).map((tier,i)=>renderVipTierEditor(tier,i,true))}
+                <button type="button" style={styles.addPrizeBtn} onClick={addVipTier}>+ Add Tier</button>
+              </div>}
+              {form.welcome_reward_enabled && renderWelcomeRewardEditor(false)}
               {form.card_type==='multipass' && <>
                 <label style={styles.label}>Sessions / visits included</label>
                 <input style={{...styles.input,width:guidedMobile?'100%':150}} type="number" min="2" max="200" value={form.multipass_session_count} onChange={e=>update('multipass_session_count',e.target.value)}/>
@@ -2006,14 +2012,14 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
                 Add your logo and optional cover photo. You can skip either one and add it later from Edit Card.
               </p>
               <label style={styles.label}>Business / card logo</label>
-              <input type="file" accept="image/png,image/webp,image/*" onChange={e=>uploadImage('program_logo_url',e.target.files?.[0])}/>
+              <input type="file" accept="image/png,image/webp,image/*" disabled={publishing||imageUpload.program_logo_url.uploading} onChange={e=>{uploadImage('program_logo_url',e.target.files?.[0]);e.target.value=''}}/>
               {imageUpload.program_logo_url.uploading && <p style={styles.hint}>Uploading logo…</p>}
               {imageUpload.program_logo_url.error && <p role="alert" style={styles.uploadError}>{imageUpload.program_logo_url.error}</p>}
               <p style={styles.hint}>PNG with a transparent background works on Google Wallet. Do not export the logo on a white square.</p>
               {form.program_logo_url && <img src={form.program_logo_url} alt="Logo preview" style={{width:72,height:72,objectFit:'contain',borderRadius:14,marginTop:10,border:'1px solid #e2e8f0',background:'repeating-conic-gradient(#e2e8f0 0% 25%, #fff 0% 50%) 50% / 12px 12px'}}/>}
               <div style={{height:18}}/>
               <label style={styles.label}>Cover photo <span style={{fontWeight:500,color:'#94a3b8'}}>(optional)</span></label>
-              <input type="file" accept="image/*" onChange={e=>uploadImage('hero_image_url',e.target.files?.[0])}/>
+              <input type="file" accept="image/*" disabled={publishing||imageUpload.hero_image_url.uploading} onChange={e=>{uploadImage('hero_image_url',e.target.files?.[0]);e.target.value=''}}/>
               {imageUpload.hero_image_url.uploading && <p style={styles.hint}>Uploading image…</p>}
               {imageUpload.hero_image_url.error && <p role="alert" style={styles.uploadError}>{imageUpload.hero_image_url.error}</p>}
               {form.hero_image_url && <img src={form.hero_image_url} alt="Background preview" style={{width:'100%',maxWidth:360,height:130,objectFit:'cover',borderRadius:14,marginTop:10,border:'1px solid #e2e8f0'}}/>}
@@ -2022,7 +2028,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
 
           {guidedStep === 4 && <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{[true,false].map(value=><button key={String(value)} type="button" aria-pressed={welcomeAnswered&&form.welcome_reward_enabled===value} style={{...styles.pickerCard,...(welcomeAnswered&&form.welcome_reward_enabled===value?{borderColor:'#0d9488',background:'#f0fdfa'}:{})}} onClick={()=>{update('welcome_reward_enabled',value);setWelcomeAnswered(true);setGuidedError('')}}>{value?'Yes':'No'}</button>)}</div>}
           {guidedStep === 6 && <>
-            {isHybrid ? <><p style={styles.hint}>Choose expiration separately for each reward program. Subscription duration remains independent.</p>{[['points','Points',hybridPointsEnabled],['stamps','Stamps',hybridStampsEnabled],['tier','Tier',hybridTierEnabled]].filter(x=>x[2]).map(([part,label])=><div key={part} style={{...styles.fieldGroup,marginBottom:14}}><label style={styles.label}>{label} expiration</label><select style={styles.input} value={form['hybrid_'+part+'_expiration_enabled']?'yes':'no'} onChange={e=>update('hybrid_'+part+'_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form['hybrid_'+part+'_expiration_enabled']&&<label>Days <input style={styles.input} type="number" min="1" max="3650" value={form['hybrid_'+part+'_validity_days']} onChange={e=>update('hybrid_'+part+'_validity_days',e.target.value)}/></label>}</div>)}</>:<><label style={styles.label}>Card expiration</label><select style={styles.input} value={form.card_expiration_enabled?'yes':'no'} onChange={e=>update('card_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form.card_expiration_enabled&&<><label>Valid for (days) <input style={styles.input} type="number" min="1" max="3650" value={form.card_validity_days} onChange={e=>update('card_validity_days',e.target.value)}/></label><p style={styles.hint}>At expiry, the configured card cycle ends. Existing balances are not reset merely by saving.</p></>}</>}
+            {isHybrid ? <><p style={styles.hint}>Choose expiration separately for each reward program. Subscription duration remains independent.</p>{[['points','Points',hybridPointsEnabled],['stamps','Stamps',hybridStampsEnabled],['tier','Tier',hybridTierEnabled]].filter(x=>x[2]).map(([part,label])=><div key={part} style={{...styles.fieldGroup,marginBottom:14}}><label style={styles.label}>{label} expiration</label><select style={styles.input} value={form['hybrid_'+part+'_expiration_enabled']?'yes':'no'} onChange={e=>update('hybrid_'+part+'_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form['hybrid_'+part+'_expiration_enabled']&&<label>Days <input style={styles.input} type="number" min="1" max="3650" value={form['hybrid_'+part+'_validity_days']} onChange={e=>update('hybrid_'+part+'_validity_days',e.target.value)}/></label>}</div>)}</>:<><label style={styles.label}>Card expiration</label><select style={styles.input} value={form.card_expiration_enabled?'yes':'no'} onChange={e=>update('card_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form.card_expiration_enabled&&<><label>Valid for (days) <input style={styles.input} type="number" min="1" max="3650" value={form.card_validity_days} onChange={e=>update('card_validity_days',e.target.value)}/></label><p style={styles.hint}>At expiry, the configured card cycle ends. Turning expiration on starts a cycle for existing members; changing the duration applies to new or next cycles.</p></>}</>}
             {hasMembership&&<p style={styles.hint}>Subscription duration still applies separately.</p>}{form.card_type==='multipass'&&<p style={styles.hint}>Multi-pass session validity still applies separately.</p>}
           </>}
           {guidedStep === 7 && (
@@ -2033,7 +2039,12 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
               <div style={{display:'grid',gap:10}}>
                 <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Card type:</b> {guidedCardLabel}</div>
                 <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Card name:</b> {form.card_name || `${businessName} Rewards`}</div>
-                <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Welcome reward:</b> {form.welcome_reward_enabled?'Enabled':'None'}</div>
+                <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Welcome reward:</b> {form.welcome_reward_enabled?(form.welcome_reward_name||form.welcome_reward_value+' '+form.welcome_reward_type):'None'}</div>
+                {(form.card_type==='stamp'||hybridStampsEnabled)&&<div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Stamp milestones:</b>{[...(form.stamp_rewards||[])].sort((a,b)=>Number(a.stamps)-Number(b.stamps)).map(r=><div key={r.id}>{r.stamps} stamps · {r.reward_name}</div>)}</div>}
+                {(form.card_type==='points'||hybridPointsEnabled)&&<div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Points:</b> Earn {form.points_per_amount} per ₱{form.points_amount_pesos}{(form.points_prizes||[]).map(r=><div key={r.id}>{r.points_cost} points · {r.name}</div>)}</div>}
+                {form.card_type==='multipass'&&<div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Multi-pass:</b> {form.multipass_session_count} sessions · {form.multipass_validity_days} days</div>}
+                {form.card_type==='membership'&&<div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Membership:</b> {form.membership_employee_mode?'Employee membership':form.membership_duration_days+' days · ₱'+form.membership_price}{(form.membership_benefits||[]).map(r=><div key={r.id}>{r.name}</div>)}</div>}
+                {tierConfigActive&&<div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Tier milestones:</b>{(form.vip_tiers||[]).map(r=><div key={r.id}>{r.name} · {r.threshold} {tierUsesStamps?'stamps':'points'}</div>)}</div>
                 <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Card expiration:</b> {isHybrid?'Separate reward cycles':form.card_expiration_enabled?form.card_validity_days+' days':'N/A'}</div>
                 {isHybrid && <>
                   <div style={{padding:13,borderRadius:12,background:'#f8fafc'}}><b>Subscription:</b> {form.membership_name || 'Subscription'} · ₱{Number(form.membership_price || 0).toLocaleString()} / {Number(form.membership_duration_days || 30)} days · {form.subscription_enrollment_mode === 'automatic' ? 'Automatic enrollment' : 'Manual enrollment'}</div>
@@ -2046,7 +2057,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
                 </div>
               </div>
               <div style={{marginTop:18,padding:14,borderRadius:12,background:'#f0fdfa',border:'1px solid #99f6e4',color:'#0f766e',fontSize:13,lineHeight:1.55}}>
-                Publishing saves your card settings and prepares the Wallet card configuration. After this, LoyaltyTree will guide you to cashier and customer QR setup.
+                Publishing saves your card settings and updates the Wallet configuration. {guided?'Next: set up your team.':'Your existing card will use the new design after publishing.'}
               </div>
             </>
           )}
