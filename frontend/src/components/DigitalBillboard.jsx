@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useRef } from 'react'
 import { NearbyPinMap } from './OwnerAutomations'
 import './digital-billboard.css'
 
@@ -40,6 +40,9 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
   const [dirty, setDirty] = useState(false)
   const [openIndex, setOpenIndex] = useState(0)
   const [choice, setChoice] = useState(null)
+  const [locating,setLocating]=useState(null)
+  const locationRequest=useRef(null)
+  useEffect(()=>{setLocating(null);return ()=>{locationRequest.current=null}},[user?.business_slug,user?.token])
   const [showAdvanced, setShowAdvanced] = useState(false)
 
   const authFetch = (url, options = {}) => fetch(url, {
@@ -94,6 +97,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
   const pinLimit = Math.min(form?.limits?.max_pins || 1, (form?.branches || []).length || 1)
 
   const save = async (next = form) => {
+    if(locationRequest.current){setStatus('Wait for your location to finish loading.');return false}
     if (!next?.feature_enabled) return
     if (next.enabled && !(next.pins || []).some(hasPin)) {
       setStatus('Add a location before turning alerts on.')
@@ -151,11 +155,35 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
   }
 
   const useMyLocation = (index) => {
-    if (!navigator.geolocation) { setStatus('This phone cannot share its location.'); return }
-    navigator.geolocation.getCurrentPosition(
-      pos => patchPin(index, { latitude: Number(pos.coords.latitude.toFixed(6)), longitude: Number(pos.coords.longitude.toFixed(6)) }),
-      () => setStatus('Location permission was denied. Paste a Maps link instead.'),
-    )
+    if(saving||locationRequest.current)return
+    const target=form?.pins?.[index]
+    if(!target)return
+    if(!navigator.geolocation){setStatus('Location is unavailable on this device. Select the location on the map.');return}
+    const request={}
+    locationRequest.current=request
+    setLocating(index)
+    setStatus('')
+    const finish=()=>{
+      if(locationRequest.current!==request)return false
+      locationRequest.current=null
+      setLocating(null)
+      return true
+    }
+    try{
+      navigator.geolocation.getCurrentPosition(
+        pos=>{
+          if(!finish())return
+          const latitude=Number(pos.coords.latitude.toFixed(6)),longitude=Number(pos.coords.longitude.toFixed(6))
+          if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180){setStatus('Could not find your location. Select it on the map.');return}
+          // Apply only to the original pin, not a different branch after a list edit.
+          setForm(current=>current?{...current,pins:current.pins.map(pin=>pin===target?{...pin,latitude,longitude}:pin)}:current)
+          setDirty(true)
+          setStatus('')
+        },
+        err=>{if(finish())setStatus(err.code===1?'Location permission denied. Allow location access or select the pin on the map.':'Could not find your location. Try again or select the pin on the map.')},
+        {enableHighAccuracy:true,timeout:15000,maximumAge:0}
+      )
+    }catch(_){if(finish())setStatus('Could not find your location. Select it on the map.')}
   }
 
   const readLink = async (index, raw) => {
@@ -204,7 +232,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
   }
   if(wizard) return <section className="lt-billboard lt-setup-billboard" aria-label="Digital Billboard setup">
     <header className="lt-billboard-head"><h1>Enable nearby alerts?</h1><p className="lt-quiet">Remind customers about your business when they are nearby.</p></header>
-    <div className="lt-setup-choice">{[[true,'Yes'],[false,'No']].map(([value,label])=><button key={label} type="button" aria-pressed={choice===value} disabled={saving} onClick={()=>choose(value)} className="lt-setup-choice-button">{label}</button>)}</div>
+    <div className="lt-setup-choice">{[[true,'Yes'],[false,'No']].map(([value,label])=><button key={label} type="button" aria-pressed={choice===value} disabled={saving||locating!==null} onClick={()=>choose(value)} className="lt-setup-choice-button">{label}</button>)}</div>
     {choice===false && <p className="lt-quiet">Skip this setup. Existing settings stay unchanged.</p>}
     {choice===true && <div className="lt-billboard-card lt-setup-billboard-details">
       <h2>Digital Billboard details</h2>
@@ -212,15 +240,16 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
       <p className="lt-quiet lt-setup-counter">{form.message.length}/120 characters</p>
       <details className="lt-setup-wallet-preview"><summary>Wallet preview</summary><div><small>iPhone Wallet preview</small><p><strong>{user.business_name||'Your business'}</strong></p><p>{appleLockScreenLine(form.message)}</p></div><p className="lt-quiet">Android may show a generic nearby reminder.</p></details>
       <h3>Branch locations</h3>
-      <p className="lt-quiet">Select a branch and confirm its location on the map.</p>
+      <p className="lt-quiet">Select a branch, use your location or place the pin on the map.</p>
       {!form.branches.length && <p className="lt-status bad">Add a branch in your dashboard first.</p>}
       {form.pins.map((pin,index)=><article className="lt-pin" key={index}>
-        <label className="lt-field">Branch<select disabled={saving} value={pin.branch_public_id||''} onChange={e=>patchPin(index,{branch_public_id:e.target.value,latitude:'',longitude:''})}><option value="">Select a branch</option>{form.branches.map(b=><option key={b.public_id} value={b.public_id} disabled={form.pins.some((p,i)=>i!==index&&p.branch_public_id===b.public_id)}>{b.name}</option>)}</select></label>
-        <div className="lt-map"><NearbyPinMap key={pin.branch_public_id||index} active={active&&!saving} latitude={pin.latitude} longitude={pin.longitude} radius={form.radius_meters} onMove={(latitude,longitude)=>{if(!saving)patchPin(index,{latitude,longitude})}}/></div>
+        <label className="lt-field">Branch<select disabled={saving||locating!==null} value={pin.branch_public_id||''} onChange={e=>patchPin(index,{branch_public_id:e.target.value,latitude:'',longitude:''})}><option value="">Select a branch</option>{form.branches.map(b=><option key={b.public_id} value={b.public_id} disabled={form.pins.some((p,i)=>i!==index&&p.branch_public_id===b.public_id)}>{b.name}</option>)}</select></label>
+        <button type="button" className="lt-secondary lt-setup-secondary" disabled={saving||locating!==null||!pin.branch_public_id} onClick={()=>useMyLocation(index)}>{locating===index?"Finding location…":"Use my location"}</button>
+        <div className="lt-map"><NearbyPinMap key={pin.branch_public_id||index} active={active&&!saving} latitude={pin.latitude} longitude={pin.longitude} radius={form.radius_meters} onMove={(latitude,longitude)=>{if(!saving&&locating===null)patchPin(index,{latitude,longitude})}}/></div>
         <p className="lt-quiet">{validPin(pin)?'Location selected. Check the map before saving.':'Tap the map to select a location.'}</p>
-        {form.pins.length>1&&<button type="button" className="lt-secondary" disabled={saving} onClick={()=>patch({pins:form.pins.filter((_,i)=>i!==index)})}>Remove branch</button>}
+        {form.pins.length>1&&<button type="button" className="lt-secondary" disabled={saving||locating!==null} onClick={()=>patch({pins:form.pins.filter((_,i)=>i!==index)})}>Remove branch</button>}
       </article>)}
-      {form.branches.length>1&&<button type="button" className="lt-secondary" disabled={saving||form.pins.length>=pinLimit || !form.branches.some(b=>!form.pins.some(p=>p.branch_public_id===b.public_id))} onClick={()=>patch({pins:[...form.pins,{branch_public_id:form.branches.find(b=>!form.pins.some(p=>p.branch_public_id===b.public_id))?.public_id||'',label:'',latitude:'',longitude:''}]})}>Add another branch</button>}
+      {form.branches.length>1&&<button type="button" className="lt-secondary" disabled={saving||locating!==null||form.pins.length>=pinLimit || !form.branches.some(b=>!form.pins.some(p=>p.branch_public_id===b.public_id))} onClick={()=>patch({pins:[...form.pins,{branch_public_id:form.branches.find(b=>!form.pins.some(p=>p.branch_public_id===b.public_id))?.public_id||'',label:'',latitude:'',longitude:''}]})}>Add another branch</button>}
       <h3>Active hours</h3>
       <label className="lt-field">Schedule<select value={form.schedule_enabled?'daily':'always'} disabled={saving} onChange={e=>patch({schedule_enabled:e.target.value==='daily'})}><option value="always">Always active</option><option value="daily" disabled={!form.schedule_available}>Set daily hours</option></select></label>
       {!form.schedule_available && <p className="lt-quiet">Daily scheduling is not available yet.</p>}
@@ -228,8 +257,8 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
       <p className="lt-quiet">Times repeat daily in Philippine time. Saving activates nearby alerts. Wallet display depends on device and location permissions.</p>
     </div>}
     {status && <p role="alert" className="lt-status bad">{status}</p>}
-    <div className="lt-actions lt-setup-nav"><button type="button" className="lt-primary lt-setup-primary" disabled={saving||choice===null} onClick={guideNext}>{saving?'Saving…':choice===true?'Save and continue':'Next'}</button></div>
-    <button type="button" className="lt-secondary" disabled={saving} onClick={()=>setShowAdvanced(true)}>Advanced settings</button>
+    <div className="lt-actions lt-setup-nav"><button type="button" className="lt-primary lt-setup-primary" disabled={saving||locating!==null||choice===null} onClick={guideNext}>{saving?'Saving…':choice===true?'Save and continue':'Next'}</button></div>
+    <button type="button" className="lt-secondary" disabled={saving||locating!==null} onClick={()=>setShowAdvanced(true)}>Advanced settings</button>
   </section>
 
   const minRadius = form.limits?.min_radius_meters || 100
@@ -303,7 +332,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
             </label>
             <div className="lt-actions">
               <button type="button" className="lt-secondary" onClick={() => setOpenIndex(openIndex === index ? -1 : index)}>{openIndex === index ? 'Hide map' : 'Show map'}</button>
-              <button type="button" className="lt-secondary" onClick={() => useMyLocation(index)}>Use my location</button>
+              <button type="button" className="lt-secondary" disabled={saving||locating!==null} onClick={() => useMyLocation(index)}>{locating===index?"Finding location…":"Use my location"}</button>
             </div>
             {openIndex === index && <div className="lt-map"><NearbyPinMap active={active} latitude={pin.latitude} longitude={pin.longitude} radius={form.radius_meters} onMove={(latitude, longitude) => patchPin(index, { latitude, longitude })} /></div>}
             <label className="lt-field">Or paste a Google Maps link

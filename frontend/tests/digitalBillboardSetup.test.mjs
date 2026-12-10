@@ -16,3 +16,15 @@ test('No skips without writes and Yes validates before saving',()=>{
  assert.ok(next.indexOf('guideProblem()')<next.indexOf('await save('))
  assert.ok(next.indexOf('if(choice===false){onNext?.();return}')<next.indexOf('await save('))
 })
+
+test('guided branch setup offers explicit device location and keeps manual map fallback',()=>{
+ const guided=source.slice(source.indexOf('if(wizard) return'),source.indexOf('const minRadius'))
+ assert.match(guided,/onClick=\{\(\)=>useMyLocation\(index\)\}/)
+ assert.match(guided,/Use my location/)
+ assert.match(guided,/NearbyPinMap/)
+ assert.match(source,/navigator\.geolocation\.getCurrentPosition/)
+ assert.match(source,/enableHighAccuracy:true,timeout:15000,maximumAge:0/)
+ assert.match(source,/Location permission denied/)
+ assert.match(source,/pin===target/)
+ assert.match(guided,/disabled=\{saving\|\|locating!==null\|\|choice===null\}/)
+})
