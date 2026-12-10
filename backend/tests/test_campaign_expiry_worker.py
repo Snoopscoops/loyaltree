@@ -12,8 +12,8 @@ def test_bounded_heartbeat_and_failure(monkeypatch):
         def rpc(self,name,payload):
             assert name=="campaign_expire_coupon_batch"
             assert payload=={"p_limit":200}
-            return SimpleNamespace(execute=lambda:SimpleNamespace(data={"expired":2,"skipped":1}))
-    assert tick(DB(),lambda *a,**k:events.append((a,k)),batch_size=500)=={"outcome":"ok","expired":2,"skipped":1}
+            return SimpleNamespace(execute=lambda:SimpleNamespace(data={"expired":2,"skipped":1,"wallet_queued":1}))
+    assert tick(DB(),lambda *a,**k:events.append((a,k)),batch_size=500)=={"outcome":"ok","expired":2,"skipped":1,"queued":1}
     assert events[-1][0]==("campaign_expiry_tick","info")
     assert tick(None,lambda *a,**k:events.append((a,k)))["outcome"]=="failed"
     assert events[-1][0]==("campaign_expiry_tick","warning")
