@@ -261,45 +261,47 @@ function CustomerJoin({ API_BASE }) {
   useEffect(() => {
     let storage = null
     try { storage = window.localStorage } catch { storage = null }
-    const found = readKnownCard(storage, welcomeIds)
-    setKnownCard(found)
+    const candidates = [...new Set(welcomeIds.filter(Boolean))].map(id => readKnownCard(storage, [id])).filter(Boolean)
+    const found = candidates[0]
+    setKnownCard(found || null)
     setKnownProgress(null)
     setConnectionIssue(false)
     setConnectionVerified(false)
-    if (!found) return undefined
-    if (!businessInfo?.public_id) return undefined
+    if (!found || !businessInfo?.public_id) return undefined
     const controller = new AbortController()
-    // A failed API lookup is not evidence that a saved card was deleted.
     const retryable = () => { if (!controller.signal.aborted) setConnectionIssue(true) }
-    const loadCustomer = async (id, name) => {
+    const loadCustomer = async (id, name, candidate) => {
       const response = await fetch(`${API_BASE}/api/v1/customer/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
-      if (!response.ok) return retryable()
+      if (!response.ok) return false
       const payload = await response.json()
-      if (!businessInfo?.public_id || !payload?.customer || payload?.business?.public_id !== businessInfo.public_id || !sameBusiness(payload, welcomeIds)) return retryable()
-      if (businessInfo.program_public_id && payload?.program?.public_id !== businessInfo.program_public_id) return retryable()
-      if (controller.signal.aborted) return undefined
+      if (!payload?.customer || payload?.business?.public_id !== businessInfo.public_id || !sameBusiness(payload, welcomeIds)) return false
+      if (businessInfo.program_public_id && payload?.program?.public_id !== businessInfo.program_public_id) return false
+      if (controller.signal.aborted) return false
       const liveName = String(payload?.customer?.name || name || '')
-      setKnownCard(current => current ? { ...current, customerId: id, name: liveName || current.name } : current)
+      setKnownCard({ ...candidate, customerId: id, name: liveName })
       setKnownProgress(cardProgress(payload))
       rememberJoinedCard(storage, businessSlug, id, liveName)
       setConnectionVerified(true)
       setConnectionIssue(false)
-      return undefined
+      return true
     }
     ;(async () => {
-      try {
-        if (found.customerId) return await loadCustomer(found.customerId, found.name)
-        // Connected on the digital menu: the menu token tells us whose card it is.
-        const response = await fetch(`${API_BASE}/api/v1/public/menu/${encodeURIComponent(found.businessId)}/card`, { headers: { Authorization: `Bearer ${found.token}` }, signal: controller.signal, cache: 'no-store' })
-        if (!response.ok) return retryable()
-        const body = await response.json()
-        if (body.customer_public_id) {
-          return await loadCustomer(body.customer_public_id, body.name || found.name)
+      // Try every existing scoped identifier before considering recovery.
+      for (const candidate of candidates) {
+        if (controller.signal.aborted) return
+        try {
+          if (candidate.customerId && await loadCustomer(candidate.customerId, candidate.name, candidate)) return
+        } catch { /* retain saved identifier */ }
+        if (candidate.token) {
+          try {
+            const response = await fetch(`${API_BASE}/api/v1/public/menu/${encodeURIComponent(businessInfo.public_id)}/card`, { headers: { Authorization: `Bearer ${candidate.token}` }, signal: controller.signal, cache: 'no-store' })
+            if (!response.ok) continue
+            const body = await response.json()
+            if (body.customer_public_id && await loadCustomer(body.customer_public_id, body.name || candidate.name, candidate)) return
+          } catch { /* retain saved token */ }
         }
-        if (body.name && !controller.signal.aborted) setKnownCard(current => current ? { ...current, name: body.name } : current)
-        retryable()
-      } catch { retryable() }
-      return undefined
+      }
+      retryable()
     })()
     return () => controller.abort()
   }, [API_BASE, businessSlug, businessInfo?.public_id, businessInfo?.program_public_id, connectionRetry])
