@@ -247,7 +247,10 @@ function CustomerJoin({ API_BASE }) {
   }, [API_BASE, businessSlug, businessInfo?.public_id])
 
   // Welcome back: a card for this business is already saved on this phone.
-  const welcomeIds = [businessInfo?.public_id, businessSlug]
+  const welcomeIds = [businessSlug, businessInfo?.public_id]
+  const [connectionIssue, setConnectionIssue] = useState(false)
+  const [connectionVerified, setConnectionVerified] = useState(false)
+  const [connectionRetry, setConnectionRetry] = useState(0)
   const [knownCard, setKnownCard] = useState(() => {
     try { return readKnownCard(window.localStorage, [businessSlug]) } catch { return null }
   })
@@ -258,19 +261,25 @@ function CustomerJoin({ API_BASE }) {
     const found = readKnownCard(storage, welcomeIds)
     setKnownCard(found)
     setKnownProgress(null)
+    setConnectionIssue(false)
+    setConnectionVerified(false)
     if (!found) return undefined
     const controller = new AbortController()
-    const forget = () => { forgetKnownCard(storage, [found.businessId]); if (!controller.signal.aborted) setKnownCard(null) }
+    // A failed API lookup is not evidence that a saved card was deleted.
+    const retryable = () => { if (!controller.signal.aborted) setConnectionIssue(true) }
     const loadCustomer = async (id, name) => {
       const response = await fetch(`${API_BASE}/api/v1/customer/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
-      if (response.status === 404) return forget()
-      if (!response.ok) return undefined
+      if (!response.ok) return retryable()
       const payload = await response.json()
-      if (!sameBusiness(payload, welcomeIds)) return forget()
+      if (!businessInfo?.public_id || !payload?.customer || !payload?.business?.public_id || !sameBusiness(payload, welcomeIds)) return retryable()
+      if (businessInfo.program_public_id && payload?.program?.public_id !== businessInfo.program_public_id) return retryable()
       if (controller.signal.aborted) return undefined
       const liveName = String(payload?.customer?.name || name || '')
       setKnownCard(current => current ? { ...current, customerId: id, name: liveName || current.name } : current)
       setKnownProgress(cardProgress(payload))
+      rememberJoinedCard(storage, businessSlug, id, liveName)
+      setConnectionVerified(true)
+      setConnectionIssue(false)
       return undefined
     }
     ;(async () => {
@@ -278,24 +287,25 @@ function CustomerJoin({ API_BASE }) {
         if (found.customerId) return await loadCustomer(found.customerId, found.name)
         // Connected on the digital menu: the menu token tells us whose card it is.
         const response = await fetch(`${API_BASE}/api/v1/public/menu/${encodeURIComponent(found.businessId)}/card`, { headers: { Authorization: `Bearer ${found.token}` }, signal: controller.signal, cache: 'no-store' })
-        if (response.status === 401) return forget()
-        if (!response.ok) return undefined
+        if (!response.ok) return retryable()
         const body = await response.json()
         if (body.customer_public_id) {
-          rememberJoinedCard(storage, found.businessId, body.customer_public_id, body.name || found.name)
           return await loadCustomer(body.customer_public_id, body.name || found.name)
         }
         if (body.name && !controller.signal.aborted) setKnownCard(current => current ? { ...current, name: body.name } : current)
-      } catch { /* offline: keep the saved welcome */ }
+        retryable()
+      } catch { retryable() }
       return undefined
     })()
     return () => controller.abort()
-  }, [API_BASE, businessSlug, businessInfo?.public_id])
+  }, [API_BASE, businessSlug, businessInfo?.public_id, businessInfo?.program_public_id, connectionRetry])
 
   const switchCard = () => {
     try { forgetKnownCard(window.localStorage, welcomeIds) } catch { /* ignore */ }
     setKnownCard(null)
     setKnownProgress(null)
+    setConnectionVerified(false)
+    setConnectionIssue(false)
     for(const id of welcomeIds.filter(Boolean)) window.dispatchEvent(new CustomEvent('lt-menu-card-change',{detail:{business:id,card:null}}))
   }
 
@@ -406,7 +416,7 @@ function CustomerJoin({ API_BASE }) {
       const data = await res.json()
       if (res.ok) {
         setCustomerId(data.public_id)
-        try { rememberJoinedCard(window.localStorage, businessInfo?.public_id || businessSlug, data.public_id, form.name) } catch { /* storage is optional */ }
+        try { rememberJoinedCard(window.localStorage, businessSlug, data.public_id, form.name) } catch { /* storage is optional */ }
         setWelcomeRewardIssued(data.welcome_reward || null)
         setSubmitted(true)
       } else {
@@ -466,7 +476,7 @@ function CustomerJoin({ API_BASE }) {
             {knownCard ? (
               <div className="lt-directory-loyalty" style={styles.guestWelcome}>
                 <span style={styles.guestKicker}>Your loyalty card</span>
-                <strong style={styles.guestJoinTitle}>{welcomeTitle(knownCard.name)}</strong>
+                <strong style={styles.guestJoinTitle}>{connectionVerified ? welcomeTitle(knownCard.name) : 'Your saved loyalty card'}</strong>
                 {knownProgress ? (
                   <>
                     <span style={styles.guestWelcomeCount}>{knownProgress.label}</span>
@@ -483,9 +493,10 @@ function CustomerJoin({ API_BASE }) {
                     {knownProgress.note ? <span style={styles.guestHint}>{knownProgress.note}</span> : null}
                   </>
                 ) : (
-                  <span style={styles.guestHint}>Your card is already connected on this phone.</span>
+                  <span style={styles.guestHint}>{connectionVerified ? 'Your card is already connected on this phone.' : connectionIssue ? 'We could not verify your saved card. Your connection has been kept. Please try again.' : 'Checking your existing card…'}</span>
                 )}
-                {knownCard.customerId ? (
+                {connectionIssue && <button type="button" onClick={() => setConnectionRetry(n => n + 1)} style={styles.guestWelcomeBtn}>Retry connection</button>}
+                {connectionVerified && knownCard.customerId ? (
                   <a href={`${API_BASE}/wallet/${encodeURIComponent(knownCard.customerId)}`} style={styles.guestWelcomeBtn}>View my card</a>
                 ) : null}
                 <button type="button" onClick={switchCard} style={styles.guestNotYou}>Not you? Use another card</button>
@@ -512,10 +523,10 @@ function CustomerJoin({ API_BASE }) {
               </a>
             )}
             <NativeBookingCustomer key={slug} apiBase={API_BASE} slug={slug} />
-            {knownCard?.customerId && <a className="lt-directory-tile" style={styles.guestCard} href={`${API_BASE}/wallet/${encodeURIComponent(knownCard.customerId)}`}>
+            {connectionVerified && knownCard?.customerId && <a className="lt-directory-tile" style={styles.guestCard} href={`${API_BASE}/wallet/${encodeURIComponent(knownCard.customerId)}`}>
               <span style={styles.guestCopy}><span style={styles.guestKickerMuted}>Loyalty</span><strong style={styles.guestCardTitle}>My rewards</strong><span style={styles.guestHint}>View your card and rewards.</span></span><span style={styles.guestArrow}>{chevron}</span>
             </a>}
-            {menuPublished && knownCard?.token && <a className="lt-directory-tile" style={styles.guestCard} href={menuHref+'?view=activity'}>
+            {connectionVerified && menuPublished && knownCard?.token && <a className="lt-directory-tile" style={styles.guestCard} href={menuHref+'?view=activity'}>
               <span style={styles.guestCopy}><span style={styles.guestKickerMuted}>Your history</span><strong style={styles.guestCardTitle}>Activity</strong><span style={styles.guestHint}>Orders and loyalty activity.</span></span><span style={styles.guestArrow}>{chevron}</span>
             </a>}
             </section>
