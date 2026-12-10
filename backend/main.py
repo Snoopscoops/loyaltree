@@ -5871,7 +5871,7 @@ def safe_get_active_coupons(customer_id: int) -> list:
         if coupon_ids:
             try:
                 campaign_issues = (supabase.table('campaign_coupon_issues')
-                                   .select('coupon_public_id,campaign_id,status,starts_at,expires_at,reward_type,reward_value,min_redemption_spend,applicable_product_text,source_transaction_id')
+                                   .select('*')
                                    .in_('coupon_public_id', coupon_ids).execute().data or [])
                 campaign_ids = list({row.get('campaign_id') for row in campaign_issues if row.get('campaign_id') is not None})
                 campaign_names = {}
@@ -5882,7 +5882,7 @@ def safe_get_active_coupons(customer_id: int) -> list:
                     campaign = campaign_names.get(issue.get('campaign_id')) or {}
                     is_manual_winback = str(issue.pop('source_transaction_id', '') or '').startswith('manual-winback:')
                     campaign_by_coupon[str(issue.get('coupon_public_id'))] = {
-                        **issue, 'manual_winback': is_manual_winback,
+                        **{key: issue.get(key) for key in ('coupon_public_id','campaign_id','status','starts_at','expires_at','reward_type','reward_value','min_redemption_spend','applicable_product_text','redemption_window')}, 'manual_winback': is_manual_winback,
                         'campaign_public_id': campaign.get('public_id'),
                         'campaign_name': campaign.get('name'),
                     }
@@ -5890,16 +5890,21 @@ def safe_get_active_coupons(customer_id: int) -> list:
                 campaign_by_coupon = {}
         for coupon in rows:
             issue = campaign_by_coupon.get(str(coupon.get('public_id')))
+            if str(coupon.get('source') or '').lower() == 'campaign' and not issue:
+                continue
             if issue and issue.get('status') != 'issued':
                 continue
-            starts_at = coupon.get('starts_at')
+            timed = bool(issue and issue.get('redemption_window') is not None)
+            if timed and _campaign_window(issue.get('starts_at'), issue.get('expires_at'), issue.get('redemption_window')) != 'available':
+                continue
+            starts_at = None if timed else coupon.get('starts_at')
             if starts_at:
                 try:
                     if datetime.fromisoformat(str(starts_at)).date() > today:
                         continue
                 except Exception:
                     pass
-            expires_at = coupon.get('expires_at')
+            expires_at = None if timed else coupon.get('expires_at')
             if expires_at:
                 try:
                     if datetime.fromisoformat(str(expires_at)).date() < today:
@@ -33870,13 +33875,13 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
             coupon = res.data
         except Exception:
             coupon = None
-        if coupon and coupon.get('starts_at'):
+        if coupon and str(coupon.get('source') or '').lower() != 'campaign' and coupon.get('starts_at'):
             try:
                 if datetime.fromisoformat(str(coupon.get('starts_at'))).date() > _loyalty_today():
                     coupon = None
             except Exception:
                 pass
-        if coupon and coupon.get('expires_at'):
+        if coupon and str(coupon.get('source') or '').lower() != 'campaign' and coupon.get('expires_at'):
             try:
                 if datetime.fromisoformat(str(coupon.get('expires_at'))).date() < _loyalty_today():
                     coupon = None
@@ -33906,13 +33911,12 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
             raise HTTPException(status_code=409, detail='Campaign coupon record is incomplete')
         if campaign_issue.get('status') != 'issued':
             raise HTTPException(status_code=409, detail='This campaign coupon is no longer available')
-        today = _loyalty_today()
-        starts = _parse_campaign_date(campaign_issue.get('starts_at'), 'coupon start date')
-        expires = _parse_campaign_date(campaign_issue.get('expires_at'), 'coupon end date')
-        if today < starts:
-            raise HTTPException(status_code=400, detail=f'This campaign coupon becomes usable on {starts.isoformat()}')
-        if today > expires:
-            raise HTTPException(status_code=400, detail='This campaign coupon has expired')
+        if campaign_issue.get('business_id') != business.get('id') or campaign_issue.get('customer_id') != customer.get('id') or campaign_row.get('business_id') != business.get('id'):
+            raise HTTPException(status_code=409, detail='Campaign coupon record does not match this customer')
+        availability = _campaign_window(campaign_issue.get('starts_at'), campaign_issue.get('expires_at'), campaign_issue.get('redemption_window'))
+        if availability != 'available':
+            message = {'upcoming': 'This campaign coupon is not yet available', 'outside_hours': 'This campaign coupon is outside its redemption hours', 'expired': 'This campaign coupon has expired'}.get(availability, 'Campaign coupon schedule is invalid')
+            raise HTTPException(status_code=400, detail=message)
         min_spend = float(campaign_issue.get('min_redemption_spend') or 0)
         if min_spend > 0:
             if req.gross_amount is None:
