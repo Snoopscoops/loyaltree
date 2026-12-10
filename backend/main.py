@@ -19121,7 +19121,7 @@ async def public_place_menu_order(public_id: str, request: Request, background_t
     # Only an existing, verified card can select a real reward. No client-supplied
     # price, points cost, or prize name is ever trusted.
     try:
-        from . import campaign_menu_checkout as campaign_checkout
+        from backend import campaign_menu_checkout as campaign_checkout
     except ImportError:
         import campaign_menu_checkout as campaign_checkout
     campaign_selection = payload.get('reward_selection') if campaign_checkout.is_coupon(payload.get('reward_selection')) else None
