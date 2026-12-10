@@ -178,3 +178,25 @@ begin
  if (v->>'expired')::integer<>0 then raise exception 'expiry not idempotent';end if;
  if has_function_privilege('anon','public.campaign_expire_coupon_batch(integer)','execute') then raise exception 'unsafe expiry grant';end if;
 end $$;
+
+-- POS cannot create a new hold for an expired issue even though the generic
+-- coupons row remains active, or for a timed issue outside its window.
+insert into public.coupons(id,public_id,business_id,customer_id,source,status,reward_text,starts_at,expires_at,min_purchase_amount)
+values(3,'coupon-future',1,10,'campaign','active','30% off',current_date+2,current_date+3,0);
+insert into public.campaign_coupon_issues(id,coupon_public_id,campaign_id,business_id,customer_id,status,starts_at,expires_at,reward_type,reward_value,min_redemption_spend,redemption_window)
+values(3,'coupon-future',1,1,10,'issued',current_date+2,current_date+3,'percent_discount',30,0,'{"mode":"daily","start_time":"10:00","end_time":"11:00"}');
+do $$
+begin
+    if (select status from public.coupons where id=2) is distinct from 'active' then raise exception 'fixture requires active generic coupon';end if;
+    begin
+        insert into public.pos_coupon_reservations values('00000000-0000-0000-0000-000000000003',2,'reserved',now()+interval '10 minutes');
+        raise exception 'expired campaign ledger bypassed';
+    exception when check_violation then null;end;
+    begin
+        insert into public.pos_coupon_reservations values('00000000-0000-0000-0000-000000000004',3,'reserved',now()+interval '10 minutes');
+        raise exception 'future timed coupon reserved';
+    exception when check_violation then null;end;
+    if exists(select 1 from public.pos_coupon_reservations where id in ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000004')) then
+        raise exception 'rejected reservation persisted';
+    end if;
+end $$;
