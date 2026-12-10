@@ -128,7 +128,7 @@ begin
         end if;
     end if;
     return new;
-end $;
+end $$;
 drop trigger if exists menu_campaign_guard_pos on public.pos_coupon_reservations;
 create trigger menu_campaign_guard_pos before insert or update of status,coupon_id on public.pos_coupon_reservations
 for each row execute function public.menu_campaign_guard_pos();
