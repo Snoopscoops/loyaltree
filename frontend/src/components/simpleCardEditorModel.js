@@ -12,6 +12,16 @@ export function cardStepError(step, f, {hybridAllowed=true, uploading=false}={})
   if(step===1 && !String(f.card_name||'').trim()) return 'Enter your card name.'
   if(step===2 && !/^#[0-9a-f]{6}$/i.test(f.primary_color||'')) return 'Choose a valid card color.'
   if(step===3 && uploading) return 'Please finish uploading your images.'
+  if(step===4 || step===5) {
+    if(f.welcome_reward_enabled) {
+      const t=f.welcome_reward_type||'redeemable'
+      if(t==='points' && !(f.card_type==='points'||(hybrid&&f.hybrid_points_enabled!==false))) return 'Choose a welcome reward supported by this card.'
+      if(t==='stamps' && !(f.card_type==='stamp'||(hybrid&&f.hybrid_stamps_enabled===true)||(f.card_type==='vip'&&f.vip_progression_type==='stamps'))) return 'Choose a welcome reward supported by this card.'
+      if(['points','stamps','fixed_discount','percentage_discount'].includes(t)&&!(Number(f.welcome_reward_value)>0)) return 'Enter the welcome reward amount.'
+      if(t==='percentage_discount'&&Number(f.welcome_reward_value)>100) return 'Welcome discount cannot exceed 100%.'
+      if(['redeemable','fixed_discount','percentage_discount'].includes(t)&&!String(f.welcome_reward_name||'').trim()) return 'Enter the welcome reward name.'
+    }
+  }
   if(step===5) {
     if(hybrid && f.hybrid_points_enabled===false && f.hybrid_stamps_enabled!==true) return 'Choose at least one reward program.'
     if(f.card_type==='stamp' || (hybrid && f.hybrid_stamps_enabled===true)) {
@@ -22,14 +32,6 @@ export function cardStepError(step, f, {hybridAllowed=true, uploading=false}={})
     if(f.card_type==='points' || (hybrid && f.hybrid_points_enabled!==false)) {
       if(!(Number(f.points_per_amount)>0) || !(Number(f.points_amount_pesos)>0)) return 'Enter a positive points earning rate.'
       if((f.points_prizes||[]).some(r=>!String(r.name||'').trim()||!(Number(r.points_cost)>0))) return 'Enter a name and points cost for each reward.'
-    }
-    if(f.welcome_reward_enabled) {
-      const t=f.welcome_reward_type||'redeemable'
-      if(t==='points' && !(f.card_type==='points'||(hybrid&&f.hybrid_points_enabled!==false))) return 'Choose a welcome reward supported by this card.'
-      if(t==='stamps' && !(f.card_type==='stamp'||(hybrid&&f.hybrid_stamps_enabled===true)||(f.card_type==='vip'&&f.vip_progression_type==='stamps'))) return 'Choose a welcome reward supported by this card.'
-      if(['points','stamps','fixed_discount','percentage_discount'].includes(t)&&!(Number(f.welcome_reward_value)>0)) return 'Enter the welcome reward amount.'
-      if(t==='percentage_discount'&&Number(f.welcome_reward_value)>100) return 'Welcome discount cannot exceed 100%.'
-      if(['redeemable','fixed_discount','percentage_discount'].includes(t)&&!String(f.welcome_reward_name||'').trim()) return 'Enter the welcome reward name.'
     }
     if((f.card_type==='membership'&&!f.membership_employee_mode||hybrid)&&!integerBetween(f.membership_duration_days,1,3650)) return 'Enter a valid membership duration.'
     if(f.card_type==='multipass'&&!integerBetween(f.multipass_session_count,2,200)) return 'Enter 2–200 sessions.'

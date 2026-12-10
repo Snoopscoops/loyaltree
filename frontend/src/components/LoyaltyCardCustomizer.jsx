@@ -1215,10 +1215,10 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
     return (
       <section style={{...styles.editorSection,border:'1px solid #bbf7d0',background:'#f7fff9'}}>
         <div style={styles.editorSectionHead}>
-          <div><div style={styles.editorSectionEyebrow}>WELCOME REWARD</div><h3 style={styles.editorSectionTitle}>Give new members a reason to come back</h3></div>
+          <div>{showToggle&&<div style={styles.editorSectionEyebrow}>WELCOME REWARD</div>}<h3 style={styles.editorSectionTitle}>{showToggle?'Give new members a reason to come back':'Welcome reward details'}</h3></div>
           {showToggle && <label style={{display:'flex',gap:8,alignItems:'center',fontSize:13,fontWeight:800}}><input type="checkbox" checked={form.welcome_reward_enabled===true} onChange={e=>update('welcome_reward_enabled',e.target.checked)}/> Enable</label>}
         </div>
-        <p style={{...styles.hint,margin:'0 0 14px'}}>Issued only once per customer identity + program. Deleting or re-adding a Wallet pass will not issue it again.</p>
+        <p style={{...styles.hint,margin:'0 0 14px'}}>Issued once per customer, per loyalty program. Re-adding a Wallet pass does not issue another reward.</p>
         {form.welcome_reward_enabled && <div style={{display:'grid',gap:12}}>
           <div style={{display:'grid',gridTemplateColumns:guidedMobile?'1fr':'1fr 1fr',gap:10}}>
             <label style={{display:'grid',gap:6}}><span style={styles.label}>Issue when</span><select style={styles.input} value={form.welcome_reward_trigger} onChange={e=>update('welcome_reward_trigger',e.target.value)}><option value="join">Immediately after joining</option><option value="first_purchase">After first successful purchase</option></select></label>
@@ -1230,13 +1230,13 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
               <option value="percentage_discount">Percentage discount</option>
             </select></label>
           </div>
-          {couponLike && <label style={{display:'grid',gap:6}}><span style={styles.label}>Customer-facing reward name</span><input style={styles.input} placeholder="e.g. Free Iced Americano" value={form.welcome_reward_name} onChange={e=>update('welcome_reward_name',e.target.value)}/></label>}
+          {couponLike && <label style={{display:'grid',gap:6}}><span style={styles.label}>Reward name</span><input style={styles.input} placeholder="e.g. Free Iced Americano" value={form.welcome_reward_name} onChange={e=>update('welcome_reward_name',e.target.value)}/></label>}
           {needsValue && <label style={{display:'grid',gap:6}}><span style={styles.label}>{type==='points'?'Points to give':type==='stamps'?'Stamps to give':type==='fixed_discount'?'Discount amount (₱)':'Discount (%)'}</span><input style={styles.input} type="number" min="0" max={type==='percentage_discount'?100:undefined} step="any" value={form.welcome_reward_value} onChange={e=>update('welcome_reward_value',e.target.value)}/></label>}
           {couponLike && <div style={{display:'grid',gridTemplateColumns:guidedMobile?'1fr':'1fr 1fr',gap:10}}>
             <label style={{display:'grid',gap:6}}><span style={styles.label}>Valid for</span><div style={{display:'flex',gap:8,alignItems:'center'}}><input style={styles.input} type="number" min="1" max="3650" value={form.welcome_reward_validity_days} onChange={e=>update('welcome_reward_validity_days',e.target.value)}/><span style={styles.earnRateText}>days</span></div></label>
             <label style={{display:'grid',gap:6}}><span style={styles.label}>Minimum purchase</span><div style={{display:'flex',gap:8,alignItems:'center'}}><span>₱</span><input style={styles.input} type="number" min="0" step="any" value={form.welcome_reward_min_purchase} onChange={e=>update('welcome_reward_min_purchase',e.target.value)}/></div></label>
           </div>}
-          {couponLike && <label style={{display:'flex',gap:9,alignItems:'center',fontSize:13,fontWeight:700}}><input type="checkbox" checked={form.welcome_reward_stacking_enabled!==false} onChange={e=>update('welcome_reward_stacking_enabled',e.target.checked)}/> Allow this reward to be combined with points / employee benefits in the same checkout</label>}
+          {couponLike && <label style={{display:'flex',gap:9,alignItems:'center',fontSize:13,fontWeight:700}}><input type="checkbox" checked={form.welcome_reward_stacking_enabled!==false} onChange={e=>update('welcome_reward_stacking_enabled',e.target.checked)}/> Allow combining with points or employee benefits</label>}
           <div style={{padding:12,borderRadius:12,background:'#ecfdf5',border:'1px solid #a7f3d0',fontSize:12,color:'#065f46'}}>
             <b>Customer experience:</b> {form.welcome_reward_trigger==='first_purchase'?'Join → complete first purchase → reward unlocks for the next visit':'Join → reward is issued immediately'}.
             {type==='redeemable' && ` ${form.welcome_reward_name||'The redeemable'} appears under Available Rewards.`}
@@ -1977,7 +1977,6 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
                 {(form.vip_tiers||[]).map((tier,i)=>renderVipTierEditor(tier,i,true))}
                 <button type="button" style={styles.addPrizeBtn} onClick={addVipTier}>+ Add Tier</button>
               </div>}
-              {form.welcome_reward_enabled && renderWelcomeRewardEditor(false)}
               {form.card_type==='multipass' && <>
                 <label style={styles.label}>Sessions / visits included</label>
                 <input style={{...styles.input,width:guidedMobile?'100%':150}} type="number" min="2" max="200" value={form.multipass_session_count} onChange={e=>update('multipass_session_count',e.target.value)}/>
@@ -2028,7 +2027,9 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
             </>
           )}
 
-          {guidedStep === 4 && <div className="lt-setup-choice" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{[true,false].map(value=><button key={String(value)} type="button" aria-pressed={welcomeAnswered&&form.welcome_reward_enabled===value} style={{...styles.pickerCard,...(welcomeAnswered&&form.welcome_reward_enabled===value?{borderColor:'#0d9488',background:'#f0fdfa'}:{})}} onClick={()=>{update('welcome_reward_enabled',value);setWelcomeAnswered(true);setGuidedError('')}}>{value?'Yes':'No'}</button>)}</div>}
+          {guidedStep === 4 && <><div className="lt-setup-choice" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{[true,false].map(value=><button key={String(value)} type="button" aria-pressed={welcomeAnswered&&form.welcome_reward_enabled===value} style={{...styles.pickerCard,...(welcomeAnswered&&form.welcome_reward_enabled===value?{borderColor:'#0d9488',background:'#f0fdfa'}:{})}} onClick={()=>{update('welcome_reward_enabled',value);setWelcomeAnswered(true);setGuidedError('')}}>{value?'Yes':'No'}</button>)}</div>
+            {welcomeAnswered && form.welcome_reward_enabled && renderWelcomeRewardEditor(false)}
+          </>}
           {guidedStep === 6 && <>
             {isHybrid ? <><p style={styles.hint}>Choose expiration separately for each reward program. Subscription duration remains independent.</p>{[['points','Points',hybridPointsEnabled],['stamps','Stamps',hybridStampsEnabled],['tier','Tier',hybridTierEnabled]].filter(x=>x[2]).map(([part,label])=><div key={part} style={{...styles.fieldGroup,marginBottom:14}}><label style={styles.label}>{label} expiration</label><select style={styles.input} value={form['hybrid_'+part+'_expiration_enabled']?'yes':'no'} onChange={e=>update('hybrid_'+part+'_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form['hybrid_'+part+'_expiration_enabled']&&<label>Days <input style={styles.input} type="number" min="1" max="3650" value={form['hybrid_'+part+'_validity_days']} onChange={e=>update('hybrid_'+part+'_validity_days',e.target.value)}/></label>}</div>)}</>:<><label style={styles.label}>Card expiration</label><select style={styles.input} value={form.card_expiration_enabled?'yes':'no'} onChange={e=>update('card_expiration_enabled',e.target.value==='yes')}><option value="no">N/A — No expiration</option><option value="yes">Set validity period</option></select>{form.card_expiration_enabled&&<><label>Valid for (days) <input style={styles.input} type="number" min="1" max="3650" value={form.card_validity_days} onChange={e=>update('card_validity_days',e.target.value)}/></label><p style={styles.hint}>At expiry, the configured card cycle ends. Turning expiration on starts a cycle for existing members; changing the duration applies to new or next cycles.</p></>}</>}
             {hasMembership&&<p style={styles.hint}>Subscription duration still applies separately.</p>}{form.card_type==='multipass'&&<p style={styles.hint}>Multi-pass session validity still applies separately.</p>}
