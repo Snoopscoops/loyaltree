@@ -157,3 +157,24 @@ begin
  if (select status from public.menu_campaign_coupon_holds where order_public_id='new-order')<>'released' then raise exception 'release failed';end if;
  if has_function_privilege('anon','public.menu_place_campaign_coupon_order(integer,integer,jsonb,text,numeric)','execute') then raise exception 'unsafe grants';end if;
 end $$;
+
+
+\ir ../campaign_coupon_expiry.draft.sql
+do $$
+declare v jsonb;
+begin
+ if public.campaign_coupon_deadline('2026-12-10','2026-12-10','{"mode":"daily","start_time":"22:00","end_time":"05:00"}') is distinct from '2026-12-10 21:00+00'::timestamptz then raise exception 'overnight expiry mismatch';end if;
+ if public.campaign_coupon_deadline('2026-12-10','2026-12-10',null) is distinct from '2026-12-10 16:00+00'::timestamptz then raise exception 'date-only expiry mismatch';end if;
+ if public.campaign_coupon_deadline('2026-12-10','2026-12-10','{"mode":"weekly","start_time":"10:00","end_time":"11:00","weekdays":[]}') is not null then raise exception 'invalid window expiry';end if;
+ update public.campaign_coupon_issues set expires_at=current_date-1 where id=2;
+ update public.coupons set expires_at=current_date-1 where id=2;
+ insert into public.pos_coupon_reservations values('00000000-0000-0000-0000-000000000002',2,'reserved',now()+interval '10 minutes');
+ v:=public.campaign_expire_coupon_batch(100);
+ if (v->>'expired')::integer<>0 then raise exception 'reserved coupon expired';end if;
+ update public.pos_coupon_reservations set status='released' where coupon_id=2;
+ v:=public.campaign_expire_coupon_batch(100);
+ if (v->>'expired')::integer<>1 or (select status from public.campaign_coupon_issues where id=2)<>'expired' then raise exception 'expiry did not update ledger';end if;
+ v:=public.campaign_expire_coupon_batch(100);
+ if (v->>'expired')::integer<>0 then raise exception 'expiry not idempotent';end if;
+ if has_function_privilege('anon','public.campaign_expire_coupon_batch(integer)','execute') then raise exception 'unsafe expiry grant';end if;
+end $$;
