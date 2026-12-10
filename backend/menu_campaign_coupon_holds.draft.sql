@@ -125,6 +125,15 @@ begin
                 (i.redemption_window is not null and
                  not public.campaign_coupon_window_open(i.starts_at,i.expires_at,i.redemption_window,now())))
             then raise exception 'Campaign coupon is outside its availability' using errcode='23514'; end if;
+            if found and i.redemption_window->>'mode'='daily' and not exists(
+                select 1 from public.campaigns ca
+                where ca.id=i.campaign_id and ca.business_id=c.business_id
+                  and ca.status in ('active','scheduled')
+                  and (ca.scope='nationwide' or exists(
+                    select 1 from public.campaign_branches cb join public.branches b
+                      on b.id=cb.branch_id and b.business_id=c.business_id and b.is_active
+                    where cb.campaign_id=ca.id and cb.branch_id=new.branch_id))
+            ) then raise exception 'Daily coupon is unavailable at this branch' using errcode='23514'; end if;
         end if;
     end if;
     return new;
