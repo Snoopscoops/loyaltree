@@ -172,7 +172,7 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
         <button type="button" className="lt-qr-quiet" onClick={()=>{setGuideStep(0);setGuideMode(true);setCategoryName('');setItem(blankItem());setGuideError('')}}>Guided setup</button>
         <span className={`lt-qr-status${setup.is_published ? ' is-live' : ''}`}>{setup.is_published ? 'Published · Live' : 'Not published'}</span>
         {setup.public_url && <a className="lt-qr-quiet" href={setup.public_url} target="_blank" rel="noreferrer">View menu</a>}
-        <button type="button" className="lt-qr-primary" disabled={saving} onClick={publish}>{saving ? 'Saving…' : setup.is_published ? 'Unpublish menu' : 'Publish menu'}</button>
+        <button type="button" className="lt-qr-primary" disabled={saving} onClick={()=>publish()}>{saving ? 'Saving…' : setup.is_published ? 'Unpublish menu' : 'Publish menu'}</button>
       </div>}
     </header>
     {error && <div className="lt-qr-error" role="alert">{error} <button type="button" onClick={tab === 'preview' ? loadPreview : load}>Try again</button></div>}
