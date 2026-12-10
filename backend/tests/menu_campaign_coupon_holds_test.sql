@@ -316,3 +316,22 @@ begin
     then raise exception 'daily POS ledger or audit inconsistent';end if;
   if has_function_privilege('anon','public.pos_commit_coupon(uuid,text)','execute') or has_function_privilege('authenticated','public.pos_commit_coupon(uuid,text)','execute') then raise exception 'POS commit RPC public';end if;
 end $$;
+
+-- Optional hours and selected weekdays: use the same per-occurrence silent ledger.
+do $$
+declare v_day date:=(now() at time zone 'Asia/Manila')::date; d integer; v jsonb;
+begin
+ d:=extract(isodow from v_day)::integer-1;
+ insert into public.campaigns(id,business_id,status,scope,public_id,name,coupon_start_date,coupon_end_date,reward_type,reward_value,redemption_window)
+ values(10,1,'active','nationwide','weekly-fixture','Selected day',v_day,v_day,'percent_discount',20,jsonb_build_object('mode','weekly','full_day',true,'weekdays',jsonb_build_array((d+1)%7)));
+ v:=public.campaign_issue_daily_batch(10,100);
+ if (v->>'issued')::integer<>0 then raise exception 'unselected day issued';end if;
+ update public.campaigns set redemption_window=jsonb_build_object('mode','weekly','full_day',true,'weekdays',jsonb_build_array(d)) where id=10;
+ v:=public.campaign_issue_daily_batch(10,100);
+ if (v->>'issued')::integer<>2 then raise exception 'selected day not issued';end if;
+ if exists(select 1 from public.campaign_coupon_issues where campaign_id=10 and redemption_window is distinct from '{"mode":"daily","full_day":true}'::jsonb) then raise exception 'wrong occurrence window';end if;
+ v:=public.campaign_issue_daily_batch(10,100);
+ if (v->>'issued')::integer<>0 then raise exception 'selected day duplicate';end if;
+ if not public.campaign_coupon_window_open(v_day,v_day,'{"mode":"daily","full_day":true}',v_day::timestamp at time zone 'Asia/Manila') then raise exception 'full-day start rejected';end if;
+ if public.campaign_coupon_window_open(v_day,v_day,'{"mode":"daily","full_day":true}',(v_day+1)::timestamp at time zone 'Asia/Manila') then raise exception 'full-day end accepted';end if;
+end $$;
