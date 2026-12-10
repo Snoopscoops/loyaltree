@@ -29,16 +29,17 @@ def sign(payload):
     return _b64(raw) + "." + _b64(hmac.new(_secret(), raw, hashlib.sha256).digest())
 
 def read_token(token, kind):
+    secret = _secret()
     try:
         body, mac = str(token or "").split(".", 1)
         raw = _unb64(body)
-        expected = hmac.new(_secret(), raw, hashlib.sha256).digest()
+        expected = hmac.new(secret, raw, hashlib.sha256).digest()
         if not hmac.compare_digest(_unb64(mac), expected):
             raise ValueError
         payload = json.loads(raw)
     except Exception:
         raise HTTPException(401, "This connection expired. Enter your email again.")
-    if payload.get("kind") != kind or int(payload.get("exp") or 0) < int(time.time()):
+    if not isinstance(payload, dict) or payload.get("kind") != kind or type(payload.get("exp")) is not int or payload["exp"] < int(time.time()):
         raise HTTPException(401, "This connection expired. Enter your email again.")
     return payload
 
@@ -115,7 +116,7 @@ def register_menu_card_routes(app, *, db, get_business, has_feature, on_hold, se
         token = sign(dict(kind="session", business_public_id=str(business["public_id"]),
             customer_public_id=payload["customer_public_id"], email=payload["email"], name=payload["name"],
             exp=int(time.time() + 180 * 24 * 60 * 60)))
-        return dict(token=token, name=payload["name"], email_masked=mask_email(payload["email"]), expires_in=180 * 24 * 60 * 60)
+        return dict(token=token, name=payload["name"], customer_public_id=payload["customer_public_id"], email_masked=mask_email(payload["email"]), expires_in=180 * 24 * 60 * 60)
 
     @app.get("/api/v1/public/menu/{public_id}/card")
     def current_card(public_id: str, authorization: str = Header(default="")):
@@ -131,8 +132,10 @@ def register_menu_card_routes(app, *, db, get_business, has_feature, on_hold, se
         if customer_public_id:
             try:
                 rows = db.table("customers").select("name").eq("business_id", business["id"]).eq("public_id", customer_public_id).limit(1).execute().data or []
-            except Exception:
-                rows = []
+            except Exception as exc:
+                raise HTTPException(503, "Card lookup is temporarily unavailable.") from exc
+            if not rows:
+                raise HTTPException(401, "Reconnect your loyalty card.")
             live = str((rows[0].get("name") if rows else "") or "").strip()
             if live:
                 name = live
