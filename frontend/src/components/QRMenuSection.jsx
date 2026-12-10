@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { QRMenuBrowser } from './QRMenuPage'
 import MenuPaymentsSetup from './MenuPaymentsSetup'
-import MenuDailyServings from './MenuDailyServings'
 import './menu-daily-servings.css'
 import { validMenuPayload } from './qrMenuModel'
 import { requestJsonResponse } from './requestTimeout'
@@ -33,8 +32,8 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
     try {
       const { response, payload } = await requestJsonResponse(authFetch, base, { signal })
       const data = payload || {}
-      if (!response.ok) { setLocked(response.status === 403); throw new Error(data.detail || 'Could not load QR Menu') }
-      if (!Array.isArray(data.branches)) throw new Error('Could not load QR Menu. Please try again.')
+      if (!response.ok) { setLocked(response.status === 403); throw new Error(data.detail || 'Could not load Digital Menu') }
+      if (!Array.isArray(data.branches)) throw new Error('Could not load Digital Menu. Please try again.')
       setSetup(data)
       setLocked(false)
     } catch (value) { if (!signal.aborted) setError(value.message) }
@@ -65,7 +64,7 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
       const data = payload || {}
       if (!response.ok || !Array.isArray(data.branches)) throw new Error(data.detail || 'Could not save publication. Refresh the menu before trying again.')
       setSetup(data)
-      setNotice(data.is_published ? 'Your QR Menu is published. You can share the same QR whenever your menu changes.' : 'Your QR Menu is unpublished. You can publish it again using the same QR.')
+      setNotice(data.is_published ? 'Your Digital Menu is published. You can share the same QR whenever your menu changes.' : 'Your Digital Menu is unpublished. You can publish it again using the same QR.')
       return data.is_published === desired
     } catch (value) { if (!signal.aborted) setError(value.message); return false }
     finally { if (!signal.aborted) setSaving(false) }
@@ -168,7 +167,7 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
     <header className="lt-qr-owner-header">
       <div>
         <p className="lt-qr-eyebrow"><span>Growth & Pro</span><i className="lt-qr-dot" /><span>Digital Pass & Order Suite</span></p>
-        <h2>Digital Menu / Services</h2>
+        <h2>Digital Menu</h2>
         <p>A welcoming, instant-load digital menu for anyone who scans your QR stand. No account or download needed.</p>
       </div>
       {setup && <div className="lt-qr-publish-controls">
@@ -180,10 +179,9 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
     </header>
     {error && <div className="lt-qr-error" role="alert">{error} <button type="button" onClick={tab === 'preview' ? loadPreview : load}>Try again</button></div>}
     {notice && <p role="status" className="lt-qr-owner-notice">{notice}</p>}
-    {!setup ? !error && <p role="status">Loading QR Menu…</p> : <>
-      <div className="lt-qr-owner-tabs" aria-label="QR Menu sections">
+    {!setup ? !error && <p role="status">Loading Digital Menu…</p> : <>
+      <div className="lt-qr-owner-tabs" aria-label="Digital Menu sections">
         <button type="button" aria-pressed={tab === 'builder'} onClick={() => chooseTab('builder')}>Menu builder</button>
-        <button type="button" aria-pressed={tab === 'inventory'} onClick={() => chooseTab('inventory')}>Daily servings</button>
         <button type="button" aria-pressed={tab === 'preview'} onClick={() => chooseTab('preview')}>Customer preview</button>
         <button type="button" aria-pressed={tab === 'share'} onClick={() => chooseTab('share')}>Payments <span className="lt-qr-chip">Order Ahead</span></button>
       </div>
@@ -191,7 +189,6 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
         <div className="lt-qr-sync"><p>This is your shared live catalog. Saved changes also appear in <b>Order Ahead</b> wherever it is enabled.</p></div>
         <div className="lt-qr-catalog-editor">{renderBuilder(() => { setPreview(null) })}</div>
       </>}
-      {tab === 'inventory' && <MenuDailyServings API_BASE={API_BASE} slug={slug} request={authFetch} />}
       {tab === 'preview' && <div className="lt-qr-preview-frame"><p className="lt-qr-preview-caption">What customers see</p>{preview ? <QRMenuBrowser data={preview} preview /> : !error && <p className="lt-qr-preview-caption" role="status">Loading customer preview…</p>}</div>}
       {tab === 'share' && <MenuPaymentsSetup API_BASE={API_BASE} slug={slug} authFetch={authFetch} />}
     </>}

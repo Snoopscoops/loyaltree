@@ -39,7 +39,7 @@ function Icon({ name, className = '' }) {
 }
 const tabTitles = {
   tree: 'Home', customers: 'Customers', program: 'Loyalty card', analytics: 'Analytics', announcements: 'Notifications', billboard: 'Digital Billboard', customerdash: 'Customer dashboard', staff: 'Team & locations',
-  qrmenu: 'Digital Menu', orderahead: 'Order Ahead', giftcards: 'Gift cards', ltbenefits: 'LT Points', pos: 'Integrations', campaigns: 'Campaigns',
+  qrmenu: 'Digital Menu', stocks: 'Stocks', orderahead: 'Order Ahead', giftcards: 'Gift cards', ltbenefits: 'LT Points', pos: 'Integrations', campaigns: 'Campaigns',
   satisfaction: 'Satisfaction', billing: 'Billing', referrals: 'Referrals', security: 'Transactions & security',
   walletqueue: 'Wallet queue', crm: 'Customer segments', retention: 'Retention', operations: 'Branch operations', advanced: 'Advanced tools',
 }
@@ -115,6 +115,7 @@ export default function OwnerDashboardNavigation({
           const items = visibleItems(section, { orderAheadEnabled })
           const open = openSection === section.id
           const panelId = `${sidebarId}-${section.id}`
+          if(section.direct)return <div key={section.id} className="lt-owner-section"><button type="button" className={`lt-owner-nav-item${activeTab===section.items[0].id?' is-active':''}`} aria-current={activeTab===section.items[0].id?'page':undefined} onClick={()=>runItem(section.items[0])}><Icon name={section.icon}/><span className="lt-owner-nav-label">{section.label}</span></button></div>
           return <div key={section.id} className="lt-owner-section">
             <button type="button" className={`lt-owner-nav-item${currentSection === section.id ? ' is-active' : ''}`} aria-expanded={open} aria-controls={panelId} onClick={() => setOpenSection(open ? '' : section.id)}>
               <Icon name={section.icon}/><span className="lt-owner-nav-label">{section.label}</span><Icon name="down" className={open ? 'lt-owner-chevron is-open' : 'lt-owner-chevron'}/>

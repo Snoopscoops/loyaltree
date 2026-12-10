@@ -5,6 +5,8 @@ import OwnerDashboardNavigation from './OwnerDashboardNavigation'
 import BenefitsOwner from './BenefitsOwner'
 import CustomerSegmentsChart from './CustomerSegmentsChart'
 import QRMenuSection from './QRMenuSection'
+import MenuDailyServings from './MenuDailyServings'
+import './menu-daily-servings.css'
 import { customerMatchesFilter, overviewMetrics } from './ownerCustomerMetrics'
 import { homeAttention, homeSummaryMetrics, HOME_FEATURES, joinQrImageUrl, showSetupRecommendation } from './ownerHomeNav'
 import { canUseOwnerDashboardRefresh, ownerDashboardTab } from './ownerDashboardDesign'
@@ -2962,7 +2964,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
   // Leaves (customers) search - matches name, phone, or email
   const customerSearchTerm = customerSearch.trim().toLowerCase()
-  const activeNavGroup = ['staff','orderahead','qrmenu','giftcards','pos','operations'].includes(activeTab)
+  const activeNavGroup = ['staff','orderahead','qrmenu','stocks','giftcards','pos','operations'].includes(activeTab)
     ? 'operate'
     : ['satisfaction','retention','crm','campaigns','billboard'].includes(activeTab)
     ? 'grow'
@@ -3355,7 +3357,8 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
         {activeNavGroup === 'operate' && (
           <div className="lt-owner-subnav" style={{...styles.subTabs,...(isMobile?styles.subTabsMobile:{})}}>
             <button style={{...styles.subTab,...(activeTab==='staff'?styles.subTabActive:{})}} onClick={()=>setActiveTab('staff')}>Team</button>
-            <button style={{...styles.subTab,...(activeTab==='qrmenu'?styles.subTabActive:{})}} onClick={()=>setActiveTab('qrmenu')}>QR Menu</button>
+            <button style={{...styles.subTab,...(activeTab==='qrmenu'?styles.subTabActive:{})}} onClick={()=>setActiveTab('qrmenu')}>Digital Menu</button>
+            <button style={{...styles.subTab,...(activeTab==='stocks'?styles.subTabActive:{})}} onClick={()=>setActiveTab('stocks')}>Stocks</button>
             {business?.order_ahead_enabled && <button style={{...styles.subTab,...(activeTab==='orderahead'?styles.subTabActive:{})}} onClick={()=>setActiveTab('orderahead')}>Order Ahead</button>}
             <button style={{...styles.subTab,...(activeTab==='giftcards'?styles.subTabActive:{})}} onClick={()=>setActiveTab('giftcards')}>Gift Cards</button>
             <button
@@ -3491,6 +3494,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
         )}
 
         {refreshEnabled && activeTab === 'analytics' && <section aria-label="Analytics">
+          <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}><button type="button" style={styles.viewAnalyticsBtn} onClick={()=>setActiveTab('retention')}>Retention</button></div>
           <React.Suspense fallback={<p role="status">Loading business reports…</p>}><AnalyticsDashboard embedded API_BASE={API_BASE} user={user} onLogout={onLogout} designPreview={designPreview} customerMix={<CustomerSegmentsChart stats={stats} scopeLabel={viewingAllPrograms ? 'All programs' : programs.find(p => p.public_id === selectedProgramPublicId)?.program_name || program?.program_name || 'Selected program'} />} /></React.Suspense>
         </section>}
 
@@ -3807,6 +3811,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
           </div>
         )}
 
+        {activeTab === 'retention' && <button type="button" style={styles.viewAnalyticsBtn} onClick={()=>{markAnalyticsChecked();openAnalytics()}}>Back to analytics</button>}
         {ADVANCED_TOOL_IDS.includes(activeTab) && (
           <AdvancedTools
             tool={activeTab}
@@ -3838,6 +3843,8 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
         {activeTab === 'qrmenu' && <QRMenuSection API_BASE={API_BASE} user={user} business={business} authFetch={authFetch} onUpgrade={() => setActiveTab('billing')}
           renderBuilder={onChanged => <OrderAheadMenuBuilder API_BASE={API_BASE} user={user} business={business} branches={branches} authFetch={authFetch} onChanged={onChanged} setMessage={setMessage} browseOnly />} />}
+
+        {activeTab === 'stocks' && <div className="lt-setup-body lt-stocks-workspace"><div className="lt-billboard-workspace-head"><h2>Stocks</h2><button type="button" className="lt-setup-secondary" onClick={()=>setActiveTab('qrmenu')}>Digital Menu</button></div><MenuDailyServings API_BASE={API_BASE} slug={user.business_slug} request={authFetch} ownerSimple/></div>}
 
         {activeTab === 'orderahead' && business?.order_ahead_enabled && (
           <div style={styles.section}>

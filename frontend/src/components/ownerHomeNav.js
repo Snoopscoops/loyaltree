@@ -4,19 +4,15 @@ export const OWNER_SECTIONS = Object.freeze([
     { id: 'customerdash', label: 'Customer dashboard' },
     { id: 'analytics', label: 'Analytics', action: 'analytics' },
   ]},
-  { id: 'customers', label: 'Customers', icon: 'people', items: [
-    { id: 'customers', label: 'Customer list' },
-    { id: 'scan', label: 'Add a stamp', action: 'scan' },
-    { id: 'crm', label: 'Segments' },
-    { id: 'retention', label: 'Retention' },
-    { id: 'security', label: 'Transactions & security' },
+  { id: 'customers', label: 'Customers', icon: 'people', direct: true, items: [
+    { id: 'customers', label: 'Customers' },
   ]},
   { id: 'orders', label: 'Orders & Menu', icon: 'bag', items: [
-    { id: 'qrmenu', label: 'Digital Menu', featured: true },
+    { id: 'qrmenu', label: 'Digital Menu' },
+    { id: 'stocks', label: 'Stocks' },
     { id: 'orderahead', label: 'Order Ahead', requires: 'orderAhead' },
     { id: 'giftcards', label: 'Gift cards' },
     { id: 'pos', label: 'Integrations' },
-    { id: 'operations', label: 'Branch operations' },
   ]},
   { id: 'marketing', label: 'Marketing', icon: 'campaign', items: [
     { id: 'billboard', label: 'Digital Billboard', featured: true },
@@ -30,8 +26,6 @@ export const OWNER_SECTIONS = Object.freeze([
     { id: 'program', label: 'Loyalty card' },
     { id: 'staff', label: 'Team & locations' },
     { id: 'billing', label: 'Billing' },
-    { id: 'walletqueue', label: 'Wallet queue' },
-    { id: 'advanced', label: 'Advanced tools' },
     { id: 'setup', label: 'Setup guide', action: 'setup' },
     { id: 'support', label: 'Help & support', action: 'support' },
   ]},
@@ -55,7 +49,8 @@ export function visibleItems(section, { orderAheadEnabled = false } = {}) {
 }
 
 export function sectionForTab(tab) {
-  return OWNER_SECTIONS.find(section => section.items.some(item => item.id === tab)) || OWNER_SECTIONS[0]
+  const parentTab = tab === 'retention' ? 'analytics' : tab === 'crm' ? 'customers' : ['security','walletqueue','advanced'].includes(tab) ? 'billing' : tab === 'operations' ? 'staff' : tab
+  return OWNER_SECTIONS.find(section => section.items.some(item => item.id === parentTab)) || OWNER_SECTIONS[0]
 }
 
 export function destinations() {
@@ -63,7 +58,8 @@ export function destinations() {
 }
 
 export function missingDestinations() {
-  return PREVIOUS_DESTINATIONS.filter(id => !destinations().includes(id))
+  const hidden = ['scan','crm','retention','security','operations','walletqueue','advanced'] // intentionally removed from sidebar; routes retained
+  return PREVIOUS_DESTINATIONS.filter(id => !destinations().includes(id) && !hidden.includes(id))
 }
 
 export function homeSummaryMetrics(metrics = []) {
