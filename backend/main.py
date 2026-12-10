@@ -42449,9 +42449,15 @@ def enqueue_wallet_sync(customer: dict, business: dict, reason: str = 'loyalty_u
         # already have loaded the customer's older balance, so a newer stamp
         # must be allowed to create its own pending retry instead of disappearing
         # behind that in-flight snapshot.
-        pending = (supabase.table('wallet_sync_jobs').select('id')
-                   .eq('business_id', business.get('id')).eq('customer_id', customer.get('id'))
-                   .eq('status', 'pending').limit(1).execute().data or [])
+        pending_query = (supabase.table('wallet_sync_jobs').select('id')
+                         .eq('business_id', business.get('id')).eq('customer_id', customer.get('id'))
+                         .eq('status', 'pending'))
+        silent_reasons = ['campaign_daily_silent','campaign_coupon_expired']
+        if reason in silent_reasons:
+            pending_query = pending_query.in_('reason', silent_reasons)
+        else:
+            pending_query = pending_query.not_.in_('reason', silent_reasons)
+        pending = pending_query.limit(1).execute().data or []
         if pending:
             return {'status':'queued','job_id':pending[0].get('id'),'coalesced':True}
         row=(supabase.table('wallet_sync_jobs').insert({
