@@ -47,7 +47,12 @@ def register_menu_inventory_routes(app, *, db, operator, menu_snapshot):
         business, scope = current(public_id, authorization)
         try:
             snapshot = menu_snapshot(business)
-            rows = inventory_rows(db, business['id'], service_day())
+            day = service_day()
+            rows = inventory_rows(db, business['id'], day)
+            defaults_query = db.table('menu_serving_defaults').select('branch_public_id,item_public_id,variant_key,initial_servings').eq('business_id', business['id'])
+            if scope.get('branch'):
+                defaults_query = defaults_query.eq('branch_public_id', scope['branch'])
+            defaults = defaults_query.execute().data or []
         except Exception as exc:
             raise HTTPException(503, 'Daily inventory is unavailable. Verify backend/menu_daily_servings_v18.sql.') from exc
         branch = scope.get('branch')
@@ -64,8 +69,11 @@ def register_menu_inventory_routes(app, *, db, operator, menu_snapshot):
             options = [dict(public_id=o['public_id'], name=f"{g.get('name') or 'Variant'} · {o.get('name') or 'Option'}")
                 for gid in item.get('modifier_group_public_ids', []) for g in [groups.get(gid)] if g
                 for o in g.get('options',[]) if o.get('is_active') is not False and o.get('public_id')]
-            items.append(dict(public_id=item['public_id'], name=item.get('name') or 'Item', variants=options))
-        return {'service_day': service_day(), 'branches': branches, 'items': items,
+            items.append(dict(public_id=item['public_id'], name=item.get('name') or 'Item', variants=options,
+                category_public_id=item.get('category_public_id'), is_available=item.get('is_available') is not False,
+                unavailable_branch_public_ids=item.get('unavailable_branch_public_ids') or []))
+        categories = [dict(public_id=c['public_id'], name=c.get('name') or 'Category') for c in snapshot.get('categories', []) if c.get('public_id')]
+        return {'service_day': day, 'branches': branches, 'items': items, 'categories': categories, 'defaults': defaults,
                 'rows': [{**row, 'remaining': max(0, row['initial_servings']-row['reserved']-row['consumed'])}
                          for row in rows], 'role': scope['role']}
 

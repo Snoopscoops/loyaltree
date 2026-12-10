@@ -70,7 +70,7 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
     finally { if (!signal.aborted) setSaving(false) }
   }
   const catalogBase=API_BASE+'/api/v1/business/'+encodeURIComponent(slug)+'/order-ahead'
-  const wizard=!!setup&&(guideMode===null?(guided||!setup.is_published):guideMode)
+  const wizard=!!setup&&guided&&guideMode!==false
   const loadCatalog=async()=>{
     const signal=scope.current.signal
     setCatalogBusy(true);setGuideError('')
@@ -163,15 +163,13 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
   </section>
 
   if (locked) return <section className="lt-qr-owner"><p className="lt-qr-eyebrow"><span>Growth & Pro</span></p><h2>Your menu, one scan away.</h2><p>{error}</p><button type="button" className="lt-qr-primary" onClick={onUpgrade}>View plans</button>{guided&&<button type="button" className="lt-qb-cancel" onClick={onNext}>Continue</button>}</section>
-  return <section className="lt-qr-owner">
+  return <section className="lt-qr-owner lt-menu-workspace">
     <header className="lt-qr-owner-header">
       <div>
-        <p className="lt-qr-eyebrow"><span>Growth & Pro</span><i className="lt-qr-dot" /><span>Digital Pass & Order Suite</span></p>
         <h2>Digital Menu</h2>
-        <p>A welcoming, instant-load digital menu for anyone who scans your QR stand. No account or download needed.</p>
+        <p>Manage the products and services customers see on your business QR.</p>
       </div>
       {setup && <div className="lt-qr-publish-controls">
-        <button type="button" className="lt-qr-quiet" onClick={()=>{setGuideChoice(null);setGuideMode(true);setCategoryName('');setItem(blankItem());setGuideError('')}}>Guided setup</button>
         <span className={`lt-qr-status${setup.is_published ? ' is-live' : ''}`}>{setup.is_published ? 'Published · Live' : 'Not published'}</span>
         {setup.public_url && <a className="lt-qr-quiet" href={setup.public_url} target="_blank" rel="noreferrer">View menu</a>}
         <button type="button" className="lt-qr-primary" disabled={saving} onClick={()=>publish()}>{saving ? 'Saving…' : setup.is_published ? 'Unpublish menu' : 'Publish menu'}</button>
@@ -186,11 +184,12 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
         <button type="button" aria-pressed={tab === 'share'} onClick={() => chooseTab('share')}>Payments <span className="lt-qr-chip">Order Ahead</span></button>
       </div>
       {tab === 'builder' && <>
-        <div className="lt-qr-sync"><p>This is your shared live catalog. Saved changes also appear in <b>Order Ahead</b> wherever it is enabled.</p></div>
+        {business?.order_ahead_enabled&&<p className="lt-menu-shared-note">Menu changes also apply to Order Ahead.</p>}
         <div className="lt-qr-catalog-editor">{renderBuilder(() => { setPreview(null) })}</div>
       </>}
       {tab === 'preview' && <div className="lt-qr-preview-frame"><p className="lt-qr-preview-caption">What customers see</p>{preview ? <QRMenuBrowser data={preview} preview /> : !error && <p className="lt-qr-preview-caption" role="status">Loading customer preview…</p>}</div>}
       {tab === 'share' && <MenuPaymentsSetup API_BASE={API_BASE} slug={slug} authFetch={authFetch} />}
+      {guided&&<button type="button" className="lt-qr-quiet" onClick={onNext}>Continue setup</button>}
     </>}
   </section>
 }
