@@ -1,5 +1,5 @@
 -- REVIEW ONLY. Install after campaign_time_windows, menu_campaign_coupon_holds and the existing wallet_sync_jobs schema.
--- Expire only unspent, unreserved campaign issues, preserving paid/pending holds.
+-- Expire only unspent, unreserved DAILY campaign issues; leave legacy date-only campaigns unchanged.
 -- The existing coupons.status constraint has no "expired" value; the issue
 -- ledger owns expiration. Generic coupon lookup must also check issue state.
 begin;
@@ -40,6 +40,7 @@ begin
         join public.campaigns ca on ca.id=ci.campaign_id and ca.business_id=ci.business_id
         where ci.status='issued' and cp.status='active' and cp.source='campaign'
           and ca.automation_kind is distinct from 'winback'
+          and ci.redemption_window->>'mode'='daily'
           and ci.expires_at<=(v_now at time zone 'Asia/Manila')::date
           and public.campaign_coupon_deadline(ci.starts_at,ci.expires_at,ci.redemption_window)<=v_now
           and not exists(select 1 from public.menu_campaign_coupon_holds h where h.coupon_id=cp.id and h.status='held')
@@ -55,6 +56,7 @@ begin
         if not found then v_skipped:=v_skipped+1;continue;end if;
         if c.public_id is distinct from i.coupon_public_id or c.business_id is distinct from i.business_id
           or c.customer_id is distinct from i.customer_id
+          or i.redemption_window->>'mode' is distinct from 'daily'
           or public.campaign_coupon_deadline(i.starts_at,i.expires_at,i.redemption_window) is null
           or public.campaign_coupon_deadline(i.starts_at,i.expires_at,i.redemption_window)>v_now
           or exists(select 1 from public.menu_campaign_coupon_holds h where h.coupon_id=c.id and h.status='held')
