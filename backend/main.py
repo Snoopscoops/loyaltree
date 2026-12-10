@@ -2179,6 +2179,7 @@ class StaffInvite(BaseModel):
     email: str
     phone: Optional[str] = None
     role: str = 'cashier'
+    pin: Optional[str] = None  # optional for legacy clients; new owner setup requires a chosen PIN
     branch_public_id: Optional[str] = None  # which location this cashier is assigned to
     permissions: Optional[dict] = None  # owner-controlled delegated capabilities
 
@@ -28622,6 +28623,12 @@ async def invite_staff(public_id: str, invite: StaffInvite, authorization: str =
     if not business:
         raise HTTPException(status_code=404, detail="Business not found")
 
+    if invite.role not in ('cashier', 'manager'):
+        raise HTTPException(status_code=400, detail="Choose Cashier or Manager")
+    if invite.pin is not None and (len(invite.pin) != 4 or not invite.pin.isascii() or not invite.pin.isdigit() or invite.pin == '0000'):
+        raise HTTPException(status_code=400, detail="Choose a four-digit PIN other than 0000")
+    staff_pin = invite.pin if invite.pin is not None else '0000'
+
     branch_id = None
     if invite.branch_public_id:
         branch = safe_get_branch(invite.branch_public_id)
@@ -28637,7 +28644,7 @@ async def invite_staff(public_id: str, invite: StaffInvite, authorization: str =
         'phone': invite.phone,
         'role': invite.role,
         'branch_id': branch_id,
-        'pin': '0000',
+        'pin': staff_pin,
         'is_active': True,
         'created_at': datetime.utcnow().isoformat(),
     }
@@ -28646,9 +28653,9 @@ async def invite_staff(public_id: str, invite: StaffInvite, authorization: str =
 
     try:
         supabase.table("staff").insert(staff_data).execute()
-        return {"message": "Staff invited", "pin": "0000"}
+        return {"message": "Staff invited", **({"pin": "0000"} if invite.pin is None else {})}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Could not add staff")
 
 @app.post("/api/v1/business/{public_id}/go-live")
 async def go_live(public_id: str, authorization: str = Header(default='')):
