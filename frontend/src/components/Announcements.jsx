@@ -7,7 +7,8 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
   const [automationsOpened, setAutomationsOpened] = useState(false)
   const [announcements, setAnnouncements] = useState([])
   const [editing, setEditing] = useState(null)
-  const [composeStep,setComposeStep]=useState(0)
+  const [confirmSend,setConfirmSend]=useState(false)
+  const deliveryTimeNote='Delivery may take approximately 5–30 minutes depending on the number of your customers. Actual Wallet delivery times may vary.'
   const [advancedCompose,setAdvancedCompose]=useState(false)
   const sendingRef=React.useRef(false)
   const [form, setForm] = useState({
@@ -148,10 +149,12 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if(sendingRef.current || (!editing && !advancedCompose && composeStep!==2)) return
-    if(!form.title.trim()||!form.message.trim()){setBanner({type:'warn',text:'Enter both a title and message.'});return}
+    if(sendingRef.current) return
+    if(!form.title.trim()||!form.message.trim()||form.message.length>600){setBanner({type:'warn',text:'Enter a title and a description up to 600 characters.'});return}
     if(!editing && quotaReached){setBanner({type:'warn',text:'Your announcement allowance has been used.'});return}
+    if(!editing&&!confirmSend){setConfirmSend(true);return}
     sendingRef.current=true
+    setConfirmSend(false)
     setSaving(true)
     setBanner(null)
     if (form.target_scope === 'branch' && !form.branch_public_id) {
@@ -198,7 +201,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
           target_scope: managerMode ? 'branch' : 'business', branch_public_id: managerMode ? (lockedBranch?.public_id || '') : '', program_public_id: '',
         })
         setEditing(null)
-        setComposeStep(0)
+        setConfirmSend(false)
         setAdvancedCompose(false)
         fetchAnnouncements()
         if (!editing) fetchPlanInfo()
@@ -216,7 +219,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
   const handleEdit = (ann) => {
     setEditing(ann.id)
     setAdvancedCompose(true)
-    setComposeStep(0)
+    setConfirmSend(false)
     setForm({
       title: ann.title,
       message: ann.message,
@@ -275,7 +278,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
 
   const handleNew = () => {
     setEditing(null)
-    setComposeStep(0)
+    setConfirmSend(false)
     setAdvancedCompose(false)
     setForm({
       title: '', message: '', type: 'info', is_active: true,
@@ -356,17 +359,15 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
           {/* Editor */}
           <div style={styles.editor}>
             <h3 style={styles.editorTitle}>{editing ? 'Edit notification' : 'Send notification'}</h3>
-            {!editing&&!advancedCompose ? <form onSubmit={event=>{event.preventDefault();if(composeStep===2)handleSubmit(event);else if(composeStep===0&&form.title.trim()||composeStep===1&&form.message.trim())setComposeStep(s=>s+1)}}>
-              <p style={{fontSize:12,fontWeight:800,color:'#0f766e'}}>STEP {composeStep+1} OF 3</p>
-              <div style={{display:'flex',gap:5,margin:'8px 0 18px'}}>{Array.from({length:3},(_,i)=><span key={i} style={{height:6,flex:1,borderRadius:99,background:i<=composeStep?'#0f766e':'#dce9e3'}}/>)}</div>
-              {composeStep===0&&<div style={styles.inputGroup}><label htmlFor="notification-title" style={styles.label}>What is the title?</label><input id="notification-title" value={form.title} onChange={e=>setForm(s=>({...s,title:e.target.value}))} style={styles.input} placeholder="e.g. A little treat for you" required/></div>}
-              {composeStep===1&&<div style={styles.inputGroup}><label htmlFor="notification-message" style={styles.label}>What would you like to tell your customers?</label><textarea id="notification-message" value={form.message} onChange={e=>setForm(s=>({...s,message:e.target.value}))} style={styles.textarea} placeholder="Write your message" rows={4} required/></div>}
-              {composeStep===2&&<><div style={styles.notificationPreview}><div style={styles.previewEyebrow}>WALLET PREVIEW · ILLUSTRATIVE</div><div style={styles.previewHeader}>{notificationHeader}</div><div style={styles.previewMessage}>{form.message}</div></div><p style={{fontSize:13,color:'#47675e'}}>Announcement title: <b>{form.title}</b>. Wallet display can differ by device.</p><p style={{fontSize:13,color:'#47675e'}}>Send to: <b>{form.target_scope==='branch'?(selectedBranch?.name||lockedBranch?.name||'Assigned branch'):'Whole business'}</b> · {selectedProgram?.program_name||selectedProgram?.card_name||'All programs'}.</p><p style={{fontSize:13,color:'#47675e'}}>Press Send to publish and attempt real Wallet delivery immediately.</p></>}
+            {!editing&&!advancedCompose ? <form onSubmit={handleSubmit}>
+              <div style={styles.inputGroup}><label htmlFor="notification-title" style={styles.label}>Title</label><input id="notification-title" value={form.title} onChange={e=>{setConfirmSend(false);setForm(s=>({...s,title:e.target.value}))}} style={styles.input} placeholder="e.g. A little treat for you" required disabled={saving}/></div>
+              <div style={styles.inputGroup}><label htmlFor="notification-message" style={styles.label}>Description</label><textarea id="notification-message" value={form.message} maxLength={600} onChange={e=>{setConfirmSend(false);setForm(s=>({...s,message:e.target.value}))}} style={styles.textarea} placeholder="Write your announcement" rows={5} required disabled={saving}/><div style={{textAlign:'right',fontSize:12,color:'#47675e'}}>{form.message.length}/600 characters</div></div>
+              <p style={{fontSize:13,color:'#47675e'}}>Audience: <b>{form.target_scope==='branch'?(selectedBranch?.name||lockedBranch?.name||'Assigned branch'):'Whole business'}</b> · {selectedProgram?.program_name||selectedProgram?.card_name||'All programs'}.</p>
               <details style={{margin:'12px 0'}}><summary style={{cursor:'pointer',fontSize:13,color:'#0f766e'}}>Audience settings</summary>
                 {managerMode?<p style={{fontSize:13}}>Assigned branch: {lockedBranch?.name||'Unavailable'}</p>:<><label style={styles.label}>Audience<select style={styles.select} value={form.target_scope} onChange={e=>setForm(s=>({...s,target_scope:e.target.value,branch_public_id:''}))}><option value="business">Whole business</option><option value="branch">Specific branch</option></select></label>{form.target_scope==='branch'&&<label style={styles.label}>Branch<select style={styles.select} value={form.branch_public_id} onChange={e=>setForm(s=>({...s,branch_public_id:e.target.value}))}><option value="">Choose branch</option>{branches.map(b=><option key={b.public_id} value={b.public_id}>{b.name}</option>)}</select></label>}</>}
                 <label style={styles.label}>Loyalty program<select style={styles.select} value={form.program_public_id} onChange={e=>setForm(s=>({...s,program_public_id:e.target.value}))}><option value="">All programs</option>{programs.map(p=><option key={p.public_id} value={p.public_id}>{p.program_name||p.card_name||'Loyalty program'}</option>)}</select></label>
               </details>
-              <div style={styles.formFooter}>{composeStep>0&&<button type="button" disabled={saving} style={styles.newBtn} onClick={()=>setComposeStep(s=>s-1)}>Back</button>}<button type="submit" disabled={saving||quotaReached||(composeStep===0&&!form.title.trim())||(composeStep===1&&!form.message.trim())||(composeStep===2&&form.target_scope==='branch'&&!form.branch_public_id)} style={{...styles.saveBtn,background:'#0f766e'}}>{saving?'Sending…':quotaReached?'Cycle limit reached':composeStep===2?'Send notification':'Next'}</button></div>
+              <div style={styles.formFooter}><button type="submit" disabled={saving||quotaReached||!form.title.trim()||!form.message.trim()||form.message.length>600||(form.target_scope==='branch'&&!form.branch_public_id)} style={{...styles.saveBtn,background:'#0f766e'}}>{saving?'Sending…':quotaReached?'Cycle limit reached':'Send announcement'}</button></div>
               <button type="button" style={{...styles.newBtn,marginTop:8}} disabled={saving} onClick={()=>setAdvancedCompose(true)}>Advanced settings</button>
             </form>:<form onSubmit={handleSubmit}>
               <div style={styles.inputGroup}>
@@ -464,15 +465,17 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
                 />
               </div>
               <div style={styles.inputGroup}>
-                <label style={styles.label}>Message</label>
+                <label style={styles.label}>Description</label>
                 <textarea
                   value={form.message}
                   onChange={e => setForm({...form, message: e.target.value})}
                   style={styles.textarea}
                   placeholder="What do you want to tell your customers?"
                   rows={4}
+                  maxLength={600}
                   required
                 />
+                <div style={{textAlign:'right',fontSize:12,color:'#47675e'}}>{form.message.length}/600 characters</div>
               </div>
               <div style={styles.row}>
                 <div style={styles.inputGroup}>
@@ -500,8 +503,9 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
                   {saving ? 'Saving...' : quotaReached && !editing ? 'Cycle limit reached' : (editing ? 'Update' : 'Post Announcement')}
                 </button>
               </div>
-              {!editing&&<button type="button" style={styles.newBtn} disabled={saving} onClick={()=>{setAdvancedCompose(false);setComposeStep(0)}}>Back to simple sender</button>}
+              {!editing&&<button type="button" style={styles.newBtn} disabled={saving} onClick={()=>{setAdvancedCompose(false);setConfirmSend(false)}}>Back to simple sender</button>}
             </form>}
+            {confirmSend&&!editing&&<div role="dialog" aria-modal="true" aria-label="Confirm announcement" style={{position:'fixed',inset:0,zIndex:1200,background:'#0f172a99',display:'grid',placeItems:'center',padding:16}}><div style={{background:'white',borderRadius:18,padding:20,maxWidth:420,width:'100%',boxSizing:'border-box',color:'#073f36'}}><h3 style={{margin:'0 0 10px'}}>Send announcement?</h3><p style={{fontSize:14,lineHeight:1.5}}>{deliveryTimeNote}</p><p style={{fontSize:13}}>Send to {form.target_scope==='branch'?(selectedBranch?.name||lockedBranch?.name||'your assigned branch'):'the whole business'} · {selectedProgram?.program_name||selectedProgram?.card_name||'All programs'}.</p><div style={{...styles.formFooter,flexWrap:'wrap'}}><button type="button" style={styles.newBtn} onClick={()=>setConfirmSend(false)}>Cancel</button><button type="button" style={styles.saveBtn} disabled={saving||quotaReached} onClick={handleSubmit}>Confirm and send</button></div></div></div>}
           </div>
 
           {/* List */}
