@@ -47,8 +47,8 @@ begin
   loop
     exit when not public.campaign_coupon_window_open(v_day,v_day,v_window,clock_timestamp());
     v_coupon:=replace(gen_random_uuid()::text,'-','');
-    insert into public.coupons(public_id,business_id,customer_id,reward_text,reward_type,status,starts_at,expires_at,source,source_ref,created_at)
-      values(v_coupon,ca.business_id,member.id,v_reward,ca.reward_type,'active',v_day,v_day,'campaign',
+    insert into public.coupons(public_id,business_id,customer_id,reward_text,reward_type,reward_value,min_purchase_amount,status,starts_at,expires_at,source,source_ref,created_at)
+      values(v_coupon,ca.business_id,member.id,v_reward,ca.reward_type,ca.reward_value,coalesce(ca.min_redemption_spend,0),'active',v_day,v_day,'campaign',
         left('campaign:'||ca.public_id||':'||v_source||':'||member.id,300),clock_timestamp());
     insert into public.campaign_coupon_issues(public_id,campaign_id,business_id,customer_id,coupon_public_id,
       source_transaction_id,reward_type,reward_value,min_redemption_spend,applicable_product_text,status,starts_at,expires_at,redemption_window,issued_at)
