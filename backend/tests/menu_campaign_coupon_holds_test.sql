@@ -335,3 +335,17 @@ begin
  if not public.campaign_coupon_window_open(v_day,v_day,'{"mode":"daily","full_day":true}',v_day::timestamp at time zone 'Asia/Manila') then raise exception 'full-day start rejected';end if;
  if public.campaign_coupon_window_open(v_day,v_day,'{"mode":"daily","full_day":true}',(v_day+1)::timestamp at time zone 'Asia/Manila') then raise exception 'full-day end accepted';end if;
 end $$;
+
+-- One-time grants use the entire campaign range, not one coupon per day.
+do $$
+declare v_day date:=(now() at time zone 'Asia/Manila')::date; v jsonb;
+begin
+ insert into public.campaigns(id,business_id,status,scope,public_id,name,coupon_start_date,coupon_end_date,reward_type,reward_value,redemption_window)
+ values(11,1,'active','nationwide','once-fixture','One time',v_day-1,v_day+2,'percent_discount',15,'{"mode":"once","full_day":true}');
+ v:=public.campaign_issue_daily_batch(11,100);
+ if (v->>'issued')::integer<>2 or (v->>'wallet_queued')::integer<>2 then raise exception 'one-time issuance missing';end if;
+ if exists(select 1 from public.campaign_coupon_issues where campaign_id=11 and (starts_at<>v_day-1 or expires_at<>v_day+2 or source_transaction_id<>'once-grant')) then raise exception 'one-time coupon validity';end if;
+ if (select count(*) from public.wallet_sync_jobs w join public.campaign_coupon_issues i on w.reason='campaign_once_notice:'||i.coupon_public_id where i.campaign_id=11)<>2 then raise exception 'one-time notification jobs missing';end if;
+ v:=public.campaign_issue_daily_batch(11,100);
+ if (v->>'issued')::integer<>0 or (v->>'wallet_queued')::integer<>0 then raise exception 'duplicate one-time coupon or notice';end if;
+end $$;
