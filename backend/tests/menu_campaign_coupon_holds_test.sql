@@ -282,3 +282,30 @@ begin
   if (select count(*) from public.campaign_activity where campaign_id=9 and customer_id=11 and activity_type='coupon_redeemed')<>1 then raise exception 'daily redemption audit mismatch';end if;
   if has_function_privilege('anon','public.campaign_redeem_daily(bigint,bigint,text,bigint,integer,numeric)','execute') or has_function_privilege('authenticated','public.campaign_redeem_daily(bigint,bigint,text,bigint,integer,numeric)','execute') then raise exception 'daily redeem RPC public';end if;
 end $$;
+
+alter table public.pos_coupon_reservations add column business_id integer, add column customer_id integer,
+  add column gross_amount numeric, add column discount_amount numeric, add column external_transaction_id text,
+  add column committed_at timestamptz, add column updated_at timestamptz;
+\ir ../campaign_pos_commit.draft.sql
+do $$
+declare v_coupon integer; v_status text;
+begin
+  select c.id into strict v_coupon from public.coupons c join public.campaign_coupon_issues i on i.coupon_public_id=c.public_id where i.campaign_id=9 and i.customer_id=10;
+  update public.pos_coupon_reservations set business_id=1,customer_id=10,gross_amount=100,discount_amount=19
+    where id='00000000-0000-0000-0000-000000000010';
+  begin
+    perform public.pos_commit_coupon('00000000-0000-0000-0000-000000000010','fixture-sale');
+    raise exception 'invalid POS discount accepted';
+  exception when others then
+    if sqlerrm<>'Daily campaign reservation discount mismatch' then raise;end if;
+  end;
+  if (select status from public.coupons where id=v_coupon)<>'active' then raise exception 'failed POS commit modified coupon';end if;
+  update public.pos_coupon_reservations set discount_amount=20 where id='00000000-0000-0000-0000-000000000010';
+  select status into v_status from public.pos_commit_coupon('00000000-0000-0000-0000-000000000010','fixture-sale');
+  if v_status<>'committed' then raise exception 'daily POS commit missing';end if;
+  perform public.pos_commit_coupon('00000000-0000-0000-0000-000000000010','fixture-sale');
+  if (select status from public.campaign_coupon_issues where campaign_id=9 and customer_id=10)<>'redeemed'
+    or (select count(*) from public.campaign_activity where campaign_id=9 and customer_id=10 and activity_type='coupon_redeemed')<>1
+    then raise exception 'daily POS ledger or audit inconsistent';end if;
+  if has_function_privilege('anon','public.pos_commit_coupon(uuid,text)','execute') or has_function_privilege('authenticated','public.pos_commit_coupon(uuid,text)','execute') then raise exception 'POS commit RPC public';end if;
+end $$;
