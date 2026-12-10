@@ -42516,6 +42516,10 @@ def process_wallet_sync_queue_once(limit: int = 10):
                     memory_pressure.paused() or not upgrade_delivery_budget.take()):
                 _wallet_queue_command('finish', id=str(jid), lease_token=job.get('lease_token'), outcome='deferred')
                 continue
+            # Stop queued one-time alerts too when the rollout switch is disabled.
+            if str(job.get('reason') or '').startswith('campaign_once_notice:') and os.getenv('LT_CAMPAIGN_ONCE_NOTICES_ENABLED')!='true':
+                _wallet_queue_command('finish', id=str(jid), lease_token=job.get('lease_token'), outcome='deferred')
+                continue
             customer=safe_get_customer_by_id(job.get('customer_id'))
             business=safe_get_business_by_id(job.get('business_id'))
             if not customer or not business: raise RuntimeError('Customer/business no longer exists')
