@@ -70,7 +70,8 @@ begin
         insert into public.wallet_sync_jobs(business_id,customer_id,reason,status,attempts,next_attempt_at)
         select i.business_id,i.customer_id,'campaign_coupon_expired','pending',0,v_now
         where not exists(select 1 from public.wallet_sync_jobs w
-           where w.business_id=i.business_id and w.customer_id=i.customer_id and w.status='pending');
+           where w.business_id=i.business_id and w.customer_id=i.customer_id and w.status='pending'
+             and w.reason in ('campaign_daily_silent','campaign_coupon_expired'));
         if found then v_queued:=v_queued+1; end if;
     end loop;
     return jsonb_build_object('expired',v_count,'skipped',v_skipped,'wallet_queued',v_queued);
