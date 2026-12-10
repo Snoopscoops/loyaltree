@@ -5964,7 +5964,7 @@ def _campaign_check_hours(payload, existing=None):
                 payload.pop(key)
             else:
                 payload[key] = window
-    daily = _normalize_campaign_window(merged.get('redemption_window'))['mode']=='daily'
+    daily = _normalize_campaign_window(merged.get('redemption_window'))['mode'] in ('daily','weekly')
     status = merged.get('status','scheduled')
     if daily:
         if (_normalize_campaign_window(merged.get('qualification_window'))['mode']!='all_day'
@@ -5973,9 +5973,9 @@ def _campaign_check_hours(payload, existing=None):
             or int(merged.get('max_per_member') or 1)!=1
             or merged.get('reward_type') not in ('fixed_discount','percent_discount')
             or str(merged.get('applicable_product_text') or '').strip()):
-            raise HTTPException(400, 'Daily promotions issue one fixed or percentage coupon per member without purchase qualification.')
+            raise HTTPException(400, 'Recurring promotions issue one fixed or percentage coupon per member on each scheduled day without purchase qualification.')
         if status in ('active','scheduled') and not _campaign_daily_publish_enabled():
-            raise HTTPException(409, 'Daily campaigns are draft-only until the backend is activated.')
+            raise HTTPException(409, 'Recurring campaigns are draft-only until the backend is activated.')
     elif _campaign_has_hours(merged) and status not in ('draft','paused','ended'):
         raise HTTPException(409, 'This timed campaign type is draft-only.')
     return merged
@@ -6080,7 +6080,7 @@ def issue_campaign_vouchers_to_members(business, campaign, only_customer=None):
     """Give this campaign voucher to members. People who already have one are skipped."""
     if not supabase or not business or not campaign or not campaign.get('id'):
         return 0
-    if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') == 'daily':
+    if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') in ('daily','weekly'):
         return 0
     status = str(campaign.get('status') or 'scheduled').lower()
     if status in ('draft', 'paused', 'ended'):
@@ -6225,7 +6225,7 @@ def maybe_issue_campaign_coupons(
     amount = float(gross_amount or 0)
     for campaign in campaigns:
         try:
-            if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') == 'daily':
+            if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') in ('daily','weekly'):
                 continue
             if _campaign_effective_status(campaign) != 'active':
                 continue
