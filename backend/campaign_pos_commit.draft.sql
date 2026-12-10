@@ -17,7 +17,7 @@ begin
   if c.source='campaign' then
     select * into i from public.campaign_coupon_issues where coupon_public_id=c.public_id
       and business_id=c.business_id and customer_id=c.customer_id for update;
-    v_daily:=found and i.redemption_window->>'mode'='daily';
+    v_daily:=found and i.redemption_window->>'mode' in ('daily','once');
     if v_daily then
       if i.status<>'issued' or v_row.business_id<>c.business_id or v_row.customer_id<>c.customer_id
         or nullif(btrim(p_external_transaction_id),'') is null
