@@ -212,8 +212,9 @@ begin
     if not found or i.status is distinct from 'issued' then raise exception 'Campaign issue unavailable' using errcode='23514'; end if;
     select * into ca from public.campaigns where id=i.campaign_id and business_id=p_business_id;
     if not found or ca.status in ('draft','paused') or ca.automation_kind='winback'
+      or (i.redemption_window->>'mode'='daily' and ca.status not in ('active','scheduled'))
       then raise exception 'Campaign unavailable' using errcode='23514'; end if;
-    if not public.campaign_coupon_window_open(i.starts_at,i.expires_at,i.redemption_window,now())
+    if not public.campaign_coupon_window_open(i.starts_at,i.expires_at,i.redemption_window,clock_timestamp())
       then raise exception 'Coupon outside validity window' using errcode='23514'; end if;
     if c.starts_at is distinct from i.starts_at or c.expires_at is distinct from i.expires_at
       then raise exception 'Coupon validity mismatch' using errcode='23514'; end if;
