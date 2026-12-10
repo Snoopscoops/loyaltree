@@ -81,3 +81,13 @@ def test_menu_projection_scoped_and_read_only():
     assert menu_campaign_coupons(DB(),10,20,now=at(10,14))[0]["available"]
     assert not menu_campaign_coupons(DB(),10,20,now=at(10,14))[0]["selectable"]
     assert queries==["campaign_coupon_issues","coupons"]*3
+
+
+def test_optional_hours_and_selected_days():
+    assert state(at(10,0), {"mode":"once","full_day":True})=="available"
+    assert state(at(12,23,59), {"mode":"once","full_day":True})=="available"
+    assert state(at(13,0), {"mode":"once","full_day":True})=="expired"
+    assert state(at(10,0), {"mode":"daily","full_day":True})=="available"
+    w={"mode":"weekly","full_day":True,"weekdays":[3]}
+    assert state(at(10,23,59),w)=="available"
+    assert state(at(11,0),w)=="outside_hours"
