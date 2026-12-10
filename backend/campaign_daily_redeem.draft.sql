@@ -10,7 +10,7 @@ begin
   if not found or c.status<>'active' then return jsonb_build_object('status','unavailable'); end if;
   select * into i from public.campaign_coupon_issues where coupon_public_id=c.public_id
     and business_id=c.business_id and customer_id=c.customer_id for update;
-  if not found or i.status<>'issued' or i.redemption_window->>'mode' is distinct from 'daily'
+  if not found or i.status<>'issued' or coalesce(i.redemption_window->>'mode','') not in ('daily','once')
     then return jsonb_build_object('status','unavailable');end if;
   select * into ca from public.campaigns where id=i.campaign_id and business_id=c.business_id for share;
   if not found or ca.status not in ('scheduled','active') then return jsonb_build_object('status','unavailable');end if;
