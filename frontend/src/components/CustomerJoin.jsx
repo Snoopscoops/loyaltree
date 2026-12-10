@@ -106,6 +106,8 @@ function CustomerJoin({ API_BASE }) {
   const [benefitsConfig, setBenefitsConfig] = useState(null)
   const [joining, setJoining] = useState(false)
   const [menuPublished, setMenuPublished] = useState(false)
+  const [wifiBranch,setWifiBranch]=useState('')
+  useEffect(()=>setWifiBranch(''),[businessSlug])
   const benefitsReady = benefitsConfig?.public_launch === true && benefitsConfig.enabled === true && benefitsConfig.available === true
   const benefitsEmailRequired = benefitsConfig?.public_launch === true
   const [form, setForm] = useState({
@@ -429,7 +431,9 @@ function CustomerJoin({ API_BASE }) {
     const slug = businessInfo?.public_id || businessSlug || ''
     const cover = businessInfo?.hero_image_url || ''
     const logo = businessInfo?.logo_url || ''
-    const wifi = businessInfo?.guest_wifi?.published ? businessInfo.guest_wifi : null
+    const wifiBranches=Array.isArray(businessInfo?.guest_wifi_branches)?businessInfo.guest_wifi_branches:[]
+    const selectedWifi=wifiBranches.find(b=>b.branch_public_id===wifiBranch)|| (wifiBranches.length===1?wifiBranches[0]:null)
+    const wifi=wifiBranches.length?(selectedWifi?.published?selectedWifi:null):(businessInfo?.guest_wifi?.published?businessInfo.guest_wifi:null)
     const socials = businessInfo?.guest_socials?.published ? businessInfo.guest_socials : null
     const menuHref = `/menu/${encodeURIComponent(slug)}`
     const chevron = (
@@ -515,11 +519,11 @@ function CustomerJoin({ API_BASE }) {
               <span style={styles.guestCopy}><span style={styles.guestKickerMuted}>Your history</span><strong style={styles.guestCardTitle}>Activity</strong><span style={styles.guestHint}>Orders and loyalty activity.</span></span><span style={styles.guestArrow}>{chevron}</span>
             </a>}
             </section>
-            {wifi && (
+            {(wifi || wifiBranches.some(b=>b.published)) && (
               <details className="lt-directory-wifi">
                 <summary><strong>Guest Wi-Fi</strong><span aria-hidden="true">⌄</span></summary>
-                <p style={styles.guestHint}>Network: {wifi.name}</p>
-                {wifi.password && <p style={styles.guestHint}>Password: {wifi.password}</p>}
+                {wifiBranches.length>1&&<label style={{...styles.guestHint,display:'grid',gap:6}}>Choose your branch<select value={wifiBranch} onChange={e=>setWifiBranch(e.target.value)} style={{width:'100%',padding:10,borderRadius:10,border:'1px solid #dce9e3',background:'white',color:'#073f36'}}><option value="">Choose branch</option>{wifiBranches.map(b=><option key={b.branch_public_id} value={b.branch_public_id}>{b.branch_name}</option>)}</select></label>}
+                {wifi?<><p style={styles.guestHint}>Network: {wifi.name}</p>{wifi.password&&<p style={styles.guestHint}>Password: {wifi.password}</p>}</>:<p style={styles.guestHint}>{selectedWifi?'Guest Wi-Fi is not available at this branch.':'Choose your branch to view the guest Wi-Fi details.'}</p>}
               </details>
             )}
             {(instagram || facebook || tiktok || reviewUrl) && (
