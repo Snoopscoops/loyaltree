@@ -23,3 +23,10 @@ Preflight: confirm production schema/constraints, existing cash finalizer body, 
 
 ## Stop/rollback
 Disable publish/issuance first if there is a failure. Do not remove hold/ledger triggers or checkout completion functions while active orders exist. Preserve issued and redeemed records, reconcile pending holds with payment state, and verify before reverting code or SQL. Keep current live notifications unchanged. Record exact release SHA, deployment IDs, migration results and observed worker counters.
+
+## Updated owner-approved schedule contract
+- New campaigns include all loyalty members; no purchase qualification. Optional minimum spend applies at redemption. Existing campaigns keep their original rules.
+- One-time: one coupon per member across the entire date range, optionally timed. Persist one notice job per issued coupon; Google uses a stable message ID; Apple has a separate stable campaign notice field. Recurring issue and every expiry use silent refresh reasons. No user-controlled notification toggle.
+- Daily and selected weekdays: one coupon per member per occurrence, optional hours, Manila-local date and end-exclusive. Weekdays Monday=0 through Sunday=6. Existing date-only campaign rows are excluded from the expiry worker.
+- Keep LT_CAMPAIGN_ONCE_NOTICES_ENABLED off until Google retry/idempotency behavior and Apple field-change notification behavior (including first field installation on existing passes) are verified on controlled devices. Do not claim delivery merely because a provider accepts a refresh. Do not send customer test pushes. Existing date-only legacy campaigns remain supported.
+- New automated campaigns currently support fixed and percentage discounts; product-specific and free-item/B1T1 checkout remain outside this release.
