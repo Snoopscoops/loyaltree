@@ -294,17 +294,18 @@ export function GuestWifiSetup({API_BASE,user,onNext}) {
     }catch(e){setError(e.message)}
     finally{setBusy(false)}
   }
-  return <section className="lt-cd" aria-label="Customer Wi-Fi setup">
-    <header className="lt-cd-head"><p className="lt-cd-kicker">Customer Wi-Fi</p><h1>Keep your customers connected.</h1><p>Do you offer guest Wi-Fi?</p></header>
+  return <section className="lt-cd lt-setup-wifi" aria-label="Customer Wi-Fi setup">
+    <header className="lt-cd-head"><h1>Do you offer guest Wi-Fi?</h1><p>Share guest network details with your customers.</p></header>
     {error&&<p role="alert" className="lt-cd-status-line bad">{error}</p>}{notice&&<p role="status" className="lt-cd-status-line good">{notice}</p>}
     {!saved?<button type="button" className="lt-cd-retry" disabled={busy} onClick={load}>{busy?'Loading…':'Try again'}</button>:<section className="lt-cd-card">
+      <div className="lt-setup-choice">{[[true,'Yes'],[false,'No']].map(([value,label])=><button type="button" key={label} aria-pressed={choice===value} disabled={busy} onClick={()=>{setChoice(value);setError('')}}>{label}</button>)}</div>
       <label className="lt-cd-field">Which branch?<select value={branch} disabled={busy} onChange={e=>{select(saved,e.target.value);setNotice('');setError('')}}><option value="">All branches (default)</option>{branches.map(b=><option key={b.public_id} value={b.public_id}>{b.name}{saved.wifi_by_branch?.[b.public_id]?' · configured':''}</option>)}</select></label>
-      <div className="lt-cd-row">{[[true,'Yes'],[false,'No']].map(([value,label])=><button type="button" key={label} aria-pressed={choice===value} disabled={busy} className={choice===value?'lt-cd-show':'lt-cd-outline'} onClick={()=>{setChoice(value);setError('')}}>{label}</button>)}</div>
-      {choice===true&&<><label className="lt-cd-field">Wi-Fi name<input maxLength={80} value={name} disabled={busy} onChange={e=>setName(e.target.value)} placeholder="Guest Wi-Fi"/></label><label className="lt-cd-field">Wi-Fi password (optional)<input maxLength={80} type="text" autoComplete="off" value={password} disabled={busy} onChange={e=>setPassword(e.target.value)}/></label><p className="lt-cd-hint">Anyone who scans the business QR can see published guest network details. Never enter a private staff or payment network password.</p></>}
+
+      {choice===true&&<><label className="lt-cd-field">Wi-Fi name<input maxLength={80} value={name} disabled={busy} onChange={e=>setName(e.target.value)} placeholder="Guest Wi-Fi"/></label><label className="lt-cd-field">Wi-Fi password (optional)<input maxLength={80} type="text" autoComplete="off" value={password} disabled={busy} onChange={e=>setPassword(e.target.value)}/></label><p className="lt-cd-hint">Visible to anyone who scans your QR. Guest network only.</p></>}
       {choice===false&&<p className="lt-cd-hint">Wi-Fi will be hidden for the selected branch or default. Other branch overrides are unchanged.</p>}
-      <div className="lt-cd-row"><button type="button" className="lt-cd-save" disabled={busy||choice===null} onClick={()=>save(false)}>{busy?'Saving…':'Save Wi-Fi'}</button>{onNext&&<button type="button" className="lt-cd-outline" disabled={busy||choice===null} onClick={()=>save(true)}>Save and next</button>}</div>
-      {branches.length>1&&<p className="lt-cd-hint">Save each branch before choosing the next one. Branch-specific settings override the business default.</p>}
+      <div className="lt-setup-wifi-actions"><button type="button" className="lt-cd-save" disabled={busy||choice===null} onClick={()=>save(!!onNext)}>{busy?'Saving…':onNext?'Save and next':'Save Wi-Fi'}</button>{onNext&&branches.length>1&&<button type="button" className="lt-cd-outline" disabled={busy||choice===null} onClick={()=>save(false)}>Save & add another branch</button>}</div>
+      {branches.length>1&&<p className="lt-cd-hint">Branch settings override the default.</p>}
     </section>}
-    {onNext&&<button type="button" className="lt-cd-outline" disabled={busy} onClick={onNext}>Continue without changing Wi-Fi</button>}
+    {onNext&&<button type="button" className="lt-cd-outline" disabled={busy} onClick={onNext}>Skip for now</button>}
   </section>
 }

@@ -16,6 +16,7 @@ import Announcements from './Announcements'
 import DigitalBillboard from './DigitalBillboard'
 import { NativeBookingOwner } from './NativeBookings'
 import CustomerDashboard, { GuestWifiSetup } from './CustomerDashboard'
+import './guided-setup.css'
 import PlatformPromoBanner from './PlatformPromoBanner'
 import LoyaltyCardCustomizer from './LoyaltyCardCustomizer'
 import StaffSetup from './StaffSetup'
@@ -1047,6 +1048,8 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   const [staffSearch, setStaffSearch] = useState('')
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingStep, setOnboardingStep] = useState(0)
+  const setupScrollRef=useRef(null)
+  useEffect(()=>{if(showOnboarding)setupScrollRef.current?.scrollTo({top:0,behavior:'instant'})},[onboardingStep,showOnboarding])
   const [setupShareNotice,setSetupShareNotice]=useState('')
   const [announcementsChecked, setAnnouncementsChecked] = useState(false)
   const [analyticsChecked, setAnalyticsChecked] = useState(false)
@@ -5673,148 +5676,16 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
         }
 
         return (
-          <div
-            style={{...styles.modalOverlay, ...(isMobile ? styles.onboardingOverlayMobile : {})}}
-            onClick={canExitSetupGuide ? closeOnboarding : undefined}
-          >
-            <div
-              style={{
-                ...styles.modal,
-                width: safeStep === 0 ? 'min(1100px, 96vw)' : 'min(620px, 94vw)',
-                maxWidth: safeStep === 0 ? 1100 : 620,
-                maxHeight: '92vh',
-                padding: 0,
-                overflow: 'hidden',
-                borderRadius: 22,
-                boxShadow: '0 28px 90px rgba(15,23,42,.28)',
-                ...(isMobile ? styles.onboardingModalMobile : {}),
-              }}
-              onClick={e => e.stopPropagation()}
-            >
-              <div style={{
-                padding: '20px 24px',
-                borderBottom: '1px solid #e2e8f0',
-                background: 'white',
-                ...(isMobile ? styles.onboardingHeaderMobile : {}),
-              }}>
-                <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16}}>
-                  <div>
-                    <div style={{
-                      fontSize: 12,
-                      fontWeight: 850,
-                      color: cardExperience.accent,
-                      textTransform: 'uppercase',
-                      letterSpacing: .7,
-                    }}>
-                      LoyaltyTree setup · Step {safeStep + 1} of {totalSteps}
-                    </div>
-                    <h2 style={{margin: '5px 0 0', fontSize: 24, color: '#0f172a'}}>
-                      {safeStep === 0
-                        ? `Welcome ${business?.name || user?.business_name || ''}! Let’s build your loyalty card`
-                        : safeStep === 1
-                        ? 'Set up your team'
-                        : safeStep === 2
-                        ? 'Set up customer Wi-Fi'
-                        : safeStep === 3
-                        ? 'Set up your Digital Billboard'
-                        : safeStep === 4
-                        ? 'Set up reservations (optional)'
-                        : safeStep === 5
-                        ? 'Set up your digital menu or services'
-                        : safeStep === 6
-                        ? 'Your business QR'
-                        : safeStep === 7
-                        ? 'Coordinate your free NFC tags'
-                        : 'Your business is ready'}
-                    </h2>
-                  </div>
-
-                  <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',justifyContent:'flex-end'}}>
-                    <div style={{display: 'flex', gap: 6}}>
-                      {Array.from({length: totalSteps}).map((_, i) => (
-                        <span
-                          key={i}
-                          style={{
-                            width: i === safeStep ? 28 : 9,
-                            height: 9,
-                            borderRadius: 999,
-                            background: i < safeStep ? '#22c55e' : i === safeStep ? cardExperience.accent : '#e2e8f0',
-                            transition: 'all .2s ease',
-                          }}
-                        />
-                      ))}
-                    </div>
-                    {canExitSetupGuide && (
-                      <button
-                        type="button"
-                        onClick={closeOnboarding}
-                        style={{
-                          border:'1px solid #cbd5e1',
-                          background:'#fff',
-                          color:'#475569',
-                          borderRadius:10,
-                          padding:'8px 11px',
-                          fontSize:12,
-                          fontWeight:800,
-                          cursor:'pointer',
-                          whiteSpace:'nowrap',
-                        }}
-                      >
-                        ← Back to Dashboard
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{
-                padding: safeStep === 0 ? 18 : 24,
-                overflowY: 'auto',
-                maxHeight: 'calc(92vh - 84px)',
-                background: '#f8fafc',
-                ...(isMobile ? styles.onboardingBodyMobile : {}),
-              }}>
-                {safeStep === 0 && (
-                  <div>
-                    <p style={{margin: '0 0 16px', color: '#64748b', fontSize: 14, lineHeight: 1.55}}>
-                      Welcome to LoyaltyTree! We’ll guide you one question at a time. First choose the kind of loyalty card your business needs, then we’ll help you name, describe, configure and design it.
-                    </p>
-                    <div style={{
-                      background: 'white',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: 18,
-                      padding: isMobile ? 0 : 18,
-                      width: '100%',
-                      maxWidth: '100%',
-                      minWidth: 0,
-                      boxSizing: 'border-box',
-                      overflowX: 'hidden',
-                    }}>
-                      <div style={{
-                        width: '100%',
-                        maxWidth: '100%',
-                        minWidth: 0,
-                        boxSizing: 'border-box',
-                        overflowX: 'hidden',
-                      }}>
-                        <LoyaltyCardCustomizer
-                          API_BASE={API_BASE}
-                          user={user}
-                          programPublicId={selectedProgramPublicId}
-                          onSaved={goNextAfterCard}
-                          guided
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {safeStep === 1 && (
-                  <div style={{background:'white',border:'1px solid #e2e8f0',borderRadius:18,padding:isMobile?14:22}}>
-                    <StaffSetup staff={staff} branches={branches} invite={inviteFromSetup} onAdded={()=>loadData({background:true})} onNext={()=>setOnboardingStep(2)}/>
-                  </div>
-                )}
-
+          <div className="lt-setup-overlay" onClick={canExitSetupGuide ? closeOnboarding : undefined}>
+            <div className="lt-setup-shell" role="dialog" aria-modal="true" aria-label="LoyaltyTree setup" onClick={e=>e.stopPropagation()}>
+              <header className="lt-setup-header">
+                <div className="lt-setup-top"><span>LoyaltyTree setup · {safeStep+1}/{totalSteps}</span>{canExitSetupGuide&&<button type="button" onClick={closeOnboarding}>Exit setup</button>}</div>
+                <div className="lt-setup-progress" aria-label={'Step '+(safeStep+1)+' of '+totalSteps}>{Array.from({length:totalSteps},(_,i)=><span key={i} className={i<=safeStep?'done':''}/>)}</div>
+                <h2>{['Loyalty card','Set up your team','Customer Wi-Fi','Digital Billboard','Reservations','Digital menu / services','Business QR','Free NFC tags','Setup complete'][safeStep]}</h2>
+              </header>
+              <div className="lt-setup-body" ref={setupScrollRef}>
+                {safeStep === 0 && <LoyaltyCardCustomizer API_BASE={API_BASE} user={user} programPublicId={selectedProgramPublicId} onSaved={goNextAfterCard} guided/>}
+                {safeStep === 1 && <StaffSetup staff={staff} branches={branches} invite={inviteFromSetup} onAdded={()=>loadData({background:true})} onNext={()=>setOnboardingStep(2)}/>}
                 {safeStep === 2 && <GuestWifiSetup API_BASE={API_BASE} user={user} onNext={()=>setOnboardingStep(3)}/>}
                 {safeStep === 3 && <DigitalBillboard API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(4)}/>}
                 {safeStep === 4 && <NativeBookingOwner API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(5)}/>}

@@ -198,6 +198,8 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
   // the picker any time via the "Change card type" button in the form.
   const [step, setStep] = useState('picker')
   const [guidedStep, setGuidedStep] = useState(0)
+  const guidedRootRef=React.useRef(null)
+  useEffect(()=>{const root=guidedRootRef.current;if(root){const parent=root.closest('.lt-setup-body');if(parent)parent.scrollTop=0;else root.scrollIntoView({block:'start'})}},[guidedStep])
   const [advancedEditing, setAdvancedEditing] = useState(false)
   const [configReady, setConfigReady] = useState(false)
   const [welcomeAnswered, setWelcomeAnswered] = useState(false)
@@ -1619,12 +1621,12 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
     const businessName = user?.business_name || 'your business'
     const guidedTitles = CARD_EDITOR_STEPS
     return (
-      <div style={{...styles.page, maxWidth:920, margin:'0 auto', padding: guidedMobile ? '4px 0 10px' : styles.page.padding}}>
+      <div className="lt-setup-card-editor" ref={guidedRootRef} style={{...styles.page, maxWidth:920, margin:'0 auto', padding: guidedMobile ? '0' : '12px 0'}}>
         <div style={{marginBottom:18}}>
           <div style={{fontSize:12,fontWeight:850,color:'#0d9488',textTransform:'uppercase',letterSpacing:.7}}>
             Card editor · {guidedStep + 1} of {CARD_EDITOR_STEPS.length}
           </div>
-          <h2 style={{...styles.title,margin:'5px 0 5px'}}>{guidedTitles[guidedStep]}</h2>
+          <h2 className="lt-setup-question" style={{...styles.title,margin:'5px 0 5px'}}>{guidedTitles[guidedStep]}</h2>
           <div style={{display:'flex',gap:5,marginTop:10}}>
             {Array.from({length:CARD_EDITOR_STEPS.length}).map((_,i)=><span key={i} style={{
               height:7,flex:1,borderRadius:99,background:i<=guidedStep?'#0d9488':'#e2e8f0'
@@ -1635,18 +1637,18 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
         {!guided && <button type="button" disabled={publishing||imagesUploading} style={{...styles.typeChangeBtn,marginBottom:12}} onClick={()=>{setAdvancedEditing(true);setStep('form')}}>Advanced settings</button>}
         {guidedError && <div role="alert" style={{...styles.error,marginBottom:14}}>{guidedError}</div>}
         {saved && <div role="status" style={styles.success}>Card published successfully.</div>}
-        <div style={{maxWidth:420,margin:'0 auto 16px',background:form.primary_color||'#0d9488',color:'#fff',borderRadius:16,padding:16,overflow:'hidden'}} aria-label="Card preview">
+        {([1,2,3,7].includes(guidedStep))&&<div className="lt-setup-card-preview" style={{maxWidth:420,margin:'0 auto 16px',background:form.primary_color||'#0d9488',color:'#fff',borderRadius:16,padding:16,overflow:'hidden'}} aria-label="Card preview">
           <div style={{display:'flex',gap:10,alignItems:'center'}}>{form.program_logo_url && <img src={form.program_logo_url} alt="Logo" style={{width:44,height:44,objectFit:'contain'}}/>}<div><small>{businessName}</small><div style={{fontWeight:850,fontSize:19}}>{form.card_name||'Your card name'}</div></div></div>
           {form.hero_image_url && <img src={form.hero_image_url} alt="Cover photo" style={{marginTop:12,width:'100%',height:100,objectFit:'cover',borderRadius:8}}/>}
           <div style={{marginTop:12,fontSize:13}}>{guidedCardLabel}</div>
-        </div>
+        </div>}
         {error && <div style={{...styles.error,marginBottom:14}}>{error}</div>}
 
         <div style={{background:'#fff',border:'1px solid #e2e8f0',borderRadius:guidedMobile?14:18,padding:guidedMobile?14:22,minWidth:0,overflow:'hidden'}}>
           {guidedStep === 0 && (
             <>
               <p style={{margin:'0 0 18px',color:'#64748b',lineHeight:1.6}}>
-                Welcome <b>{businessName}</b> to LoyaltyTree! First, choose how you want customers to earn or use benefits.
+                Choose how your customers earn or use rewards.
               </p>
               <div style={{...styles.pickerGrid,gridTemplateColumns:guidedMobile?'1fr':'repeat(auto-fit, minmax(260px, 1fr))',gap:guidedMobile?10:20,marginBottom:0}}>
                 {[
@@ -2063,7 +2065,7 @@ function LoyaltyCardCustomizer({ API_BASE, user, onSaved, guided = false, progra
           )}
         </div>
 
-        <div style={{display:'flex',flexDirection:guidedMobile?'column-reverse':'row',justifyContent:'space-between',gap:10,marginTop:16,flexWrap:'wrap'}}>
+        <div className="lt-setup-card-actions" style={{display:'flex',flexDirection:'row',justifyContent:'space-between',gap:10,marginTop:16,flexWrap:'wrap'}}>
           <button type="button" onClick={guidedBack} disabled={guidedStep===0 || publishing}
             style={{...styles.typeChangeBtn,padding:'11px 18px',width:guidedMobile?'100%':'auto',opacity:guidedStep===0?.45:1}}>
             ← Back

@@ -1,0 +1,40 @@
+/* Scoped mobile-first owner onboarding. Do not affect live dashboard or customer pages. */
+.lt-setup-overlay{position:fixed;inset:0;z-index:9999;background:#102d2870;display:grid;place-items:center;padding:16px;box-sizing:border-box}
+.lt-setup-shell{width:min(100%,680px);max-height:calc(100dvh - 32px);display:flex;flex-direction:column;background:#f5f9f7;color:#073f36;border-radius:20px;overflow:hidden;box-shadow:0 24px 70px #102d2830;box-sizing:border-box;min-width:0}
+.lt-setup-header{padding:14px 20px 12px;background:#fff;border-bottom:1px solid #dce9e3;flex:none}
+.lt-setup-top{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;font-weight:750;color:#0f766e}
+.lt-setup-top button{background:transparent;border:0;color:#47675e;font:inherit;padding:6px 0;cursor:pointer;white-space:nowrap}
+.lt-setup-progress{display:flex;gap:4px;margin:9px 0 10px}
+.lt-setup-progress span{height:4px;flex:1;background:#e0e9e5;border-radius:99px}
+.lt-setup-progress .done{background:#0f766e}
+.lt-setup-header h2{margin:0;font-size:20px;line-height:1.25;color:#073f36;letter-spacing:-.025em}
+.lt-setup-body{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:16px 20px 24px;scrollbar-gutter:stable;box-sizing:border-box}
+.lt-setup-body *, .lt-setup-body *:before,.lt-setup-body *:after{box-sizing:border-box}
+.lt-setup-body>section,.lt-setup-body>div{min-width:0;max-width:100%;margin-top:0}
+.lt-setup-body .lt-nb,.lt-setup-body .lt-qr-owner,.lt-setup-body .lt-staff-setup,.lt-setup-body .lt-cd{margin:0;max-width:100%;min-width:0;gap:12px}
+.lt-setup-body .lt-staff-setup{padding:16px;background:#fff;border:1px solid #dce9e3;border-radius:14px}
+.lt-setup-body .lt-cd-card{padding:14px;border-color:#dce9e3;border-radius:14px}
+.lt-setup-body .lt-cd-head h1,.lt-setup-body .lt-nb h2,.lt-setup-body .lt-qr-owner h2,.lt-setup-body .lt-setup-question{font-size:20px!important;line-height:1.3!important;letter-spacing:-.02em;color:#073f36!important}
+.lt-setup-body .lt-cd-head p{font-size:13px;margin:6px 0 0}
+.lt-setup-body label,.lt-setup-body legend{font-size:13px;line-height:1.4}
+.lt-setup-body input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]),.lt-setup-body select,.lt-setup-body textarea{min-height:44px;max-width:100%;min-width:0;border:1px solid #c9dcd3!important;border-radius:10px!important;padding:10px 12px!important;background:#fff!important;color:#173f35!important;font-size:16px!important;font-weight:400}
+.lt-setup-body input[type=radio],.lt-setup-body input[type=checkbox]{accent-color:#0f766e}
+.lt-setup-body button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.lt-setup-body button:focus-visible,.lt-setup-body select:focus-visible,.lt-setup-body input:focus-visible{outline:2px solid #0f766e;outline-offset:2px}
+.lt-setup-card-editor{min-width:0}
+.lt-setup-card-preview{width:min(100%,360px);overflow-wrap:anywhere}
+.lt-setup-card-preview>img{height:78px!important}
+.lt-setup-card-actions{display:grid!important;grid-template-columns:auto minmax(0,1fr);gap:8px!important;align-items:center}
+.lt-setup-card-actions>button{width:auto!important;min-width:0!important;min-height:44px;margin:0!important}
+.lt-setup-wifi{display:grid;gap:12px}
+.lt-setup-wifi .lt-cd-field{margin-top:12px}
+.lt-setup-choice{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lt-setup-choice button{min-height:44px;border:1px solid #c9dcd3;background:#fff;border-radius:10px;color:#073f36;font:inherit;font-weight:700;cursor:pointer}
+.lt-setup-choice button[aria-pressed=true]{border-color:#0f766e;background:#e7f4ed;color:#0f766e}
+.lt-setup-wifi-actions{display:grid;gap:8px;margin-top:14px}
+.lt-setup-wifi button.lt-cd-save,.lt-setup-wifi button.lt-cd-outline{border-radius:10px;min-height:44px;width:100%;font-size:14px}
+.lt-setup-wifi .lt-cd-save{background:#0f766e}
+.lt-setup-wifi .lt-cd-hint{font-size:12px;line-height:1.45}
+.lt-setup-body .lt-staff-roles label{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px}
+.lt-setup-body .lt-staff-roles small{width:100%}
+@media(max-width:640px){.lt-setup-overlay{padding:0;align-items:stretch}.lt-setup-shell{width:100%;height:100dvh;max-height:100dvh;border-radius:0}.lt-setup-header{padding:10px 16px}.lt-setup-body{padding:14px 14px max(20px,env(safe-area-inset-bottom));scrollbar-gutter:auto}.lt-setup-header h2{font-size:18px}.lt-setup-top{font-size:11px}.lt-setup-body .lt-nb-pair,.lt-setup-body .lt-qb-split{grid-template-columns:1fr}.lt-setup-body .lt-qr-owner-header{display:block}.lt-setup-body .lt-qr-publish-controls{flex-wrap:wrap}.lt-setup-body .lt-staff-setup{padding:14px}}
