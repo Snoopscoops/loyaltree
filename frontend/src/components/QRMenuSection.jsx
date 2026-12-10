@@ -17,7 +17,7 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [guideMode,setGuideMode]=useState(null)
-  const [guideStep,setGuideStep]=useState(0)
+  const [guideChoice,setGuideChoice]=useState(null)
   const [catalog,setCatalog]=useState(null)
   const [categoryName,setCategoryName]=useState('')
   const blankItem=()=>({name:'',description:'',category_public_id:'',base_price:'',image_url:'',unavailable_branch_public_ids:[]})
@@ -42,7 +42,7 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
   useEffect(() => {
     const controller = new AbortController()
     scope.current = controller
-    setSetup(null); setPreview(null); setSaving(false); setLocked(false); setGuideMode(null); setGuideStep(0); setCatalog(null); setCategoryName(''); setItem(blankItem()); setCatalogBusy(false); setGuideError(''); load()
+    setSetup(null); setPreview(null); setSaving(false); setLocked(false); setGuideMode(null); setGuideChoice(null); setCatalog(null); setCategoryName(''); setItem(blankItem()); setCatalogBusy(false); setGuideError(''); load()
     return () => controller.abort()
   }, [base, user.token])
   const loadPreview = async () => {
@@ -53,7 +53,8 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
       const data = payload || {}
       if (!response.ok || !validMenuPayload(data)) throw new Error(data.detail || 'Could not load preview')
       setPreview(data)
-    } catch (value) { if (!signal.aborted) setError(value.message) }
+      return data
+    } catch (value) { if (!signal.aborted) setError(value.message); return null }
   }
   const chooseTab = value => { setTab(value); if (value === 'preview') loadPreview() }
   const publish = async (desired = !setup.is_published) => {
@@ -123,41 +124,43 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
     }catch(e){if(!signal.aborted)setGuideError(e.message)}
     finally{if(!signal.aborted)setCatalogBusy(false)}
   }
-  const finishGuide=()=>{setGuideMode(false);setGuideStep(0);setTab('builder');onNext?.()}
+  const finishGuide=()=>{setGuideMode(false);setGuideChoice(null);setTab('builder');onNext?.()}
   const itemDirty=!!(item.name.trim()||item.description.trim()||item.base_price!==''||item.image_url||item.unavailable_branch_public_ids.length)
-  const nextGuide=async()=>{
-    setGuideError('')
-    if(guideStep===0){if(await loadCatalog())setGuideStep(1);return}
-    if(guideStep===1){
-      if(categoryName.trim()){setGuideError('Save your new category or clear the name first.');return}
-      if(!catalog?.categories.some(c=>c.is_active!==false)){setGuideError('Add at least one visible category.');return}
-      setGuideStep(2);return
-    }
-    if(guideStep===2){
-      if(itemDirty){setGuideError('Save your item or clear the form before continuing.');return}
-      if(!catalog?.items.some(i=>i.is_active!==false)){setGuideError('Add at least one visible product or service.');return}
-      setGuideStep(3);await loadPreview();return
-    }
-    if(guideStep===3){
-      if(!preview?.items?.length){setGuideError('Your customer preview must contain at least one item.');return}
-      setGuideStep(4);return
-    }
-    if(guideStep===4){if(!preview?.items?.length){setGuideError('Review your menu before publishing.');return}if(setup.is_published||await publish(true))finishGuide()}
+  const chooseGuide=async value=>{
+    setGuideChoice(value);setGuideError('')
+    if(value&&!catalog)await loadCatalog()
   }
-  if(wizard)return <section className="lt-qr-owner" aria-label="Digital menu setup">
-    <header className="lt-qr-owner-header"><div><p className="lt-qr-eyebrow">Digital menu · {guideStep+1} of 5</p><h2>{['Offer a digital menu?','Add categories','Add products or services','Preview your menu','Publish your menu'][guideStep]}</h2></div></header>
-    <div aria-label="Setup progress" style={{display:'flex',gap:5,margin:'12px 0'}}>{Array.from({length:5},(_,i)=><span key={i} style={{height:6,flex:1,borderRadius:99,background:i<=guideStep?'#0f766e':'#dce9e3'}}/>)}</div>
-    {guideError&&<p role="alert" className="lt-qr-error">{guideError}</p>}{error&&<p role="alert" className="lt-qr-error">{error} <button type="button" onClick={guideStep>=3?loadPreview:load}>Try again</button></p>}
-    <div className="lt-qb-form" style={{margin:'0 0 14px'}}>
-      {guideStep===0&&<><p>Show your products or services through your business QR and NFC tags.</p><p>Changes to a published menu are live and also appear in Order Ahead when enabled. Payments stay unchanged.</p><div className="lt-setup-choice"><button className="lt-setup-choice-button" type="button" disabled={catalogBusy} onClick={nextGuide}>Yes</button><button className="lt-setup-choice-button" type="button" onClick={finishGuide}>No</button></div><button className="lt-qb-cancel" type="button" onClick={()=>setGuideMode(false)}>Advanced settings</button></>}
-      {(guideStep===1||guideStep===2)&&!catalog&&<button type="button" className="lt-qr-primary" disabled={catalogBusy} onClick={loadCatalog}>{catalogBusy?'Loading…':'Reload catalog'}</button>}
-      {guideStep===1&&catalog&&<><p>Group products or services so customers can find them easily.</p><label>Category name<input maxLength={100} value={categoryName} disabled={catalogBusy} onChange={e=>setCategoryName(e.target.value)} placeholder="Coffee, Food, Haircuts…"/></label><button type="button" className="lt-qr-primary" disabled={catalogBusy||!categoryName.trim()} onClick={addCategory}>+ Add category</button><div>{catalog.categories.map(c=><div className="lt-qr-sync" key={c.public_id}>{c.name}{c.is_active===false?' · Hidden':''}</div>)}</div></>}
-      {guideStep===2&&catalog&&<><label>Name<input maxLength={100} value={item.name} disabled={catalogBusy} onChange={e=>setItem(s=>({...s,name:e.target.value}))} placeholder="Iced latte or Haircut"/></label><div className="lt-qb-split"><label>Category<select value={item.category_public_id} disabled={catalogBusy} onChange={e=>setItem(s=>({...s,category_public_id:e.target.value}))}><option value="">Select a category</option>{catalog.categories.filter(c=>c.is_active!==false).map(c=><option key={c.public_id} value={c.public_id}>{c.name}</option>)}</select></label><label>Price ({currencySymbol(business?.display_currency||'PHP')})<input type="number" min="0" step="0.01" value={item.base_price} disabled={catalogBusy} onChange={e=>setItem(s=>({...s,base_price:e.target.value}))}/></label></div><label>Description (optional)<textarea maxLength={500} value={item.description} disabled={catalogBusy} onChange={e=>setItem(s=>({...s,description:e.target.value}))}/></label><label>Photo (optional)<input type="file" accept="image/*" disabled={catalogBusy} onChange={e=>{uploadGuidePhoto(e.target.files?.[0]);e.target.value=''}}/></label>{item.image_url&&<><img src={item.image_url} alt="Item photo" style={{width:100,height:100,objectFit:'cover',borderRadius:12}}/><button className="lt-qb-cancel" type="button" disabled={catalogBusy} onClick={()=>setItem(s=>({...s,image_url:''}))}>Remove photo</button></>}{setup.branches.length>1&&<details><summary>Branch availability</summary>{setup.branches.map(b=><label className="lt-qb-mini" key={b.public_id}><input type="checkbox" disabled={catalogBusy} checked={!item.unavailable_branch_public_ids.includes(b.public_id)} onChange={e=>setItem(s=>({...s,unavailable_branch_public_ids:e.target.checked?s.unavailable_branch_public_ids.filter(id=>id!==b.public_id):[...s.unavailable_branch_public_ids,b.public_id]}))}/>{b.name}</label>)}</details>}<button type="button" className="lt-qr-primary" disabled={catalogBusy} onClick={addItem}>+ Add item</button>{itemDirty&&<button type="button" className="lt-qb-cancel" disabled={catalogBusy} onClick={()=>setItem(blankItem())}>Clear form</button>}<p>{catalog.items.length} saved items. Use the full editor later for sizes, variants, add-ons and stock.</p>{catalog.items.map(i=><div className="lt-qr-sync" key={i.public_id}>{i.name} · {currencySymbol(business?.display_currency||'PHP')}{Number(i.base_price).toFixed(2)}{i.is_active===false?' · Hidden':''}</div>)}</>}
-      {guideStep===3&&<><p>See what your customers will see before publishing.</p>{preview?<QRMenuBrowser data={preview} preview/>:<p role="status">Customer preview not loaded.</p>}<button type="button" className="lt-qb-cancel" onClick={loadPreview}>Refresh preview</button></>}
-      {guideStep===4&&<><p><b>{preview?.categories?.length||0} categories · {preview?.items?.length||0} visible items</b></p><p>{setup.is_published?'Your menu is already live.':'Publish to make your menu available from the customer QR page.'} You can edit it anytime. Payment setup stays separate.</p></>}
-    </div>
-    {guideStep>0&&<div className="lt-qr-publish-controls lt-setup-nav"><button type="button" className="lt-qb-cancel" disabled={saving||catalogBusy||itemDirty&&guideStep===2} onClick={()=>{setGuideError('');setGuideStep(s=>s-1)}}>Back</button><button type="button" className="lt-qr-primary" disabled={saving||catalogBusy||((guideStep===1||guideStep===2)&&!catalog)||(guideStep>=3&&!preview?.items?.length)} onClick={nextGuide}>{saving?'Saving…':guideStep===4?(setup.is_published?'Finish setup':'Publish and continue'):'Next'}</button></div>}
-    {guideStep>0&&<button type="button" className="lt-qb-cancel" disabled={saving||catalogBusy} onClick={()=>{if((itemDirty||categoryName.trim())&&!window.confirm('Discard your unsaved entry? Saved items will remain.'))return;finishGuide()}}>Skip for now</button>}
+  const validateGuide=()=>{
+    if(categoryName.trim())return 'Save your category or clear the name first.'
+    if(itemDirty)return 'Save your item or clear the form first.'
+    if(!catalog?.categories.some(c=>c.is_active!==false))return 'Add at least one visible category.'
+    if(!catalog?.items.some(i=>i.is_active!==false))return 'Add at least one visible product or service.'
+    return ''
+  }
+  const nextGuide=async()=>{
+    if(saving||catalogBusy)return
+    setGuideError('')
+    if(guideChoice===false){finishGuide();return}
+    if(guideChoice!==true){setGuideError('Choose Yes or No.');return}
+    const problem=validateGuide()
+    if(problem){setGuideError(problem);return}
+    if(!preview?.items?.length){setGuideError('Preview your menu before publishing.');return}
+    if(setup.is_published||await publish(true))finishGuide()
+  }
+  if(wizard)return <section className="lt-qr-owner lt-inline-menu" aria-label="Digital menu setup">
+    <header className="lt-qr-owner-header"><div><h2>Offer a digital menu?</h2><p>Show your products or services through your business QR and NFC tags.</p></div></header>
+    <div className="lt-setup-choice"><button type="button" aria-pressed={guideChoice===true} disabled={saving||catalogBusy} onClick={()=>chooseGuide(true)}>Yes</button><button type="button" aria-pressed={guideChoice===false} disabled={saving||catalogBusy} onClick={()=>{if((itemDirty||categoryName.trim())&&!window.confirm('Discard your unsaved entry? Saved items will remain.'))return;setItem(blankItem());setCategoryName('');chooseGuide(false)}}>No</button></div>
+    {guideError&&<p role="alert" className="lt-qr-error">{guideError}</p>}{error&&<p role="alert" className="lt-qr-error">{error}</p>}
+    {guideChoice===false&&<p>Skip this setup. Saved catalog and publication settings stay unchanged.</p>}
+    {guideChoice===true&&<div className="lt-qb-form lt-inline-menu-details">
+      <p>Changes to a published menu are live and also appear in Order Ahead when enabled. Payments stay unchanged.</p>
+      {!catalog&&<button type="button" className="lt-setup-secondary" disabled={catalogBusy} onClick={loadCatalog}>{catalogBusy?'Loading…':'Try again'}</button>}
+      {catalog&&<><h3>Categories</h3><p>Group products or services so customers can find them easily.</p><label>Category name<input maxLength={100} value={categoryName} disabled={catalogBusy} onChange={e=>setCategoryName(e.target.value)} placeholder="Coffee, Food, Haircuts…"/></label><button type="button" className="lt-setup-secondary" disabled={catalogBusy||!categoryName.trim()} onClick={addCategory}>+ Add category</button><div>{catalog.categories.map(c=><div className="lt-qr-sync" key={c.public_id}>{c.name}{c.is_active===false?' · Hidden':''}</div>)}</div></>}
+      {catalog&&catalog.categories.some(c=>c.is_active!==false)&&<><h3>Products or services</h3><label>Name<input maxLength={100} value={item.name} disabled={catalogBusy} onChange={e=>setItem(s=>({...s,name:e.target.value}))} placeholder="Iced latte or Haircut"/></label><div className="lt-qb-split"><label>Category<select value={item.category_public_id} disabled={catalogBusy} onChange={e=>setItem(s=>({...s,category_public_id:e.target.value}))}><option value="">Select a category</option>{catalog.categories.filter(c=>c.is_active!==false).map(c=><option key={c.public_id} value={c.public_id}>{c.name}</option>)}</select></label><label>Price ({currencySymbol(business?.display_currency||'PHP')})<input type="number" min="0" step="0.01" value={item.base_price} disabled={catalogBusy} onChange={e=>setItem(s=>({...s,base_price:e.target.value}))}/></label></div><label>Description (optional)<textarea maxLength={500} value={item.description} disabled={catalogBusy} onChange={e=>setItem(s=>({...s,description:e.target.value}))}/></label><label>Photo (optional)<input type="file" accept="image/*" disabled={catalogBusy} onChange={e=>{uploadGuidePhoto(e.target.files?.[0]);e.target.value=''}}/></label>{item.image_url&&<><img src={item.image_url} alt="Item photo" style={{width:100,height:100,objectFit:'cover',borderRadius:12}}/><button className="lt-qb-cancel" type="button" disabled={catalogBusy} onClick={()=>setItem(s=>({...s,image_url:''}))}>Remove photo</button></>}{setup.branches.length>1&&<details><summary>Branch availability</summary>{setup.branches.map(b=><label className="lt-qb-mini" key={b.public_id}><input type="checkbox" disabled={catalogBusy} checked={!item.unavailable_branch_public_ids.includes(b.public_id)} onChange={e=>setItem(s=>({...s,unavailable_branch_public_ids:e.target.checked?s.unavailable_branch_public_ids.filter(id=>id!==b.public_id):[...s.unavailable_branch_public_ids,b.public_id]}))}/>{b.name}</label>)}</details>}<button type="button" className="lt-setup-secondary" disabled={catalogBusy} onClick={addItem}>+ Add item</button>{itemDirty&&<button type="button" className="lt-qb-cancel" disabled={catalogBusy} onClick={()=>setItem(blankItem())}>Clear form</button>}<p>{catalog.items.length} saved items. Use the full editor later for sizes, variants, add-ons and stock.</p>{catalog.items.map(i=><div className="lt-qr-sync" key={i.public_id}>{i.name} · {currencySymbol(business?.display_currency||'PHP')}{Number(i.base_price).toFixed(2)}{i.is_active===false?' · Hidden':''}</div>)}</>}
+      {catalog&&<><h3>Customer preview</h3><button type="button" className="lt-setup-secondary" disabled={saving||catalogBusy} onClick={async()=>{const problem=validateGuide();if(problem){setGuideError(problem);return}setGuideError('');await loadPreview()}}>Preview menu</button>{preview&&<QRMenuBrowser data={preview} preview/>}{preview&&<p>{preview.items.length} visible items · {setup.is_published?'Published':'Not published'}</p>}</>}
+    </div>}
+    <div className="lt-setup-nav"><button type="button" className="lt-qr-primary lt-setup-primary" disabled={saving||catalogBusy||guideChoice===null||guideChoice===true&&(!catalog||!preview?.items?.length)} onClick={nextGuide}>{saving?'Saving…':guideChoice===true?(setup.is_published?'Save and continue':'Publish and continue'):'Next'}</button></div>
+    <button type="button" className="lt-setup-secondary" disabled={saving||catalogBusy} onClick={()=>{if((itemDirty||categoryName.trim())&&!window.confirm('Discard your unsaved entry? Saved items will remain.'))return;setGuideMode(false)}}>Advanced settings</button>
   </section>
 
   if (locked) return <section className="lt-qr-owner"><p className="lt-qr-eyebrow"><span>Growth & Pro</span></p><h2>Your menu, one scan away.</h2><p>{error}</p><button type="button" className="lt-qr-primary" onClick={onUpgrade}>View plans</button>{guided&&<button type="button" className="lt-qb-cancel" onClick={onNext}>Continue</button>}</section>
@@ -169,7 +172,7 @@ export default function QRMenuSection({ API_BASE, user, business, authFetch, ren
         <p>A welcoming, instant-load digital menu for anyone who scans your QR stand. No account or download needed.</p>
       </div>
       {setup && <div className="lt-qr-publish-controls">
-        <button type="button" className="lt-qr-quiet" onClick={()=>{setGuideStep(0);setGuideMode(true);setCategoryName('');setItem(blankItem());setGuideError('')}}>Guided setup</button>
+        <button type="button" className="lt-qr-quiet" onClick={()=>{setGuideChoice(null);setGuideMode(true);setCategoryName('');setItem(blankItem());setGuideError('')}}>Guided setup</button>
         <span className={`lt-qr-status${setup.is_published ? ' is-live' : ''}`}>{setup.is_published ? 'Published · Live' : 'Not published'}</span>
         {setup.public_url && <a className="lt-qr-quiet" href={setup.public_url} target="_blank" rel="noreferrer">View menu</a>}
         <button type="button" className="lt-qr-primary" disabled={saving} onClick={()=>publish()}>{saving ? 'Saving…' : setup.is_published ? 'Unpublish menu' : 'Publish menu'}</button>
