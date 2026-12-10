@@ -4229,7 +4229,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
         {activeTab === 'ltbenefits' && <BenefitsOwner API_BASE={API_BASE} businessSlug={user.business_slug} ownerToken={user.token} authFetch={authFetch} />}
 
-        {activeTab === 'billboard' && <DigitalBillboard API_BASE={API_BASE} user={user} active={activeTab === 'billboard'} />}
+        {activeTab === 'billboard' && <DigitalBillboard API_BASE={API_BASE} user={user} active={activeTab === 'billboard'} guided onNext={()=>setActiveTab('tree')} />}
 
         {activeTab === 'customerdash' && <CustomerDashboard API_BASE={API_BASE} user={user} onOpen={setActiveTab} />}
 
