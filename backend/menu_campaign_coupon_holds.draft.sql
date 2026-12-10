@@ -101,16 +101,34 @@ for each row execute function public.menu_campaign_guard_issue();
 -- POS takes the same coupon row lock before it creates/reopens a hold.
 create or replace function public.menu_campaign_guard_pos() returns trigger
 language plpgsql security invoker set search_path='' as $$
-declare v_status text;
+declare c public.coupons%rowtype; i public.campaign_coupon_issues%rowtype;
+    v_new_hold boolean;
 begin
     if new.status='reserved' then
-        select status into v_status from public.coupons where id=new.coupon_id for update;
-        if v_status is distinct from 'active' or exists(
+        select * into c from public.coupons where id=new.coupon_id for update;
+        if c.status is distinct from 'active' or exists(
             select 1 from public.menu_campaign_coupon_holds h where h.coupon_id=new.coupon_id and h.status='held'
         ) then raise exception 'Coupon is unavailable or reserved on a Digital Menu order' using errcode='23514'; end if;
+        -- An existing reservation may finish after closing time. A new or
+        -- reopened reservation must obey the issue ledger and schedule.
+        v_new_hold := true;
+        if tg_op='UPDATE' then
+            v_new_hold := old.status is distinct from 'reserved'
+                or old.coupon_id is distinct from new.coupon_id
+                or old.expires_at is null or old.expires_at<=now();
+        end if;
+        if v_new_hold and c.source='campaign' then
+            select * into i from public.campaign_coupon_issues
+             where coupon_public_id=c.public_id and business_id=c.business_id
+               and customer_id=c.customer_id for update;
+            if found and (i.status is distinct from 'issued' or
+                (i.redemption_window is not null and
+                 not public.campaign_coupon_window_open(i.starts_at,i.expires_at,i.redemption_window,now())))
+            then raise exception 'Campaign coupon is outside its availability' using errcode='23514'; end if;
+        end if;
     end if;
     return new;
-end $$;
+end $;
 drop trigger if exists menu_campaign_guard_pos on public.pos_coupon_reservations;
 create trigger menu_campaign_guard_pos before insert or update of status,coupon_id on public.pos_coupon_reservations
 for each row execute function public.menu_campaign_guard_pos();
