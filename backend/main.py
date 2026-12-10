@@ -5944,6 +5944,14 @@ def _campaign_has_hours(row):
                for key in ('qualification_window', 'redemption_window'))
 
 
+def _campaign_daily_publish_enabled():
+    # Independent kill switch; rollout operator enables only after migration,
+    # isolated checkout verification and Wallet delivery preflight.
+    return all(os.getenv(flag)=='true' for flag in (
+        'LT_CAMPAIGN_DAILY_PUBLISH_ENABLED','LT_CAMPAIGN_DAILY_ENABLED',
+        'LT_CAMPAIGN_EXPIRY_ENABLED','LT_CAMPAIGN_CHECKOUT_ENABLED'))
+
+
 def _campaign_check_hours(payload, existing=None):
     merged = {**(existing or {}), **payload}
     for key in ('qualification_window', 'redemption_window'):
@@ -5956,10 +5964,20 @@ def _campaign_check_hours(payload, existing=None):
                 payload.pop(key)
             else:
                 payload[key] = window
-    # Publishing timed campaigns is intentionally blocked until all redemption
-    # routes share transactional enforcement. Date-only legacy campaigns stay live.
-    if _campaign_has_hours(merged) and merged.get('status', 'scheduled') != 'draft':
-        raise HTTPException(409, 'Timed campaigns are draft-only until checkout and Wallet safeguards are activated.')
+    daily = _normalize_campaign_window(merged.get('redemption_window'))['mode']=='daily'
+    status = merged.get('status','scheduled')
+    if daily:
+        if (_normalize_campaign_window(merged.get('qualification_window'))['mode']!='all_day'
+            or merged.get('qualification_type','any_purchase')!='any_purchase'
+            or float(merged.get('minimum_spend') or 0)!=0
+            or int(merged.get('max_per_member') or 1)!=1
+            or merged.get('reward_type') not in ('fixed_discount','percent_discount')
+            or str(merged.get('applicable_product_text') or '').strip()):
+            raise HTTPException(400, 'Daily promotions issue one fixed or percentage coupon per member without purchase qualification.')
+        if status in ('active','scheduled') and not _campaign_daily_publish_enabled():
+            raise HTTPException(409, 'Daily campaigns are draft-only until the backend is activated.')
+    elif _campaign_has_hours(merged) and status not in ('draft','paused','ended'):
+        raise HTTPException(409, 'This timed campaign type is draft-only.')
     return merged
 
 
@@ -34221,7 +34239,7 @@ async def list_campaigns(public_id: str, authorization: str = Header(default='')
         report = _campaign_report(business, campaign)
         public['summary'] = {k: report[k] for k in ('issued','redeemed','expired','active_or_unused','redemption_rate','gross_revenue_from_redemptions','discount_given')}
         result.append(public)
-    return {'campaigns': result, 'branches': branches}
+    return {'campaigns': result, 'branches': branches, 'daily_publish_enabled': _campaign_daily_publish_enabled()}
 
 
 @app.post('/api/v1/business/{public_id}/campaigns')
