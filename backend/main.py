@@ -6059,7 +6059,7 @@ def issue_campaign_vouchers_to_members(business, campaign, only_customer=None):
     """Give this campaign voucher to members. People who already have one are skipped."""
     if not supabase or not business or not campaign or not campaign.get('id'):
         return 0
-    if campaign.get('automation_kind') == 'winback':
+    if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') == 'daily':
         return 0
     status = str(campaign.get('status') or 'scheduled').lower()
     if status in ('draft', 'paused', 'ended'):
@@ -6204,7 +6204,7 @@ def maybe_issue_campaign_coupons(
     amount = float(gross_amount or 0)
     for campaign in campaigns:
         try:
-            if campaign.get('automation_kind') == 'winback':
+            if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') == 'daily':
                 continue
             if _campaign_effective_status(campaign) != 'active':
                 continue
@@ -9044,7 +9044,7 @@ def _google_wallet_preserved_messages(messages) -> list:
 
 def sync_wallet_object(customer: dict, business: dict, program: dict,
                         notify_header: str = None, notify_body: str = None,
-                        notify_message_id: str = None):
+                        notify_message_id: str = None, *, silent: bool = False):
     """Push the latest member state to an already-saved Google Wallet pass.
 
     Returns a small diagnostic dict. Existing callers do not need to use it,
@@ -9113,7 +9113,7 @@ def sync_wallet_object(customer: dict, business: dict, program: dict,
                 'state': desired.get('state', 'active'),
                 # Native field updates can notify without leaving a permanent
                 # transaction Message in Google Wallet Details.
-                'notifyPreference': 'NOTIFY_ON_UPDATE',
+                'notifyPreference': 'DO_NOT_NOTIFY' if silent else 'NOTIFY_ON_UPDATE',
             }
             current_messages = current.get('messages') or []
             preserved_messages = _google_wallet_preserved_messages(current_messages)
@@ -9161,6 +9161,8 @@ def sync_wallet_object(customer: dict, business: dict, program: dict,
 
             if preserved_messages:
                 desired['messages'] = preserved_messages
+            if silent:
+                desired['notifyPreference'] = 'DO_NOT_NOTIFY'
             resp = client.put(
                 f'https://walletobjects.googleapis.com/walletobjects/v1/loyaltyObject/{object_id}',
                 headers=headers,
@@ -42449,7 +42451,8 @@ def process_wallet_sync_queue_once(limit: int = 10):
             program=safe_get_customer_program(customer, business.get('id')) or {}
             # Apple first here too so retry jobs prioritize waking the phone.
             a=sync_apple_wallet_pass(customer)
-            g=sync_wallet_object(customer,business,program)
+            silent_campaign=job.get('reason') in ('campaign_daily_silent','campaign_coupon_expired')
+            g=sync_wallet_object(customer,business,program,silent=silent_campaign)
             log_wallet_sync(customer, business, job.get("reason") or "queue_retry", g, a)
             failed=_wallet_provider_sync_failed(g, 'google') or _wallet_provider_sync_failed(a, 'apple')
             if failed: raise RuntimeError('Wallet provider update requires retry')
