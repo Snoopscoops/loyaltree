@@ -167,9 +167,15 @@ begin
  if public.campaign_coupon_deadline('2026-12-10','2026-12-10','{"mode":"daily","start_time":"22:00","end_time":"05:00"}') is distinct from '2026-12-10 21:00+00'::timestamptz then raise exception 'overnight expiry mismatch';end if;
  if public.campaign_coupon_deadline('2026-12-10','2026-12-10',null) is distinct from '2026-12-10 16:00+00'::timestamptz then raise exception 'date-only expiry mismatch';end if;
  if public.campaign_coupon_deadline('2026-12-10','2026-12-10','{"mode":"weekly","start_time":"10:00","end_time":"11:00","weekdays":[]}') is not null then raise exception 'invalid window expiry';end if;
- update public.campaign_coupon_issues set expires_at=current_date-1 where id=2;
- update public.coupons set expires_at=current_date-1 where id=2;
+ -- An existing reservation may finish after the Daily Campaign closes.
  insert into public.pos_coupon_reservations values('00000000-0000-0000-0000-000000000002',2,'reserved',now()+interval '10 minutes');
+ update public.campaign_coupon_issues set expires_at=current_date-1, redemption_window='{"mode":"daily","start_time":"10:00","end_time":"11:00"}' where id=2;
+ update public.coupons set expires_at=current_date-1 where id=2;
+ -- Legacy date-only coupon is not part of the Daily Campaign release.
+ insert into public.coupons(id,public_id,business_id,customer_id,source,status,reward_text,starts_at,expires_at,min_purchase_amount)
+ values(4,'legacy-expired',1,10,'campaign','active','10% off',current_date-2,current_date-1,0);
+ insert into public.campaign_coupon_issues(id,coupon_public_id,campaign_id,business_id,customer_id,status,starts_at,expires_at,reward_type,reward_value,min_redemption_spend)
+ values(4,'legacy-expired',1,1,10,'issued',current_date-2,current_date-1,'percent_discount',10,0);
  v:=public.campaign_expire_coupon_batch(100);
  if (v->>'expired')::integer<>0 then raise exception 'reserved coupon expired';end if;
  update public.pos_coupon_reservations set status='released' where coupon_id=2;
@@ -178,6 +184,7 @@ begin
  if (v->>'wallet_queued')::integer<>1 or (select count(*) from public.wallet_sync_jobs where business_id=1 and customer_id=10 and reason='campaign_coupon_expired' and status='pending')<>1 then raise exception 'expiry wallet refresh not queued';end if;
  v:=public.campaign_expire_coupon_batch(100);
  if (v->>'expired')::integer<>0 or (v->>'wallet_queued')::integer<>0 or (select count(*) from public.wallet_sync_jobs)<>1 then raise exception 'expiry not idempotent';end if;
+ if (select status from public.campaign_coupon_issues where id=4) is distinct from 'issued' or (select status from public.coupons where id=4) is distinct from 'active' then raise exception 'legacy coupon changed by daily expiry';end if;
  if has_function_privilege('anon','public.campaign_expire_coupon_batch(integer)','execute') then raise exception 'unsafe expiry grant';end if;
 end $$;
 
