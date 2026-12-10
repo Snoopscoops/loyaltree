@@ -18,7 +18,7 @@ async function json(url, options={}) {
 }
 const query = values => new URLSearchParams(values).toString()
 
-export function NativeBookingOwner({API_BASE,user}) {
+export function NativeBookingOwner({API_BASE,user,guided=false,onNext}) {
   const root=API_BASE+'/api/v1/business/'+encodeURIComponent(user.business_slug)+'/native-bookings'
   const auth={Authorization:'Bearer '+user.token}
   const [data,setData]=useState(null), [branch,setBranch]=useState(''), [settings,setSettings]=useState(null)
@@ -26,6 +26,8 @@ export function NativeBookingOwner({API_BASE,user}) {
   const [month,setMonth]=useState(manilaDay().slice(0,7))
   const [busy,setBusy]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('')
   const serial=useRef(0)
+  const [guideStep,setGuideStep]=useState(0),[choice,setChoice]=useState(null)
+  const [advanced,setAdvanced]=useState(false)
   async function load(chosen=branch,chosenMonth=month) {
     const request=++serial.current
     setBusy(true);setError('');setDraft(null)
@@ -42,8 +44,8 @@ export function NativeBookingOwner({API_BASE,user}) {
     setBusy(true);setError('');setNotice('')
     try{
       await json(root+path,{method,headers:auth,body:JSON.stringify(body)})
-      setNotice(message);await load(branch)
-    }catch(e){setError(e.message);setBusy(false)}
+      setNotice(message);await load(branch);return true
+    }catch(e){setError(e.message);setBusy(false);return false}
   }
   function saveSettings() {
     const {venue_enabled,table_enabled,opens_at,closes_at,weekdays,blocked_dates}=settings
@@ -54,7 +56,51 @@ export function NativeBookingOwner({API_BASE,user}) {
   const firstDay=(new Date(Date.UTC(year,monthNumber-1,1)).getUTCDay()+6)%7
   const days=new Date(Date.UTC(year,monthNumber,0)).getUTCDate()
   const dayCounts=(data?.bookings||[]).reduce((a,b)=>{const d=manilaDay(b.starts_at);if(b.status==='confirmed'||b.status==='pending')a[d]=(a[d]||0)+1;return a},{})
+  const wizard=guided&&!advanced
+  const settingsPayload=s=>({venue_enabled:s.venue_enabled,table_enabled:s.table_enabled,opens_at:s.opens_at,closes_at:s.closes_at,weekdays:s.weekdays,blocked_dates:s.blocked_dates})
+  const enabledKinds=['table','venue'].filter(k=>settings?.[k+'_enabled'])
+  const missingKinds=enabledKinds.filter(k=>!data?.resources?.some(r=>r.kind===k&&r.active))
+  const guideNext=async()=>{
+    setError('');setNotice('')
+    if(guideStep===0){if(choice===null){setError('Choose Yes or Not right now.');return}if(!choice){onNext?.();return}}
+    if(guideStep===1&&(!branch||!enabledKinds.length)){setError('Choose a branch and at least one reservation type.');return}
+    if(guideStep===2&&(!settings.weekdays.length||!settings.opens_at||!settings.closes_at||settings.opens_at.slice(0,5)>=settings.closes_at.slice(0,5))){setError('Choose at least one booking day and opening hours before closing hours.');return}
+    if(guideStep===3&&(draft||missingKinds.length)){setError(draft?'Save or cancel your unfinished resource.':'Add an active '+missingKinds.map(k=>k==='table'?'table':'venue package').join(' and ')+' before continuing.');return}
+    if(guideStep===4){if(await saveSettings()){onNext?.();}return}
+    setGuideStep(s=>s+1)
+  }
+  const saveGuideResource=async()=>{
+    if(!draft||!draft.name.trim()||!Number.isInteger(draft.capacity)||draft.capacity<1||draft.capacity>1000||!Number.isInteger(draft.duration_minutes)||draft.duration_minutes<30||draft.duration_minutes>720||!Number.isInteger(draft.price_centavos)||draft.price_centavos<0||draft.price_centavos>100000000){setError('Enter a name, valid capacity, duration and price.');return}
+    setBusy(true);setError('');setNotice('')
+    const desired=settings
+    try{
+      // Existing API needs a branch settings record before the first resource.
+      // Keep the stored activation flags and hours until the final review.
+      if(!data.resources.length) await json(root+'/settings?'+query({branch_id:branch}),{method:'PUT',headers:auth,body:JSON.stringify(settingsPayload(data.settings))})
+      await json(root+'/resources?'+query({branch_id:branch}),{method:'POST',headers:auth,body:JSON.stringify({...draft,name:draft.name.trim()})})
+      setDraft(null)
+      const fresh=await json(root+'?'+query({branch_id:branch,month}),{headers:auth})
+      setData(fresh);setSettings({...fresh.settings,...settingsPayload(desired)});setNotice('Resource saved.')
+    }catch(e){setError(e.message)}
+    finally{setBusy(false)}
+  }
+  if(wizard) return <section className="lt-nb" aria-label="Reservations setup">
+    <header><small>RESERVATIONS · {guideStep+1} OF 5</small><h2>{['Accept reservations?','Choose branch and reservation types','When can customers reserve?','Set up tables and venue packages','Review and activate'][guideStep]}</h2></header>
+    <div style={{display:'flex',gap:5}} aria-label="Setup progress">{Array.from({length:5},(_,i)=><span key={i} style={{height:6,flex:1,borderRadius:99,background:i<=guideStep?'#0f766e':'#dce9e3'}}/>)}</div>
+    {error&&<p role="alert" className="lt-nb-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
+    {guideStep===0?<><p>Let customers reserve a table or book your entire place through your business QR or NFC page.</p><button type="button" aria-pressed={choice===true} onClick={()=>setChoice(true)}>Yes, accept reservations</button><button type="button" aria-pressed={choice===false} onClick={()=>setChoice(false)}>Not right now</button><p>Skipping leaves existing reservations unchanged. You can set this up anytime.</p></>:!data||!settings?<><p>Load the booking settings to continue.</p><button disabled={busy} type="button" onClick={()=>load()}>{busy?'Loading…':'Try again'}</button></>:<fieldset disabled={busy}>
+      {guideStep===1&&<><label>Branch<select value={branch} onChange={e=>load(e.target.value)}>{data.branches.map(b=><option key={b.public_id} value={b.public_id}>{b.name}</option>)}</select></label>{!data.branches.length&&<p>Add an active branch first.</p>}{['table','venue'].map(k=><label key={k} className="lt-nb-check"><input type="checkbox" checked={settings[k+'_enabled']} onChange={e=>patch({[k+'_enabled']:e.target.checked})}/>{labels[k]}</label>)}<p>Choose one or both. Customers see one “Reserve our place” button.</p></>}
+      {guideStep===2&&<><div className="lt-nb-pair"><label>Opening time<input type="time" value={settings.opens_at.slice(0,5)} onChange={e=>patch({opens_at:e.target.value})}/></label><label>Closing time<input type="time" value={settings.closes_at.slice(0,5)} onChange={e=>patch({closes_at:e.target.value})}/></label></div><p>Available days · Philippine time</p><div className="lt-nb-chips">{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d,i)=><label key={d}><input type="checkbox" checked={settings.weekdays.includes(i+1)} onChange={e=>patch({weekdays:e.target.checked?[...settings.weekdays,i+1]:settings.weekdays.filter(x=>x!==i+1)})}/>{d}</label>)}</div></>}
+      {guideStep===3&&<><p>Add at least one active resource for each selected reservation type. Resources are saved individually when you press Save.</p>{enabledKinds.map(k=><div className="lt-nb-section" key={k}><h3>{labels[k]}</h3>{data.resources.filter(r=>r.kind===k).map(r=><div className="lt-nb-row" key={r.id}><span><b>{r.name}</b><small>{r.capacity} guests · {r.active?'Active':'Hidden'}</small></span><button type="button" disabled={!!draft} onClick={()=>setDraft({...r})}>Edit</button></div>)}<button type="button" disabled={!!draft} onClick={()=>setDraft(emptyResource(k))}>+ {k==='table'?'Add table':'Add venue package'}</button></div>)}{draft&&<div className="lt-nb-section"><h3>{draft.id?'Edit':'Add'} {draft.kind==='table'?'table':'venue package'}</h3><label>Name<input maxLength={100} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})} placeholder={draft.kind==='table'?'Table 1':'Private event'}/></label><label>Maximum guests<input type="number" min={1} max={1000} value={draft.capacity} onChange={e=>setDraft({...draft,capacity:Number(e.target.value)})}/></label>{draft.kind==='venue'&&<><label>Duration (minutes)<input type="number" min={30} max={720} step={30} value={draft.duration_minutes} onChange={e=>setDraft({...draft,duration_minutes:Number(e.target.value)})}/></label><label>Price (PHP, optional quote)<input type="number" min={0} max={1000000} step="0.01" value={draft.price_centavos/100} onChange={e=>setDraft({...draft,price_centavos:Math.round(Number(e.target.value)*100)})}/></label></>}<label className="lt-nb-check"><input type="checkbox" checked={draft.active} onChange={e=>setDraft({...draft,active:e.target.checked})}/>Available for reservations</label><div className="lt-nb-pair"><button type="button" onClick={saveGuideResource}>Save</button><button type="button" onClick={()=>setDraft(null)}>Cancel</button></div></div>}</>}
+      {guideStep===4&&<div className="lt-nb-section"><p><b>Branch:</b> {data.branches.find(b=>b.public_id===branch)?.name}</p><p><b>Reservations:</b> {enabledKinds.map(k=>labels[k]).join(' · ')}</p><p><b>Hours:</b> {settings.opens_at.slice(0,5)} – {settings.closes_at.slice(0,5)}</p><p><b>Available days:</b> {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].filter((_,i)=>settings.weekdays.includes(i+1)).join(', ')}</p><p>Customers submit a request. Your team approves it before it is confirmed. No online deposits are collected.</p></div>}
+    </fieldset>}
+    <div className="lt-nb-pair">{guideStep>0&&<button type="button" disabled={busy||!!draft} onClick={()=>{setError('');setGuideStep(s=>s-1)}}>Back</button>}<button type="button" disabled={guideStep>0&&(busy||!data||!!draft)} onClick={guideNext}>{guideStep===4?'Save and continue':'Next'}</button></div>
+    {guideStep===0&&<button type="button" onClick={()=>setAdvanced(true)}>Advanced settings and booking calendar</button>}
+    {guideStep===4&&<p>You can configure another branch from Reservations after setup.</p>}
+  </section>
+
   return <section className="lt-nb" aria-label="Native booking management">
+    {guided&&<button type="button" disabled={busy||!!draft} onClick={()=>{setAdvanced(false);setGuideStep(0)}}>Back to guided setup</button>}
     <header><small>LOYALTYTREE BOOKINGS · BETA</small><h2>Booking settings</h2><p>Manage bookings by branch. Requests are not confirmed until you approve them.</p></header>
     {error&&<p role="alert" className="lt-nb-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {!data?<button disabled={busy} onClick={()=>load()}>{busy?'Loading…':'Retry booking settings'}</button>:!data.branches.length?<p>Add an active branch first.</p>:<>
