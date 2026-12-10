@@ -19,7 +19,7 @@ begin
       join public.branches b on b.id=cb.branch_id and b.business_id=ca.business_id and b.is_active
       where cb.campaign_id=ca.id))
     or ca.automation_kind='winback'
-    or ca.redemption_window->>'mode' is distinct from 'daily'
+    or coalesce(ca.redemption_window->>'mode','') not in ('daily','weekly')
     or ca.reward_type not in ('fixed_discount','percent_discount')
     or ca.reward_value is null or ca.reward_value<=0
     or (ca.reward_type='percent_discount' and ca.reward_value>100)
@@ -29,10 +29,15 @@ begin
   if not public.campaign_coupon_window_open(ca.coupon_start_date,ca.coupon_end_date,ca.redemption_window,v_now)
   then return jsonb_build_object('issued',0,'wallet_queued',0);end if;
   v_local:=v_now at time zone 'Asia/Manila';
-  v_start:=(ca.redemption_window->>'start_time')::time;
-  v_end:=(ca.redemption_window->>'end_time')::time;
-  v_day:=v_local::date-case when v_end<v_start and v_local::time<v_end then 1 else 0 end;
-  v_window:=jsonb_build_object('mode','daily','start_time',ca.redemption_window->>'start_time','end_time',ca.redemption_window->>'end_time');
+  if ca.redemption_window->'full_day'='true'::jsonb then
+    v_day:=v_local::date;
+    v_window:=jsonb_build_object('mode','daily','full_day',true);
+  else
+    v_start:=(ca.redemption_window->>'start_time')::time;
+    v_end:=(ca.redemption_window->>'end_time')::time;
+    v_day:=v_local::date-case when v_end<v_start and v_local::time<v_end then 1 else 0 end;
+    v_window:=jsonb_build_object('mode','daily','start_time',ca.redemption_window->>'start_time','end_time',ca.redemption_window->>'end_time');
+  end if;
   v_source:='daily-grant:'||v_day::text;
   v_reward:=left(coalesce(nullif(btrim(ca.reward_label),''),ca.name||' — '||
     case when ca.reward_type='percent_discount' then ca.reward_value::text||'% OFF'
