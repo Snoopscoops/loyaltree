@@ -47,3 +47,44 @@ def test_daily_worker_disabled_and_bounded(monkeypatch):
             return SimpleNamespace(execute=lambda:SimpleNamespace(data={"issued":2,"wallet_queued":2}))
     assert daily_tick(DB(),lambda *a,**k:events.append((a,k)),batch_size=500,max_campaigns=50,after_id=5)=={"outcome":"ok","issued":2,"queued":2,"failed":0,"cursor":6}
     assert events[-1][0]==("campaign_daily_tick","info")
+
+
+def test_one_time_wallet_jobs_defer_when_notice_flag_off(monkeypatch):
+    import ast
+    import os
+    from pathlib import Path
+    monkeypatch.delenv("LT_CAMPAIGN_ONCE_NOTICES_ENABLED", raising=False)
+    tree=ast.parse((Path(__file__).resolve().parents[1]/"main.py").read_text())
+    worker=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="process_wallet_sync_queue_once")
+    events=[]
+    def command(action, **data):
+        events.append((action,data))
+        if action=="claim":
+            return {"jobs":[{"id":1,"lease_token":"fixture","reason":"campaign_once_notice:fixture"}]}
+        return {"accepted":True}
+    scope={"os":os,"_wallet_queue_command":command}
+    exec(compile(ast.Module(body=[worker],type_ignores=[]),"<isolated-wallet-worker>","exec"),scope)
+    scope["process_wallet_sync_queue_once"]()
+    assert events==[("claim",{"limit":10}),("finish",{"id":"1","lease_token":"fixture","outcome":"deferred"})]
+
+
+def test_scheduler_notice_mode_is_independently_gated(monkeypatch):
+    from backend.campaign_expiry_worker import daily_tick
+    monkeypatch.setenv("LT_CAMPAIGN_DAILY_ENABLED","true")
+    monkeypatch.delenv("LT_CAMPAIGN_ONCE_NOTICES_ENABLED",raising=False)
+    modes=[]
+    class Query:
+        def select(self,*a):return self
+        def in_(self,key,values):
+            if key=="redemption_window->>mode":modes.append(list(values))
+            return self
+        def gt(self,*a):return self
+        def order(self,*a):return self
+        def limit(self,*a):return self
+        def execute(self):return SimpleNamespace(data=[])
+    class DB:
+        def table(self,name):return Query()
+    assert daily_tick(DB(),lambda *a,**k:None)["outcome"]=="ok"
+    monkeypatch.setenv("LT_CAMPAIGN_ONCE_NOTICES_ENABLED","true")
+    assert daily_tick(DB(),lambda *a,**k:None)["outcome"]=="ok"
+    assert modes==[["daily","weekly"],["daily","weekly","once"]]
