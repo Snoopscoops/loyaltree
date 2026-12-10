@@ -259,3 +259,26 @@ begin
   exception when check_violation then null;end;
   insert into public.pos_coupon_reservations(id,coupon_id,status,expires_at,branch_id) values('00000000-0000-0000-0000-000000000010',v_coupon,'reserved',now()+interval '10 minutes',100);
 end $$;
+
+alter table public.coupons add column redeemed_by_staff_id integer;
+\ir ../campaign_daily_redeem.draft.sql
+do $$
+declare v jsonb; v_coupon text; v_reserved text;
+begin
+  select coupon_public_id into strict v_coupon from public.campaign_coupon_issues where campaign_id=9 and customer_id=11;
+  select coupon_public_id into strict v_reserved from public.campaign_coupon_issues where campaign_id=9 and customer_id=10;
+  v:=public.campaign_redeem_daily(1,10,v_reserved,100,null,100);
+  if v->>'status'<>'unavailable' then raise exception 'reserved daily coupon redeemed';end if;
+  v:=public.campaign_redeem_daily(1,11,v_coupon,101,null,100);
+  if v->>'status'<>'wrong_branch' then raise exception 'wrong branch daily redemption';end if;
+  v:=public.campaign_redeem_daily(2,11,v_coupon,200,null,100);
+  if v->>'status'<>'unavailable' then raise exception 'wrong tenant daily redemption';end if;
+  v:=public.campaign_redeem_daily(1,11,v_coupon,100,null,0);
+  if v->>'status'<>'invalid_total' then raise exception 'invalid daily bill accepted';end if;
+  v:=public.campaign_redeem_daily(1,11,v_coupon,100,null,100);
+  if v->>'status'<>'redeemed' or (v->>'discount')::numeric<>20 or (v->>'net')::numeric<>80 then raise exception 'daily discount wrong';end if;
+  v:=public.campaign_redeem_daily(1,11,v_coupon,100,null,100);
+  if v->>'status'<>'unavailable' then raise exception 'daily coupon redeemed twice';end if;
+  if (select count(*) from public.campaign_activity where campaign_id=9 and customer_id=11 and activity_type='coupon_redeemed')<>1 then raise exception 'daily redemption audit mismatch';end if;
+  if has_function_privilege('anon','public.campaign_redeem_daily(bigint,bigint,text,bigint,integer,numeric)','execute') or has_function_privilege('authenticated','public.campaign_redeem_daily(bigint,bigint,text,bigint,integer,numeric)','execute') then raise exception 'daily redeem RPC public';end if;
+end $$;
