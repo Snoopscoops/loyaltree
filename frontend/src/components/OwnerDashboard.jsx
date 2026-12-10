@@ -14,6 +14,7 @@ import './owner-dashboard-refresh.css'
 import './advanced-tools.css'
 import Announcements from './Announcements'
 import DigitalBillboard from './DigitalBillboard'
+import { NativeBookingOwner } from './NativeBookings'
 import CustomerDashboard from './CustomerDashboard'
 import PlatformPromoBanner from './PlatformPromoBanner'
 import LoyaltyCardCustomizer from './LoyaltyCardCustomizer'
@@ -5650,7 +5651,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
       )}
 
       {showOnboarding && (() => {
-        const totalSteps = 5
+        const totalSteps = 7
         const safeStep = Math.min(onboardingStep, totalSteps - 1)
 
         const goNextAfterCard = () => {
@@ -5712,8 +5713,12 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                         : safeStep === 1
                         ? 'Set up your team'
                         : safeStep === 2
-                        ? 'Welcome to your dashboard'
+                        ? 'Set up your Digital Billboard'
                         : safeStep === 3
+                        ? 'Set up reservations (optional)'
+                        : safeStep === 4
+                        ? 'Welcome to your dashboard'
+                        : safeStep === 5
                         ? 'Share your join QR'
                         : 'Your business is ready'}
                     </h2>
@@ -5805,18 +5810,20 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                   </div>
                 )}
 
-                {safeStep === 2 && (
+                {safeStep === 2 && <DigitalBillboard API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(3)}/>}
+                {safeStep === 3 && <NativeBookingOwner API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(4)}/>}
+                {safeStep === 4 && (
                   <div style={{background:'white',border:'1px solid #e2e8f0',borderRadius:18,padding:'30px 24px',textAlign:'center'}}>
                     <div style={{fontSize:50,marginBottom:10}}>🌳</div>
                     <h3 style={{fontSize:24,margin:'0 0 8px',color:'#0f172a'}}>Welcome to your business dashboard</h3>
                     <p style={{margin:'0 auto 20px',maxWidth:450,color:'#64748b',fontSize:14,lineHeight:1.6}}>
                       This is your LoyaltyTree command center. Manage customers, staff, rewards, announcements, analytics, billing and your loyalty program here.
                     </p>
-                    <button type="button" onClick={() => setOnboardingStep(3)} style={{...styles.submitBtn,background:cardExperience.accent}}>Continue to Join QR →</button>
+                    <button type="button" onClick={() => setOnboardingStep(5)} style={{...styles.submitBtn,background:cardExperience.accent}}>Continue to Join QR →</button>
                   </div>
                 )}
 
-                {safeStep === 3 && (
+                {safeStep === 5 && (
                   <div style={{
                     background: 'white',
                     border: '1px solid #e2e8f0',
@@ -5873,7 +5880,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                       </button>
                       <button
                         type="button"
-                        onClick={() => setOnboardingStep(4)}
+                        onClick={() => setOnboardingStep(6)}
                         style={{...styles.submitBtn, background: cardExperience.accent}}
                       >
                         Continue
@@ -5882,7 +5889,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                   </div>
                 )}
 
-                {safeStep === 4 && (
+                {safeStep === 6 && (
                   <div style={{
                     background: 'white',
                     border: '1px solid #e2e8f0',
