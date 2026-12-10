@@ -16,7 +16,10 @@ test('legacy business key remains readable after upgrade', () => {
 test('API failures do not automatically erase saved cards', () => {
   const effect = source.slice(source.indexOf('// Welcome back:'),source.indexOf('const switchCard'))
   assert.doesNotMatch(effect,/forgetKnownCard\(/)
-  assert.match(effect,/if \(!response.ok\) return retryable\(\)/)
+  assert.match(effect,/if \(!response.ok\) return false/)
+  assert.match(effect,/for \(const candidate of candidates\)/)
+  assert.match(effect,/candidate\.token/)
+  assert.match(effect,/if \(!response.ok\) continue/)
   assert.match(effect,/payload\?\.program\?\.public_id !== businessInfo.program_public_id/)
   assert.match(effect,/payload\?\.business\?\.public_id !== businessInfo.public_id/)
 })
