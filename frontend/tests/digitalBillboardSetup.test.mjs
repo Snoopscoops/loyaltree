@@ -14,7 +14,7 @@ test('guided billboard reveals details immediately on Yes',()=>{
 test('No skips without writes and Yes validates before saving',()=>{
  const next=source.slice(source.indexOf('const guideNext'),source.indexOf('if(wizard) return'))
  assert.ok(next.indexOf('guideProblem()')<next.indexOf('await save('))
- assert.ok(next.indexOf('if(choice===false){onNext?.();return}')<next.indexOf('await save('))
+ assert.ok(next.indexOf('if(!management&&choice===false){onNext?.();return}')<next.indexOf('await save('))
 })
 
 test('guided branch setup offers explicit device location and keeps manual map fallback',()=>{

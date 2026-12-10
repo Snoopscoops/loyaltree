@@ -234,6 +234,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
     const problem=guideProblem()
     if(problem){setStatus(problem);return}
     setStatus('')
+    if(!management&&choice===false){onNext?.();return}
     if(management){
       if(choice===false){
         if(!savedForm.current?.enabled){setForm(savedForm.current||form);setDirty(false);setStatus('Nearby alerts are off.');return}
@@ -244,7 +245,6 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
       await save({...form,enabled:true})
       return
     }
-    if(choice===false){onNext?.();return}
     if(await save({...form,enabled:true}))onNext?.()
   }
   if(wizard) return <section className="lt-billboard lt-setup-billboard" aria-label="Digital Billboard setup">
