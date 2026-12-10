@@ -25,10 +25,13 @@ def normalize_window(raw):
         return {"mode": mode}
     if mode not in ("once", "daily", "weekly"):
         raise ValueError("Choose a supported campaign schedule.")
-    start, end = raw.get("start_time"), raw.get("end_time")
-    if not isinstance(start, str) or not isinstance(end, str) or not HHMM.fullmatch(start) or not HHMM.fullmatch(end) or start == end:
-        raise ValueError("Choose two different valid times.")
-    result = {"mode": mode, "start_time": start, "end_time": end}
+    if raw.get("full_day") is True:
+        result = {"mode": mode, "full_day": True}
+    else:
+        start, end = raw.get("start_time"), raw.get("end_time")
+        if not isinstance(start, str) or not isinstance(end, str) or not HHMM.fullmatch(start) or not HHMM.fullmatch(end) or start == end:
+            raise ValueError("Choose two different valid times.")
+        result = {"mode": mode, "start_time": start, "end_time": end}
     if mode == "weekly":
         days = raw.get("weekdays")
         if not isinstance(days, list) or not days or any(type(d) is not int or not 0 <= d <= 6 for d in days):
@@ -56,6 +59,11 @@ def campaign_window(start_date, end_date, raw=None, *, now=None):
         day = local.date()
         if spec["mode"] == "all_day":
             return "upcoming" if day < first else "expired" if day > last else "available"
+        if spec.get("full_day"):
+            if day < first: return "upcoming"
+            if day > last: return "expired"
+            if spec["mode"] == "weekly" and day.weekday() not in spec["weekdays"]: return "outside_hours"
+            return "available"
         begin = time.fromisoformat(spec["start_time"])
         finish = time.fromisoformat(spec["end_time"])
         start = datetime.combine(first, begin, MANILA)
@@ -154,7 +162,7 @@ def menu_campaign_coupons(db, business_id, customer_id, *, now=None):
             continue
         spec = normalize_window(window)
         details = [f"Valid {issue['starts_at']} to {issue['expires_at']}"]
-        if spec["mode"] != "all_day":
+        if spec["mode"] != "all_day" and not spec.get("full_day"):
             details.append(f"{spec['start_time']}–{spec['end_time']} PHT")
         if state != "available":
             details.append("Not yet available" if state == "upcoming" else "Outside promo hours")
