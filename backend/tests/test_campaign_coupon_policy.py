@@ -91,3 +91,79 @@ def test_optional_hours_and_selected_days():
     w={"mode":"weekly","full_day":True,"weekdays":[3]}
     assert state(at(10,23,59),w)=="available"
     assert state(at(11,0),w)=="outside_hours"
+
+
+# Execute the real Apple pass builder block in isolation, without importing
+# main.py (which initializes live services) or contacting any push provider.
+def _apple_notice_block():
+    import ast
+    from pathlib import Path
+    source = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text())
+    builder = next(n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == "build_apple_pass_json")
+    block = next(n for n in builder.body if isinstance(n, ast.If) and "LT_CAMPAIGN_ONCE_NOTICES_ENABLED" in ast.unparse(n.test))
+    return ast, builder, compile(ast.Module(body=[block], type_ignores=[]), "<campaign_notice>", "exec")
+
+
+def _render_apple_notice(rows, enabled=True, fail=False):
+    from types import SimpleNamespace
+    _, _, code = _apple_notice_block()
+    calls = []
+    class Query:
+        def select(self, *args): return self
+        def eq(self, key, value): calls.append((key, value)); return self
+        def order(self, *args, **kwargs): return self
+        def limit(self, *args): return self
+        def execute(self):
+            if fail:
+                raise RuntimeError("fixture unavailable")
+            return SimpleNamespace(data=rows)
+    fields = []
+    env = dict(os=SimpleNamespace(getenv=lambda _: "true" if enabled else "false"),
+               supabase=SimpleNamespace(table=lambda name: Query()),
+               business={"id": 47}, customer={"id": 123}, back_fields=fields)
+    exec(code, env)
+    if enabled:
+        assert calls == [("business_id", 47), ("customer_id", 123), ("redemption_window->>mode", "once")]
+    else:
+        assert calls == []
+    return fields
+
+
+def test_apple_empty_campaign_notice_is_silent():
+    fields = _render_apple_notice([])
+    assert fields == [{"key": "campaign_once_notice", "label": "CAMPAIGN NOTICE", "value": ""}]
+    assert "changeMessage" not in fields[0]
+
+
+@pytest.mark.parametrize("reward_type,reward_value,expected", [
+    ("percent_discount", 30, "30% OFF"),
+    ("fixed_discount", 50, "PHP 50 OFF"),
+])
+def test_apple_real_one_time_campaign_notice_preserved(reward_type, reward_value, expected):
+    row = dict(reward_type=reward_type, reward_value=reward_value, issued_at="2026-12-10T10:00:00Z")
+    fields = _render_apple_notice([row])
+    assert fields[0]["changeMessage"] == "%@"
+    assert fields[0]["value"] == f"New campaign coupon: {expected} · 2026-12-10T10:00:00"
+    # Redeeming/expiring a coupon must not alter this retained notice.
+    assert _render_apple_notice([{**row, "status": "redeemed"}]) == fields
+    assert _render_apple_notice([{**row, "status": "expired"}]) == fields
+
+
+def test_apple_campaign_disabled_and_lookup_failure_stay_silent():
+    assert _render_apple_notice([], enabled=False) == []
+    assert _render_apple_notice([], fail=True) == []
+
+
+def test_apple_merchant_announcement_placeholder_has_no_alert():
+    ast, builder, _ = _apple_notice_block()
+    fields = [n for n in ast.walk(builder) if isinstance(n, ast.Dict)
+              and any(isinstance(k, ast.Constant) and k.value == "key"
+                      and isinstance(v, ast.Constant) and v.value == "announcement"
+                      for k, v in zip(n.keys, n.values))]
+    assert len(fields) == 2
+    for field in fields:
+        code = compile(ast.Expression(body=field), "<announcement_field>", "eval")
+        empty = eval(code, dict(ann_title="", ann_message=" ", announcement_value="Check back for updates", announcement_change_message="%@"))
+        assert "changeMessage" not in empty
+        real = eval(code, dict(ann_title="Promo", ann_message="Actual promo", announcement_value="Actual promo", announcement_change_message="%@"))
+        assert real["changeMessage"] == "%@"
