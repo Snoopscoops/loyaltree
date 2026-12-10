@@ -5898,7 +5898,7 @@ def safe_get_active_coupons(customer_id: int) -> list:
             timed = bool(issue and issue.get('redemption_window') is not None)
             if timed and _campaign_window(issue.get('starts_at'), issue.get('expires_at'), issue.get('redemption_window')) != 'available':
                 continue
-            if timed and (issue.get('redemption_window') or {}).get('mode') == 'daily' and issue.get('campaign_status') not in ('scheduled','active'):
+            if timed and (issue.get('redemption_window') or {}).get('mode') in ('daily','once') and issue.get('campaign_status') not in ('scheduled','active'):
                 continue
             starts_at = None if timed else coupon.get('starts_at')
             if starts_at:
@@ -5964,7 +5964,8 @@ def _campaign_check_hours(payload, existing=None):
                 payload.pop(key)
             else:
                 payload[key] = window
-    daily = _normalize_campaign_window(merged.get('redemption_window'))['mode'] in ('daily','weekly')
+    mode = _normalize_campaign_window(merged.get('redemption_window'))['mode']
+    daily = mode in ('once','daily','weekly')
     status = merged.get('status','scheduled')
     if daily:
         if (_normalize_campaign_window(merged.get('qualification_window'))['mode']!='all_day'
@@ -5973,9 +5974,9 @@ def _campaign_check_hours(payload, existing=None):
             or int(merged.get('max_per_member') or 1)!=1
             or merged.get('reward_type') not in ('fixed_discount','percent_discount')
             or str(merged.get('applicable_product_text') or '').strip()):
-            raise HTTPException(400, 'Recurring promotions issue one fixed or percentage coupon per member on each scheduled day without purchase qualification.')
-        if status in ('active','scheduled') and not _campaign_daily_publish_enabled():
-            raise HTTPException(409, 'Recurring campaigns are draft-only until the backend is activated.')
+            raise HTTPException(400, 'Scheduled promotions issue one fixed or percentage coupon per member without purchase qualification.')
+        if status in ('active','scheduled') and (not _campaign_daily_publish_enabled() or (mode=='once' and os.getenv('LT_CAMPAIGN_ONCE_NOTICES_ENABLED')!='true')):
+            raise HTTPException(409, 'This campaign schedule is draft-only until the backend and notification safeguards are activated.')
     elif _campaign_has_hours(merged) and status not in ('draft','paused','ended'):
         raise HTTPException(409, 'This timed campaign type is draft-only.')
     return merged
@@ -6080,7 +6081,7 @@ def issue_campaign_vouchers_to_members(business, campaign, only_customer=None):
     """Give this campaign voucher to members. People who already have one are skipped."""
     if not supabase or not business or not campaign or not campaign.get('id'):
         return 0
-    if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') in ('daily','weekly'):
+    if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') in ('once','daily','weekly'):
         return 0
     status = str(campaign.get('status') or 'scheduled').lower()
     if status in ('draft', 'paused', 'ended'):
@@ -6225,7 +6226,7 @@ def maybe_issue_campaign_coupons(
     amount = float(gross_amount or 0)
     for campaign in campaigns:
         try:
-            if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') in ('daily','weekly'):
+            if campaign.get('automation_kind') == 'winback' or (campaign.get('redemption_window') or {}).get('mode') in ('once','daily','weekly'):
                 continue
             if _campaign_effective_status(campaign) != 'active':
                 continue
@@ -9137,6 +9138,9 @@ def sync_wallet_object(customer: dict, business: dict, program: dict,
                 'notifyPreference': 'DO_NOT_NOTIFY' if silent else 'NOTIFY_ON_UPDATE',
             }
             current_messages = current.get('messages') or []
+            if notify_message_id and notify_message_id.startswith('campaign-once-') and any(isinstance(m,dict) and m.get('id')==notify_message_id for m in current_messages):
+                # Provider already accepted this stable notice ID on an earlier attempt.
+                notify_header=None
             preserved_messages = _google_wallet_preserved_messages(current_messages)
             if preserved_messages != current_messages:
                 member_patch['messages'] = preserved_messages
@@ -11043,6 +11047,22 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
             back_fields.insert(-1, order_ahead_status_field)
         if ann_message.strip() and ann_message.strip() != announcement_value:
             back_fields.append({'key': 'announcement_detail', 'label': ' ', 'value': ann_message.strip()[:1000]})
+
+    # Keep one-time campaign notice independent of AVAILABLE NOW, which must
+    # remain silent on recurring issue/expiry. The latest issue is retained
+    # even after redemption/expiry so the notice does not change on closing.
+    if os.getenv('LT_CAMPAIGN_ONCE_NOTICES_ENABLED')=='true':
+        try:
+            notices=(supabase.table('campaign_coupon_issues').select('public_id,reward_type,reward_value,issued_at').eq('business_id',business['id']).eq('customer_id',customer['id']).eq('redemption_window->>mode','once').order('issued_at',desc=True).order('id',desc=True).limit(1).execute().data or [])
+            if notices:
+                n=notices[0]
+                reward=f"{n['reward_value']}% OFF" if n['reward_type']=='percent_discount' else f"PHP {n['reward_value']} OFF"
+                value=f"New campaign coupon: {reward} · {str(n['issued_at'])[:19]}"
+            else:
+                value='No one-time campaign notices yet'
+            back_fields.append({'key':'campaign_once_notice','label':'CAMPAIGN NOTICE','value':value,'changeMessage':'%@'})
+        except Exception:
+            pass
 
     ping = latest_network_ping()
     if ping:
@@ -28918,7 +28938,7 @@ def get_current_card_redeemables(business: dict, customer: dict, program: Option
         expires_at = coupon.get('expires_at')
         detail = f'Expires {str(expires_at)[:10]}' if expires_at else 'One-time coupon'
         window = (coupon.get('campaign') or {}).get('redemption_window') or {}
-        if window.get('mode') == 'daily':
+        if window.get('mode') == 'daily' and not window.get('full_day'):
             detail = f"Until {window.get('end_time')} PHT · participating branches only" if expires_at else detail
         add(
             'coupon', coupon.get('reward_text') or 'Coupon', detail,
@@ -33961,7 +33981,7 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
             if campaign_net_amount is None and campaign_discount_amount is not None:
                 campaign_net_amount = round(max(0.0, gross - float(campaign_discount_amount)), 2)
         scope = str(campaign_row.get('scope') or 'nationwide')
-        if (campaign_issue.get('redemption_window') or {}).get('mode') == 'daily':
+        if (campaign_issue.get('redemption_window') or {}).get('mode') in ('daily','once'):
             if campaign_row.get('status') not in ('scheduled','active'):
                 raise HTTPException(409, 'This daily campaign is not active')
             if scope != 'nationwide' and redeeming_branch_id is None:
@@ -33989,7 +34009,7 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
         )
 
     redeemed_at = datetime.utcnow().isoformat()
-    if campaign_issue and (campaign_issue.get('redemption_window') or {}).get('mode') == 'daily':
+    if campaign_issue and (campaign_issue.get('redemption_window') or {}).get('mode') in ('daily','once'):
         try:
             result = supabase.rpc('campaign_redeem_daily', {
                 'p_business_id': business.get('id'), 'p_customer_id': customer.get('id'),
@@ -34239,7 +34259,7 @@ async def list_campaigns(public_id: str, authorization: str = Header(default='')
         report = _campaign_report(business, campaign)
         public['summary'] = {k: report[k] for k in ('issued','redeemed','expired','active_or_unused','redemption_rate','gross_revenue_from_redemptions','discount_given')}
         result.append(public)
-    return {'campaigns': result, 'branches': branches, 'daily_publish_enabled': _campaign_daily_publish_enabled()}
+    return {'campaigns': result, 'branches': branches, 'daily_publish_enabled': _campaign_daily_publish_enabled(), 'once_publish_enabled': _campaign_daily_publish_enabled() and os.getenv('LT_CAMPAIGN_ONCE_NOTICES_ENABLED')=='true'}
 
 
 @app.post('/api/v1/business/{public_id}/campaigns')
@@ -42456,7 +42476,7 @@ def enqueue_wallet_sync(customer: dict, business: dict, reason: str = 'loyalty_u
         if reason in silent_reasons:
             pending_query = pending_query.in_('reason', silent_reasons)
         else:
-            pending_query = pending_query.not_.in_('reason', silent_reasons)
+            pending_query = pending_query.not_.in_('reason', silent_reasons).not_.like('reason', 'campaign_once_notice:%')
         pending = pending_query.limit(1).execute().data or []
         if pending:
             return {'status':'queued','job_id':pending[0].get('id'),'coalesced':True}
@@ -42504,8 +42524,20 @@ def process_wallet_sync_queue_once(limit: int = 10):
             program=safe_get_customer_program(customer, business.get('id')) or {}
             # Apple first here too so retry jobs prioritize waking the phone.
             a=sync_apple_wallet_pass(customer)
-            silent_campaign=job.get('reason') in ('campaign_daily_silent','campaign_coupon_expired')
-            g=sync_wallet_object(customer,business,program,silent=silent_campaign)
+            reason=str(job.get('reason') or '')
+            silent_campaign=reason in ('campaign_daily_silent','campaign_coupon_expired')
+            if reason.startswith('campaign_once_notice:'):
+                coupon_id=reason.split(':',1)[1]
+                notice_rows=(supabase.table('campaign_coupon_issues').select('*').eq('business_id',business['id']).eq('customer_id',customer['id']).eq('coupon_public_id',coupon_id).limit(1).execute().data or [])
+                issue=notice_rows[0] if notice_rows else None
+                if issue and (issue.get('redemption_window') or {}).get('mode')=='once' and issue.get('status')=='issued' and _campaign_window(issue['starts_at'],issue['expires_at'],issue['redemption_window'])=='available':
+                    label=f"{issue['reward_value']}% OFF" if issue['reward_type']=='percent_discount' else f"PHP {issue['reward_value']} OFF"
+                    g=sync_wallet_object(customer,business,program,notify_header='New campaign coupon',notify_body=f"{business.get('name') or 'Your loyalty program'}: {label}. Valid through {issue['expires_at']}.",notify_message_id=f'campaign-once-{coupon_id}',silent=True)
+                    if g.get('notification_sent') is False: raise RuntimeError('One-time campaign notice requires retry')
+                else:
+                    g=sync_wallet_object(customer,business,program,silent=True)
+            else:
+                g=sync_wallet_object(customer,business,program,silent=silent_campaign)
             log_wallet_sync(customer, business, job.get("reason") or "queue_retry", g, a)
             failed=_wallet_provider_sync_failed(g, 'google') or _wallet_provider_sync_failed(a, 'apple')
             if failed: raise RuntimeError('Wallet provider update requires retry')
