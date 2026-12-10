@@ -10689,10 +10689,8 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
     # differs from what the device already has for that key, substituted
     # into changeMessage's %@. Falls back to a static placeholder when there
     # is no active announcement, so first-time installs and quiet periods
-    # don't show stale or blank text. Note: this placeholder is itself a
-    # "value" PassKit can diff against, so a business going from an active
-    # announcement back to none will also trigger one (harmless but
-    # unavoidable) notification - PassKit has no per-field "silent update".
+    # don't show stale or blank text. The fallback is display-only: omit
+    # changeMessage when there is no actual announcement.
     ann_title = (announcement or {}).get('title', '') or ''
     ann_message = (announcement or {}).get('message', '') or ''
     ann_notification_header = (
@@ -10985,7 +10983,7 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
                 'key': 'announcement',
                 'label': '📢 ANNOUNCEMENT',
                 'value': announcement_value[:600],
-                'changeMessage': announcement_change_message,
+                **({'changeMessage': announcement_change_message} if ann_title.strip() or ann_message.strip() else {}),
             })
             if ann_message.strip() and ann_message.strip() != ann_title.strip() and ann_message.strip() != announcement_value:
                 back_fields.append({
@@ -11031,7 +11029,7 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
                 'key': 'announcement',
                 'label': '📢 ANNOUNCEMENT',
                 'value': announcement_value[:600],
-                'changeMessage': announcement_change_message,
+                **({'changeMessage': announcement_change_message} if ann_title.strip() or ann_message.strip() else {}),
             },
         ]
         if order_ahead_action:
@@ -11055,13 +11053,16 @@ def build_apple_pass_json(customer: dict, business: dict, program: dict, announc
     if os.getenv('LT_CAMPAIGN_ONCE_NOTICES_ENABLED')=='true':
         try:
             notices=(supabase.table('campaign_coupon_issues').select('public_id,reward_type,reward_value,issued_at').eq('business_id',business['id']).eq('customer_id',customer['id']).eq('redemption_window->>mode','once').order('issued_at',desc=True).order('id',desc=True).limit(1).execute().data or [])
+            # Keep the key stable for future genuine coupon alerts, but never
+            # give an empty-state field a changeMessage. Wallet treats a
+            # changed value with changeMessage as a lock-screen notification.
+            field = {'key':'campaign_once_notice','label':'CAMPAIGN NOTICE','value':''}
             if notices:
                 n=notices[0]
                 reward=f"{n['reward_value']}% OFF" if n['reward_type']=='percent_discount' else f"PHP {n['reward_value']} OFF"
-                value=f"New campaign coupon: {reward} · {str(n['issued_at'])[:19]}"
-            else:
-                value='No one-time campaign notices yet'
-            back_fields.append({'key':'campaign_once_notice','label':'CAMPAIGN NOTICE','value':value,'changeMessage':'%@'})
+                field['value']=f"New campaign coupon: {reward} · {str(n['issued_at'])[:19]}"
+                field['changeMessage']='%@'
+            back_fields.append(field)
         except Exception:
             pass
 
