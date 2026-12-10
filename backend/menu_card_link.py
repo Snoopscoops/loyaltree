@@ -165,7 +165,23 @@ def register_menu_card_routes(app, *, db, get_business, has_feature, on_hold, se
                 raise HTTPException(401, "Reconnect your loyalty card.")
             program = get_program(customer, business.get('id')) or {}
             available = get_redeemables(business, customer, program) if program else []
-            body = checkout_rewards_payload(customer, program, available, uses_points, uses_stamps)
+            # Keep the existing eligibility contract intact. Future campaign
+            # coupons are visible, but selection stays disabled until the
+            # centralized reservation/finalization flow is implemented.
+            try:
+                from .campaign_coupon_policy import menu_campaign_coupons
+            except ImportError:
+                from campaign_coupon_policy import menu_campaign_coupons
+            try:
+                campaign_coupons = menu_campaign_coupons(db, business['id'], customer['id'])
+            except Exception:
+                # A marketing lookup must not interrupt ordinary loyalty checkout.
+                campaign_coupons = []
+            campaign_ids = {r['id'] for r in campaign_coupons}
+            other_rewards = [r for r in available if not (
+                r.get('kind') == 'coupon' and str(r.get('public_id') or '') in campaign_ids)]
+            body = checkout_rewards_payload(customer, program, other_rewards, uses_points, uses_stamps)
+            body['rewards'] = (body['rewards'] + campaign_coupons)[:100]
         except HTTPException:
             raise
         except Exception:
