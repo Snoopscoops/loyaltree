@@ -5680,8 +5680,9 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
             <div className="lt-setup-shell" role="dialog" aria-modal="true" aria-label="LoyaltyTree setup" onClick={e=>e.stopPropagation()}>
               <header className="lt-setup-header">
                 <div className="lt-setup-top"><span>LoyaltyTree setup · Step {safeStep+1} of {totalSteps}</span>{canExitSetupGuide&&<button type="button" onClick={closeOnboarding}>Exit setup</button>}</div>
-                <div className="lt-setup-progress" aria-label={'Step '+(safeStep+1)+' of '+totalSteps}>{Array.from({length:totalSteps},(_,i)=><span key={i} className={i<=safeStep?'done':''}/>)}</div>
-                <h2>{['Loyalty card','Staff setup','Customer Wi-Fi','Digital Billboard','Reservations','Digital menu','Business QR','Free NFC tags','Setup complete'][safeStep]}</h2>
+                <h2>{['Set up your loyalty card','Set up your team','Set up customer Wi-Fi','Set up Digital Billboard','Set up reservations','Set up your digital menu','Share your business QR','Get your free NFC tags','Setup complete'][safeStep]}</h2>
+                {(business?.name || business?.business_name || user?.business_name) && <p className="lt-setup-business-name" title={business?.name || business?.business_name || user?.business_name}>{business?.name || business?.business_name || user?.business_name}</p>}
+                <div className="lt-setup-progress" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={totalSteps} aria-valuenow={safeStep+1}>{Array.from({length:totalSteps}).map((_,i)=><span key={i} className={i<=safeStep?'done':''}/>)}</div>
               </header>
               <div className="lt-setup-body" ref={setupScrollRef}>
                 {safeStep === 0 && <LoyaltyCardCustomizer API_BASE={API_BASE} user={user} programPublicId={selectedProgramPublicId} onSaved={goNextAfterCard} guided/>}
