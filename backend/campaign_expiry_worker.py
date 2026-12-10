@@ -33,9 +33,12 @@ def daily_tick(db, log, *, batch_size=100, max_campaigns=10, after_id=0):
     if os.getenv("LT_CAMPAIGN_DAILY_ENABLED") != "true":
         return {"outcome":"disabled","cursor":0}
     try:
+        modes=["daily","weekly"]
+        if os.getenv("LT_CAMPAIGN_ONCE_NOTICES_ENABLED") == "true":
+            modes.append("once")
         rows=(db.table("campaigns").select("id")
               .in_("status",["active","scheduled"]).in_("scope",["nationwide","single_branch","selected_branches"])
-              .in_("redemption_window->>mode",["daily","weekly"]).gt("id",after_id)
+              .in_("redemption_window->>mode",modes).gt("id",after_id)
               .order("id").limit(max(1,min(20,int(max_campaigns)))).execute().data)
         if not isinstance(rows,list):
             raise RuntimeError("Invalid campaign list")
