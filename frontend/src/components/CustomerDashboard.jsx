@@ -132,10 +132,13 @@ export default function CustomerDashboard({ API_BASE, user, onOpen }) {
     setSaving(true)
     setStatus('')
     try {
+      const currentRes=await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/guest-page`,{cache:'no-store'})
+      const current=await currentRes.json().catch(()=>null)
+      if(!currentRes.ok||!current)throw Error('Could not refresh Wi-Fi settings before saving.')
       const res = await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/guest-page`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(socialPayload(form)),
+        body: JSON.stringify(socialPayload({...form,wifi_published:current.wifi_published,wifi_name:current.wifi_name,wifi_password:current.wifi_password})),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(detailOf(data, 'Could not save'))
@@ -177,22 +180,7 @@ export default function CustomerDashboard({ API_BASE, user, onOpen }) {
         </div>
       </section>
 
-      <section className="lt-cd-card">
-        <h2 className="lt-cd-step">2 · Wi-Fi</h2>
-        <StatusBox
-          on={form.wifi_published}
-          onText="Shown on the scan page"
-          offText="Hidden"
-          detail="Anyone who scans the QR can see the password."
-          onToggle={() => patch({ wifi_published: !form.wifi_published })}
-        />
-        <label className="lt-cd-field">Network name
-          <input maxLength={80} value={form.wifi_name} onChange={e => patch({ wifi_name: e.target.value })} placeholder="Cafe Wi-Fi" />
-        </label>
-        <label className="lt-cd-field">Password
-          <input maxLength={80} value={form.wifi_password} onChange={e => patch({ wifi_password: e.target.value })} placeholder="Optional" />
-        </label>
-      </section>
+      <GuestWifiSetup API_BASE={API_BASE} user={user}/>
 
       <section className="lt-cd-card">
         <h2 className="lt-cd-step">3 · Socials and reviews</h2>
@@ -272,42 +260,51 @@ export default function CustomerDashboard({ API_BASE, user, onOpen }) {
 export function GuestWifiSetup({API_BASE,user,onNext}) {
   const [saved,setSaved]=useState(null),[choice,setChoice]=useState(null)
   const [name,setName]=useState(''),[password,setPassword]=useState('')
-  const [busy,setBusy]=useState(false),[error,setError]=useState('')
-  const url=API_BASE+'/api/v1/business/'+encodeURIComponent(user.business_slug)+'/guest-page'
-  const request=async(options={})=>{
-    const res=await fetch(url,{cache:'no-store',...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+user.token}})
+  const [branches,setBranches]=useState([]),[branch,setBranch]=useState('')
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
+  const root=API_BASE+'/api/v1/business/'+encodeURIComponent(user.business_slug)
+  const request=async(path,options={})=>{
+    const res=await fetch(root+path,{cache:'no-store',...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+user.token}})
     const data=await res.json().catch(()=>null)
     if(!res.ok||!data)throw Error(detailOf(data,'Could not load or save Wi-Fi settings.'))
     return data
   }
+  const select=(data,id)=>{
+    const entry=id?data.wifi_by_branch?.[id]:null
+    setBranch(id);setChoice(entry?!!entry.published:data.wifi_published?true:null)
+    setName(entry?.name??data.wifi_name??'');setPassword(entry?.password??data.wifi_password??'')
+  }
   const load=async()=>{
     setBusy(true);setError('')
-    try{const data=await request();setSaved(data);setChoice(data.wifi_published?true:null);setName(data.wifi_name||'');setPassword(data.wifi_password||'')}
+    try{const [data,rows]=await Promise.all([request('/guest-page'),request('/branches')]);if(!Array.isArray(rows))throw Error('Could not load branches.');setSaved(data);setBranches(rows.filter(b=>b.is_active!==false));select(data,'')}
     catch(e){setError(e.message)}
     finally{setBusy(false)}
   }
-  useEffect(()=>{setSaved(null);setChoice(null);setName('');setPassword('');load()},[url,user.token])
-  const next=async()=>{
+  useEffect(()=>{setSaved(null);setBranches([]);setNotice('');load()},[root,user.token])
+  const save=async(advance)=>{
     if(choice===null){setError('Choose Yes or No.');return}
     if(choice&&!name.trim()){setError('Enter your guest Wi-Fi name.');return}
-    setBusy(true);setError('')
+    setBusy(true);setError('');setNotice('')
     try{
-      const latest=await request()
-      const updated=await request({method:'POST',body:JSON.stringify({...latest,wifi_published:choice,wifi_name:choice?name.trim():'',wifi_password:choice?password.trim():''})})
-      if(Boolean(updated.wifi_published)!==choice)throw Error('Wi-Fi settings could not be verified.')
-      onNext?.()
+      const updated=await request('/guest-page/wifi',{method:'PATCH',body:JSON.stringify({branch_public_id:branch,published:choice,name:choice?name.trim():'',password:choice?password:''})})
+      const entry=branch?updated.wifi_by_branch?.[branch]:{published:updated.wifi_published,name:updated.wifi_name,password:updated.wifi_password}
+      if(!entry||Boolean(entry.published)!==choice||entry.name!==(choice?name.trim():'')||entry.password!==(choice?password:''))throw Error('Wi-Fi settings could not be verified.')
+      setSaved(updated);setNotice('Guest Wi-Fi saved for '+(branches.find(b=>b.public_id===branch)?.name||'all branches without an override')+'.')
+      if(advance)onNext?.()
     }catch(e){setError(e.message)}
     finally{setBusy(false)}
   }
   return <section className="lt-cd" aria-label="Customer Wi-Fi setup">
     <header className="lt-cd-head"><p className="lt-cd-kicker">Customer Wi-Fi</p><h1>Keep your customers connected.</h1><p>Do you offer guest Wi-Fi?</p></header>
-    {error&&<p role="alert" className="lt-cd-status-line bad">{error}</p>}
+    {error&&<p role="alert" className="lt-cd-status-line bad">{error}</p>}{notice&&<p role="status" className="lt-cd-status-line good">{notice}</p>}
     {!saved?<button type="button" className="lt-cd-retry" disabled={busy} onClick={load}>{busy?'Loading…':'Try again'}</button>:<section className="lt-cd-card">
+      <label className="lt-cd-field">Which branch?<select value={branch} disabled={busy} onChange={e=>{select(saved,e.target.value);setNotice('');setError('')}}><option value="">All branches (default)</option>{branches.map(b=><option key={b.public_id} value={b.public_id}>{b.name}{saved.wifi_by_branch?.[b.public_id]?' · configured':''}</option>)}</select></label>
       <div className="lt-cd-row">{[[true,'Yes'],[false,'No']].map(([value,label])=><button type="button" key={label} aria-pressed={choice===value} disabled={busy} className={choice===value?'lt-cd-show':'lt-cd-outline'} onClick={()=>{setChoice(value);setError('')}}>{label}</button>)}</div>
-      {choice===true&&<><label className="lt-cd-field">Wi-Fi name<input maxLength={80} value={name} disabled={busy} onChange={e=>setName(e.target.value)} placeholder="Guest Wi-Fi"/></label><label className="lt-cd-field">Wi-Fi password (optional)<input maxLength={80} type="text" autoComplete="off" value={password} disabled={busy} onChange={e=>setPassword(e.target.value)}/></label><p className="lt-cd-hint">Anyone who scans your business QR can see these guest network details. Do not enter a private staff or payment network password. This setting applies to the whole business.</p></>}
-      {choice===false&&<p className="lt-cd-hint">Wi-Fi will be hidden and its saved name and password cleared. You can add it later.</p>}
-      <button type="button" className="lt-cd-save" disabled={busy||choice===null} onClick={next}>{busy?'Saving…':'Next'}</button>
+      {choice===true&&<><label className="lt-cd-field">Wi-Fi name<input maxLength={80} value={name} disabled={busy} onChange={e=>setName(e.target.value)} placeholder="Guest Wi-Fi"/></label><label className="lt-cd-field">Wi-Fi password (optional)<input maxLength={80} type="text" autoComplete="off" value={password} disabled={busy} onChange={e=>setPassword(e.target.value)}/></label><p className="lt-cd-hint">Anyone who scans the business QR can see published guest network details. Never enter a private staff or payment network password.</p></>}
+      {choice===false&&<p className="lt-cd-hint">Wi-Fi will be hidden for the selected branch or default. Other branch overrides are unchanged.</p>}
+      <div className="lt-cd-row"><button type="button" className="lt-cd-save" disabled={busy||choice===null} onClick={()=>save(false)}>{busy?'Saving…':'Save Wi-Fi'}</button>{onNext&&<button type="button" className="lt-cd-outline" disabled={busy||choice===null} onClick={()=>save(true)}>Save and next</button>}</div>
+      {branches.length>1&&<p className="lt-cd-hint">Save each branch before choosing the next one. Branch-specific settings override the business default.</p>}
     </section>}
-    <button type="button" className="lt-cd-outline" disabled={busy} onClick={onNext}>Skip for now (keep existing settings)</button>
+    {onNext&&<button type="button" className="lt-cd-outline" disabled={busy} onClick={onNext}>Continue without changing Wi-Fi</button>}
   </section>
 }
