@@ -1,4 +1,4 @@
--- REVIEW ONLY. Install after campaign_time_windows and menu_campaign_coupon_holds.
+-- REVIEW ONLY. Install after campaign_time_windows, menu_campaign_coupon_holds and the existing wallet_sync_jobs schema.
 -- Expire only unspent, unreserved campaign issues, preserving paid/pending holds.
 -- The existing coupons.status constraint has no "expired" value; the issue
 -- ledger owns expiration. Generic coupon lookup must also check issue state.
@@ -31,7 +31,7 @@ end $$;
 create or replace function public.campaign_expire_coupon_batch(p_limit integer default 100)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare candidate record;c public.coupons%rowtype;i public.campaign_coupon_issues%rowtype;
-    v_count integer:=0;v_skipped integer:=0;v_now timestamptz:=now();
+    v_count integer:=0;v_skipped integer:=0;v_queued integer:=0;v_now timestamptz:=now();
 begin
     for candidate in
         select ci.id,cp.id as coupon_id from public.campaign_coupon_issues ci
@@ -64,8 +64,16 @@ begin
           then v_skipped:=v_skipped+1;continue;end if;
         update public.campaign_coupon_issues set status='expired' where id=i.id and status='issued';
         v_count:=v_count+1;
+        -- Persist refresh in the same transaction. Do not call either
+        -- provider directly from the expiry worker. A processing job may
+        -- already hold an older snapshot; only pending jobs can coalesce.
+        insert into public.wallet_sync_jobs(business_id,customer_id,reason,status,attempts,next_attempt_at)
+        select i.business_id,i.customer_id,'campaign_coupon_expired','pending',0,v_now
+        where not exists(select 1 from public.wallet_sync_jobs w
+           where w.business_id=i.business_id and w.customer_id=i.customer_id and w.status='pending');
+        if found then v_queued:=v_queued+1; end if;
     end loop;
-    return jsonb_build_object('expired',v_count,'skipped',v_skipped);
+    return jsonb_build_object('expired',v_count,'skipped',v_skipped,'wallet_queued',v_queued);
 end $$;
 revoke all on function public.campaign_coupon_deadline(date,date,jsonb),public.campaign_expire_coupon_batch(integer) from public,anon,authenticated;
 grant execute on function public.campaign_coupon_deadline(date,date,jsonb),public.campaign_expire_coupon_batch(integer) to service_role;
