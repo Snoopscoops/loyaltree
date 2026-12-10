@@ -5845,6 +5845,7 @@ def safe_get_active_coupons(customer_id: int) -> list:
             .select("*")
             .eq("customer_id", customer_id)
             .eq("status", "active")
+            .or_(f"expires_at.is.null,expires_at.gte.{(_loyalty_today()-timedelta(days=1)).isoformat()}")
             .order("created_at", desc=False)
             .limit(100)
             .execute()
@@ -5876,7 +5877,7 @@ def safe_get_active_coupons(customer_id: int) -> list:
                 campaign_ids = list({row.get('campaign_id') for row in campaign_issues if row.get('campaign_id') is not None})
                 campaign_names = {}
                 if campaign_ids:
-                    for row in (supabase.table('campaigns').select('id,public_id,name').in_('id', campaign_ids).execute().data or []):
+                    for row in (supabase.table('campaigns').select('id,public_id,name,status,scope').in_('id', campaign_ids).execute().data or []):
                         campaign_names[row.get('id')] = row
                 for issue in campaign_issues:
                     campaign = campaign_names.get(issue.get('campaign_id')) or {}
@@ -5884,7 +5885,7 @@ def safe_get_active_coupons(customer_id: int) -> list:
                     campaign_by_coupon[str(issue.get('coupon_public_id'))] = {
                         **{key: issue.get(key) for key in ('coupon_public_id','campaign_id','status','starts_at','expires_at','reward_type','reward_value','min_redemption_spend','applicable_product_text','redemption_window')}, 'manual_winback': is_manual_winback,
                         'campaign_public_id': campaign.get('public_id'),
-                        'campaign_name': campaign.get('name'),
+                        'campaign_name': campaign.get('name'), 'campaign_status': campaign.get('status'), 'campaign_scope': campaign.get('scope'),
                     }
             except Exception:
                 campaign_by_coupon = {}
@@ -5896,6 +5897,8 @@ def safe_get_active_coupons(customer_id: int) -> list:
                 continue
             timed = bool(issue and issue.get('redemption_window') is not None)
             if timed and _campaign_window(issue.get('starts_at'), issue.get('expires_at'), issue.get('redemption_window')) != 'available':
+                continue
+            if timed and (issue.get('redemption_window') or {}).get('mode') == 'daily' and issue.get('campaign_status') not in ('scheduled','active'):
                 continue
             starts_at = None if timed else coupon.get('starts_at')
             if starts_at:
@@ -33968,7 +33971,25 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
         )
 
     redeemed_at = datetime.utcnow().isoformat()
-    if campaign_row and campaign_row.get('automation_kind') == 'winback' and str(campaign_issue.get('source_transaction_id') or '').startswith('manual-winback:'):
+    if campaign_issue and (campaign_issue.get('redemption_window') or {}).get('mode') == 'daily':
+        try:
+            result = supabase.rpc('campaign_redeem_daily', {
+                'p_business_id': business.get('id'), 'p_customer_id': customer.get('id'),
+                'p_coupon_public_id': coupon.get('public_id'), 'p_branch_id': redeeming_branch_id,
+                'p_staff_id': redeeming_staff_id, 'p_gross': req.gross_amount,
+            }).execute().data
+        except Exception as exc:
+            raise HTTPException(503, 'Could not confirm daily coupon redemption. Check the coupon before trying again.') from exc
+        if not isinstance(result, dict) or result.get('status') != 'redeemed':
+            if isinstance(result, dict) and result.get('status') == 'invalid_total':
+                raise HTTPException(400, 'Enter a valid bill total for this daily coupon.')
+            if isinstance(result, dict) and result.get('status') == 'wrong_branch':
+                raise HTTPException(403, 'This coupon is not available at this branch.')
+            raise HTTPException(409, 'This daily coupon is no longer available.')
+        campaign_discount_amount = result['discount']
+        campaign_net_amount = result['net']
+        redeemed_at = result['redeemed_at']
+    elif campaign_row and campaign_row.get('automation_kind') == 'winback' and str(campaign_issue.get('source_transaction_id') or '').startswith('manual-winback:'):
         try:
             result = supabase.rpc('churn_redeem_manual_coupon', {
                 'p_business_id': business.get('id'), 'p_customer_id': customer.get('id'),
