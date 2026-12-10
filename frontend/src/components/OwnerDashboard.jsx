@@ -15,7 +15,7 @@ import './advanced-tools.css'
 import Announcements from './Announcements'
 import DigitalBillboard from './DigitalBillboard'
 import { NativeBookingOwner } from './NativeBookings'
-import CustomerDashboard from './CustomerDashboard'
+import CustomerDashboard, { GuestWifiSetup } from './CustomerDashboard'
 import PlatformPromoBanner from './PlatformPromoBanner'
 import LoyaltyCardCustomizer from './LoyaltyCardCustomizer'
 import StaffSetup from './StaffSetup'
@@ -5652,7 +5652,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
       )}
 
       {showOnboarding && (() => {
-        const totalSteps = 8
+        const totalSteps = 9
         const safeStep = Math.min(onboardingStep, totalSteps - 1)
 
         const goNextAfterCard = () => {
@@ -5714,14 +5714,16 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                         : safeStep === 1
                         ? 'Set up your team'
                         : safeStep === 2
-                        ? 'Set up your Digital Billboard'
+                        ? 'Set up customer Wi-Fi'
                         : safeStep === 3
-                        ? 'Set up reservations (optional)'
+                        ? 'Set up your Digital Billboard'
                         : safeStep === 4
-                        ? 'Set up your digital menu or services'
+                        ? 'Set up reservations (optional)'
                         : safeStep === 5
-                        ? 'Your business QR'
+                        ? 'Set up your digital menu or services'
                         : safeStep === 6
+                        ? 'Your business QR'
+                        : safeStep === 7
                         ? 'Coordinate your free NFC tags'
                         : 'Your business is ready'}
                     </h2>
@@ -5813,14 +5815,15 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                   </div>
                 )}
 
-                {safeStep === 2 && <DigitalBillboard API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(3)}/>}
-                {safeStep === 3 && <NativeBookingOwner API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(4)}/>}
-                {safeStep === 4 && (
-                  <QRMenuSection API_BASE={API_BASE} user={user} business={business} authFetch={authFetch} guided onNext={()=>setOnboardingStep(5)} onUpgrade={()=>{closeOnboarding();setActiveTab('billing')}}
+                {safeStep === 2 && <GuestWifiSetup API_BASE={API_BASE} user={user} onNext={()=>setOnboardingStep(3)}/>}
+                {safeStep === 3 && <DigitalBillboard API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(4)}/>}
+                {safeStep === 4 && <NativeBookingOwner API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(5)}/>}
+                {safeStep === 5 && (
+                  <QRMenuSection API_BASE={API_BASE} user={user} business={business} authFetch={authFetch} guided onNext={()=>setOnboardingStep(6)} onUpgrade={()=>{closeOnboarding();setActiveTab('billing')}}
                     renderBuilder={onChanged=><OrderAheadMenuBuilder API_BASE={API_BASE} user={user} business={business} branches={branches} authFetch={authFetch} onChanged={onChanged} setMessage={setMessage} browseOnly/>}/>
                 )}
 
-                {safeStep === 5 && (
+                {safeStep === 6 && (
                   <section style={{background:'white',border:'1px solid #dce9e3',borderRadius:18,padding:isMobile?16:24,textAlign:'center',color:'#073f36'}}>
                     <h3 style={{fontSize:23,margin:'0 0 8px'}}>Everything starts with a tap.</h3>
                     <p style={{color:'#47675e',fontSize:14,lineHeight:1.55}}>Share one business QR. Customers can open your loyalty card, menu, reservations and guest Wi-Fi when those features are enabled.</p>
@@ -5835,11 +5838,11 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                       <p style={{fontSize:12}}><a href={joinQrImageUrl(nfcJoinUrl,600)} target="_blank" rel="noreferrer" style={{color:'#0f766e'}}>Open printable QR</a></p>
                     </>:<p role="alert">Business link is unavailable. Reopen setup after your account loads.</p>}
                     {setupShareNotice&&<p role="status" style={{fontSize:13,color:'#0f766e'}}>{setupShareNotice}</p>}
-                    <button type="button" disabled={!nfcJoinUrl} onClick={()=>{setSetupShareNotice('');setOnboardingStep(6)}} style={{...styles.submitBtn,background:'#0f766e'}}>Next</button>
+                    <button type="button" disabled={!nfcJoinUrl} onClick={()=>{setSetupShareNotice('');setOnboardingStep(7)}} style={{...styles.submitBtn,background:'#0f766e'}}>Next</button>
                   </section>
                 )}
 
-                {safeStep === 6 && (
+                {safeStep === 7 && (
                   <section style={{background:'white',border:'1px solid #dce9e3',borderRadius:18,padding:isMobile?16:24,color:'#073f36'}}>
                     <div style={{textAlign:'center',background:'#e7f4ed',padding:18,borderRadius:14}}>
                       <h3 style={{fontSize:22,margin:'0 0 8px'}}>Let’s get your NFC tags ready.</h3>
@@ -5850,13 +5853,13 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                       <a href={FACEBOOK_SUPPORT_URL} target="_blank" rel="noopener noreferrer" style={{...styles.submitBtn,background:'#0f766e',display:'block',textAlign:'center',textDecoration:'none'}} onClick={()=>{const msg=['Hi LoyaltyTree! I would like to coordinate my free NFC tags.','Business: '+(business?.name||user?.business_name||''),'Business ID: '+(business?.public_id||user?.business_slug||''),'Business link: '+nfcJoinUrl,'Please help me confirm the tag quantity, branch locations and delivery arrangements.'].join('\n');setSetupShareNotice('Messenger opened. Send your request to the team.');navigator.clipboard?.writeText(msg).then(()=>setSetupShareNotice('Request message copied. Paste it into Messenger and send it.')).catch(()=>{})}}>Coordinate free NFC tags</a>
                       <p style={{fontSize:12,color:'#47675e',margin:0}}>Opening Messenger does not submit an order or confirm shipping. If copying is unavailable, mention your business name and free NFC tags in the chat.</p>
                       {setupShareNotice&&<p role="status" style={{fontSize:13,color:'#0f766e'}}>{setupShareNotice}</p>}
-                      <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(7)}}>Continue to dashboard</button>
-                      <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(5)}}>Back to business QR</button>
+                      <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(8)}}>Continue to dashboard</button>
+                      <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(6)}}>Back to business QR</button>
                     </div>
                   </section>
                 )}
 
-                {safeStep === 7 && (
+                {safeStep === 8 && (
                   <div style={{
                     background: 'white',
                     border: '1px solid #e2e8f0',
