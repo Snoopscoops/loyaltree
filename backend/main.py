@@ -2179,6 +2179,7 @@ class StaffInvite(BaseModel):
     email: str
     phone: Optional[str] = None
     role: str = 'cashier'
+    pin: Optional[str] = None  # optional for legacy clients; new owner setup requires a chosen PIN
     branch_public_id: Optional[str] = None  # which location this cashier is assigned to
     permissions: Optional[dict] = None  # owner-controlled delegated capabilities
 
@@ -3072,7 +3073,7 @@ class PinVerify(BaseModel):
 
 class AnnouncementCreate(BaseModel):
     title: str
-    message: str
+    message: str = Field(min_length=1, max_length=600)
     type: Optional[str] = 'info'
     is_active: Optional[bool] = True
     target_scope: Literal['business', 'branch'] = 'business'
@@ -3099,7 +3100,7 @@ class PlatformAnnouncementUpdate(BaseModel):
 
 class AnnouncementUpdate(BaseModel):
     title: Optional[str] = None
-    message: Optional[str] = None
+    message: Optional[str] = Field(default=None, min_length=1, max_length=600)
     type: Optional[str] = None
     is_active: Optional[bool] = None
     target_scope: Optional[Literal['business', 'branch']] = None
@@ -28622,6 +28623,12 @@ async def invite_staff(public_id: str, invite: StaffInvite, authorization: str =
     if not business:
         raise HTTPException(status_code=404, detail="Business not found")
 
+    if invite.role not in ('cashier', 'manager'):
+        raise HTTPException(status_code=400, detail="Choose Cashier or Manager")
+    if invite.pin is not None and (len(invite.pin) != 4 or not invite.pin.isascii() or not invite.pin.isdigit() or invite.pin == '0000'):
+        raise HTTPException(status_code=400, detail="Choose a four-digit PIN other than 0000")
+    staff_pin = invite.pin if invite.pin is not None else '0000'
+
     branch_id = None
     if invite.branch_public_id:
         branch = safe_get_branch(invite.branch_public_id)
@@ -28637,7 +28644,7 @@ async def invite_staff(public_id: str, invite: StaffInvite, authorization: str =
         'phone': invite.phone,
         'role': invite.role,
         'branch_id': branch_id,
-        'pin': '0000',
+        'pin': staff_pin,
         'is_active': True,
         'created_at': datetime.utcnow().isoformat(),
     }
@@ -28646,9 +28653,9 @@ async def invite_staff(public_id: str, invite: StaffInvite, authorization: str =
 
     try:
         supabase.table("staff").insert(staff_data).execute()
-        return {"message": "Staff invited", "pin": "0000"}
+        return {"message": "Staff invited", **({"pin": "0000"} if invite.pin is None else {})}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Could not add staff")
 
 @app.post("/api/v1/business/{public_id}/go-live")
 async def go_live(public_id: str, authorization: str = Header(default='')):
@@ -40428,7 +40435,16 @@ def guest_page_form(raw):
         url = https(item.get('url'), 300)
         if label and url:
             links.append({'label': label, 'url': url})
+    wifi_by_branch = {}
+    raw_wifi = raw.get('wifi_by_branch')
+    if isinstance(raw_wifi, dict):
+        for branch_id, entry in raw_wifi.items():
+            if isinstance(entry, dict) and isinstance(branch_id, str) and 0 < len(branch_id) <= 100:
+                name = str(entry.get('name') or '').strip()[:80]
+                published = bool(entry.get('published') and name)
+                wifi_by_branch[branch_id] = {'published': published, 'name': name if published else '', 'password': str(entry.get('password') or '')[:80] if published else ''}
     return {
+        'wifi_by_branch': wifi_by_branch,
         'cover_url': https(raw.get('cover_url'), 500),
         'wifi_published': bool(raw.get('wifi_published')),
         'wifi_name': str(raw.get('wifi_name') or '').strip()[:80],
@@ -40460,6 +40476,8 @@ async def save_business_guest_page(public_id: str, payload: dict, authorization:
     if not business:
         raise HTTPException(status_code=404, detail='Business not found')
     saved = guest_page_form(payload)
+    # Legacy clients edit the business default, never replace branch entries.
+    saved['wifi_by_branch'] = guest_page_form(business.get('guest_page') or {})['wifi_by_branch']
     try:
         supabase.table('businesses').update({'guest_page': saved}).eq('id', business.get('id')).execute()
     except Exception as e:
@@ -40467,6 +40485,54 @@ async def save_business_guest_page(public_id: str, payload: dict, authorization:
             raise HTTPException(status_code=503, detail='Run the customer dashboard SQL in Supabase first.')
         raise HTTPException(status_code=500, detail=friendly_db_error(e))
     return saved
+
+
+@app.patch("/api/v1/business/{public_id}/guest-page/wifi")
+async def save_business_guest_wifi(public_id: str, payload: dict, authorization: str = Header(default='')):
+    await asyncio.to_thread(require_owner_session, public_id, authorization)
+    business = safe_get_business(public_id)
+    if not business:
+        raise HTTPException(status_code=404, detail='Business not found')
+    branch_id = str(payload.get('branch_public_id') or '')
+    if branch_id:
+        branch = safe_get_branch(branch_id)
+        if not branch or branch.get('business_id') != business.get('id') or branch.get('is_active') is False:
+            raise HTTPException(status_code=400, detail='Choose an active branch belonging to your business.')
+    published = payload.get('published')
+    if not isinstance(published, bool):
+        raise HTTPException(status_code=400, detail='Choose Yes or No.')
+    name = str(payload.get('name') or '').strip()
+    password = str(payload.get('password') or '')
+    if published and (not name or len(name) > 80 or len(password) > 80):
+        raise HTTPException(status_code=400, detail='Enter a Wi-Fi name and password of up to 80 characters.')
+    entry = {'published': published, 'name': name if published else '', 'password': password if published else ''}
+    saved = guest_page_form(business.get('guest_page') or {})
+    if branch_id:
+        saved['wifi_by_branch'][branch_id] = entry
+    else:
+        saved.update({'wifi_published': entry['published'], 'wifi_name': entry['name'], 'wifi_password': entry['password']})
+    try:
+        supabase.table('businesses').update({'guest_page': saved}).eq('id', business['id']).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=friendly_db_error(exc))
+    return saved
+
+
+def public_guest_wifi_branches(business, guest):
+    if not guest.get('wifi_by_branch'):
+        return []
+    # Only active branches of this business; never return hidden credentials.
+    rows = supabase.table('branches').select('public_id,name,is_active').eq('business_id', business['id']).execute().data or []
+    result = []
+    for row in rows:
+        if row.get('is_active') is False:
+            continue
+        entry = guest['wifi_by_branch'].get(row.get('public_id'))
+        if entry is None:
+            entry = {'published': bool(guest['wifi_published'] and guest['wifi_name']), 'name': guest['wifi_name'], 'password': guest['wifi_password']}
+        visible = bool(entry.get('published') and entry.get('name'))
+        result.append({'branch_public_id': row['public_id'], 'branch_name': row.get('name') or 'Branch', 'published': visible, 'name': entry['name'] if visible else '', 'password': entry['password'] if visible else ''})
+    return result
 
 
 @app.get("/api/v1/public/business/{public_id}/join-config")
@@ -40523,9 +40589,10 @@ async def public_business_join_config(public_id: str):
         'customer_agreement': _public_customer_agreement(program),
         'guest_wifi': {
             'published': bool(guest['wifi_published'] and guest['wifi_name']),
-            'name': guest['wifi_name'],
-            'password': guest['wifi_password'],
+            'name': guest['wifi_name'] if guest['wifi_published'] else '',
+            'password': guest['wifi_password'] if guest['wifi_published'] else '',
         },
+        'guest_wifi_branches': public_guest_wifi_branches(business, guest),
         'guest_socials': {
             'published': bool(guest['socials_published'] and (guest['links'] or guest['review_url'])),
             'links': guest['links'],

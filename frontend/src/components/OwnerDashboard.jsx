@@ -5,6 +5,8 @@ import OwnerDashboardNavigation from './OwnerDashboardNavigation'
 import BenefitsOwner from './BenefitsOwner'
 import CustomerSegmentsChart from './CustomerSegmentsChart'
 import QRMenuSection from './QRMenuSection'
+import MenuDailyServings from './MenuDailyServings'
+import './menu-daily-servings.css'
 import { customerMatchesFilter, overviewMetrics } from './ownerCustomerMetrics'
 import { homeAttention, homeSummaryMetrics, HOME_FEATURES, joinQrImageUrl, showSetupRecommendation } from './ownerHomeNav'
 import { canUseOwnerDashboardRefresh, ownerDashboardTab } from './ownerDashboardDesign'
@@ -14,9 +16,12 @@ import './owner-dashboard-refresh.css'
 import './advanced-tools.css'
 import Announcements from './Announcements'
 import DigitalBillboard from './DigitalBillboard'
-import CustomerDashboard from './CustomerDashboard'
+import { NativeBookingOwner } from './NativeBookings'
+import CustomerDashboard, { GuestWifiSetup } from './CustomerDashboard'
+import './guided-setup.css'
 import PlatformPromoBanner from './PlatformPromoBanner'
 import LoyaltyCardCustomizer from './LoyaltyCardCustomizer'
+import StaffSetup from './StaffSetup'
 import MenuEarningSettings from './MenuEarningSettings'
 import StaffIntelligence from './StaffIntelligence'
 import GiftCards from './GiftCards'
@@ -1045,6 +1050,9 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   const [staffSearch, setStaffSearch] = useState('')
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingStep, setOnboardingStep] = useState(0)
+  const setupScrollRef=useRef(null)
+  useEffect(()=>{if(showOnboarding)setupScrollRef.current?.scrollTo({top:0,behavior:'instant'})},[onboardingStep,showOnboarding])
+  const [setupShareNotice,setSetupShareNotice]=useState('')
   const [announcementsChecked, setAnnouncementsChecked] = useState(false)
   const [analyticsChecked, setAnalyticsChecked] = useState(false)
   const [satisfaction, setSatisfaction] = useState({summary:null, feedback:[]})
@@ -1228,13 +1236,13 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   // the owner can return to the dashboard at any time.
   const cardSetUp = !!program?.google_wallet_class_id
   const canExitSetupGuide = cardSetUp
-  const cashierSetUp = staff.some(member => String(member?.role || '').toLowerCase() === 'cashier')
+  const staffSetUp = staff.some(member => ['cashier','manager'].includes(String(member?.role || '').toLowerCase()) && member.is_active !== false)
 
   useEffect(()=>{
     if (!isActive || !user?.business_slug) return
-    const step = !cardSetUp ? 5 : !cashierSetUp ? 6 : 7
+    const step = !cardSetUp ? 5 : !staffSetUp ? 6 : 7
     if ((business?.onboarding_step||0) < step) saveOnboardingProgress(step, false)
-  }, [isActive, cardSetUp, cashierSetUp, user?.business_slug])
+  }, [isActive, cardSetUp, staffSetUp, user?.business_slug])
 
   useEffect(() => {
     if (announcementsCheckedKey) setAnnouncementsChecked(localStorage.getItem(announcementsCheckedKey) === '1')
@@ -1266,17 +1274,17 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   // later visits while no card has been selected/published yet. Once a card
   // exists, the guide continues from cashier setup instead of restarting.
   useEffect(() => {
-    if (loading || !isActive || !onboardingKey) return
+    if (loading || !isActive || !onboardingKey || showOnboarding) return
     if (activeTab !== 'tree') return
 
     const seen = business?.onboarding_completed === true || localStorage.getItem(onboardingKey) === '1'
-    const firstIncompleteStep = !cardSetUp ? 0 : !cashierSetUp ? 1 : 2
+    const firstIncompleteStep = !cardSetUp ? 0 : 1
 
-    if (!seen || !cardSetUp || !cashierSetUp) {
+    if (!seen || !cardSetUp) {
       setOnboardingStep(firstIncompleteStep)
       setShowOnboarding(true)
     }
-  }, [loading, isActive, onboardingKey, activeTab, cardSetUp, cashierSetUp])
+  }, [loading, isActive, onboardingKey, activeTab, cardSetUp, staffSetUp])
 
   const saveOnboardingProgress = async (step, completed=false) => {
     if (!user?.business_slug) return
@@ -1284,7 +1292,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   }
 
   const closeOnboarding = () => {
-    if (onboardingKey && cardSetUp && cashierSetUp) {
+    if (onboardingKey && cardSetUp) {
       localStorage.setItem(onboardingKey, '1')
       saveOnboardingProgress(9, true)
     }
@@ -2956,7 +2964,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
   // Leaves (customers) search - matches name, phone, or email
   const customerSearchTerm = customerSearch.trim().toLowerCase()
-  const activeNavGroup = ['staff','orderahead','qrmenu','giftcards','pos','operations'].includes(activeTab)
+  const activeNavGroup = ['staff','orderahead','qrmenu','stocks','giftcards','pos','operations'].includes(activeTab)
     ? 'operate'
     : ['satisfaction','retention','crm','campaigns','billboard'].includes(activeTab)
     ? 'grow'
@@ -3349,7 +3357,8 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
         {activeNavGroup === 'operate' && (
           <div className="lt-owner-subnav" style={{...styles.subTabs,...(isMobile?styles.subTabsMobile:{})}}>
             <button style={{...styles.subTab,...(activeTab==='staff'?styles.subTabActive:{})}} onClick={()=>setActiveTab('staff')}>Team</button>
-            <button style={{...styles.subTab,...(activeTab==='qrmenu'?styles.subTabActive:{})}} onClick={()=>setActiveTab('qrmenu')}>QR Menu</button>
+            <button style={{...styles.subTab,...(activeTab==='qrmenu'?styles.subTabActive:{})}} onClick={()=>setActiveTab('qrmenu')}>Digital Menu</button>
+            <button style={{...styles.subTab,...(activeTab==='stocks'?styles.subTabActive:{})}} onClick={()=>setActiveTab('stocks')}>Stocks</button>
             {business?.order_ahead_enabled && <button style={{...styles.subTab,...(activeTab==='orderahead'?styles.subTabActive:{})}} onClick={()=>setActiveTab('orderahead')}>Order Ahead</button>}
             <button style={{...styles.subTab,...(activeTab==='giftcards'?styles.subTabActive:{})}} onClick={()=>setActiveTab('giftcards')}>Gift Cards</button>
             <button
@@ -3485,6 +3494,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
         )}
 
         {refreshEnabled && activeTab === 'analytics' && <section aria-label="Analytics">
+          <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}><button type="button" style={styles.viewAnalyticsBtn} onClick={()=>setActiveTab('retention')}>Retention</button></div>
           <React.Suspense fallback={<p role="status">Loading business reports…</p>}><AnalyticsDashboard embedded API_BASE={API_BASE} user={user} onLogout={onLogout} designPreview={designPreview} customerMix={<CustomerSegmentsChart stats={stats} scopeLabel={viewingAllPrograms ? 'All programs' : programs.find(p => p.public_id === selectedProgramPublicId)?.program_name || program?.program_name || 'Selected program'} />} /></React.Suspense>
         </section>}
 
@@ -3801,6 +3811,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
           </div>
         )}
 
+        {activeTab === 'retention' && <button type="button" style={styles.viewAnalyticsBtn} onClick={()=>{markAnalyticsChecked();openAnalytics()}}>Back to analytics</button>}
         {ADVANCED_TOOL_IDS.includes(activeTab) && (
           <AdvancedTools
             tool={activeTab}
@@ -3832,6 +3843,8 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
         {activeTab === 'qrmenu' && <QRMenuSection API_BASE={API_BASE} user={user} business={business} authFetch={authFetch} onUpgrade={() => setActiveTab('billing')}
           renderBuilder={onChanged => <OrderAheadMenuBuilder API_BASE={API_BASE} user={user} business={business} branches={branches} authFetch={authFetch} onChanged={onChanged} setMessage={setMessage} browseOnly />} />}
+
+        {activeTab === 'stocks' && <div className="lt-setup-body lt-stocks-workspace"><div className="lt-billboard-workspace-head"><h2>Stocks</h2><button type="button" className="lt-setup-secondary" onClick={()=>setActiveTab('qrmenu')}>Digital Menu</button></div><MenuDailyServings API_BASE={API_BASE} slug={user.business_slug} request={authFetch} ownerSimple/></div>}
 
         {activeTab === 'orderahead' && business?.order_ahead_enabled && (
           <div style={styles.section}>
@@ -4228,7 +4241,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
 
         {activeTab === 'ltbenefits' && <BenefitsOwner API_BASE={API_BASE} businessSlug={user.business_slug} ownerToken={user.token} authFetch={authFetch} />}
 
-        {activeTab === 'billboard' && <DigitalBillboard API_BASE={API_BASE} user={user} active={activeTab === 'billboard'} />}
+        {activeTab === 'billboard' && <div className="lt-setup-body lt-billboard-workspace"><div className="lt-billboard-workspace-head"><h2>Digital Billboard</h2><button type="button" className="lt-setup-secondary" onClick={()=>setActiveTab('tree')}>Back to home</button></div><DigitalBillboard API_BASE={API_BASE} user={user} active guided management onNext={()=>setActiveTab('tree')}/></div>}
 
         {activeTab === 'customerdash' && <CustomerDashboard API_BASE={API_BASE} user={user} onOpen={setActiveTab} />}
 
@@ -5649,326 +5662,83 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
       )}
 
       {showOnboarding && (() => {
-        const totalSteps = 5
+        const totalSteps = 9
         const safeStep = Math.min(onboardingStep, totalSteps - 1)
 
         const goNextAfterCard = () => {
           loadData()
-          setOnboardingStep(cashierSetUp ? 2 : 1)
+          setOnboardingStep(1)
         }
 
-        const submitCashierInsideTutorial = async (e) => {
-          e.preventDefault()
-          await inviteStaff(e)
-          setTimeout(() => {
-            loadData()
-            setOnboardingStep(2)
-          }, 350)
+        const inviteFromSetup = async (payload) => {
+          const res=await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/staff/invite`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+          if(!res.ok){const data=await res.json().catch(()=>({}));throw Error(typeof data.detail==='string'&&res.status<500?data.detail:'Could not add staff. Check Team settings before retrying.')}
         }
 
         const finishSetup = () => {
           if (onboardingKey) localStorage.setItem(onboardingKey, '1')
+          saveOnboardingProgress(9, true)
           setShowOnboarding(false)
           setActiveTab('tree')
         }
 
         return (
-          <div
-            style={{...styles.modalOverlay, ...(isMobile ? styles.onboardingOverlayMobile : {})}}
-            onClick={canExitSetupGuide ? closeOnboarding : undefined}
-          >
-            <div
-              style={{
-                ...styles.modal,
-                width: safeStep === 0 ? 'min(1100px, 96vw)' : 'min(620px, 94vw)',
-                maxWidth: safeStep === 0 ? 1100 : 620,
-                maxHeight: '92vh',
-                padding: 0,
-                overflow: 'hidden',
-                borderRadius: 22,
-                boxShadow: '0 28px 90px rgba(15,23,42,.28)',
-                ...(isMobile ? styles.onboardingModalMobile : {}),
-              }}
-              onClick={e => e.stopPropagation()}
-            >
-              <div style={{
-                padding: '20px 24px',
-                borderBottom: '1px solid #e2e8f0',
-                background: 'white',
-                ...(isMobile ? styles.onboardingHeaderMobile : {}),
-              }}>
-                <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16}}>
-                  <div>
-                    <div style={{
-                      fontSize: 12,
-                      fontWeight: 850,
-                      color: cardExperience.accent,
-                      textTransform: 'uppercase',
-                      letterSpacing: .7,
-                    }}>
-                      LoyaltyTree setup · Step {safeStep + 1} of {totalSteps}
-                    </div>
-                    <h2 style={{margin: '5px 0 0', fontSize: 24, color: '#0f172a'}}>
-                      {safeStep === 0
-                        ? `Welcome ${business?.name || user?.business_name || ''}! Let’s build your loyalty card`
-                        : safeStep === 1
-                        ? 'Create your cashier'
-                        : safeStep === 2
-                        ? 'Welcome to your dashboard'
-                        : safeStep === 3
-                        ? 'Share your join QR'
-                        : 'Your business is ready'}
-                    </h2>
-                  </div>
+          <div className="lt-setup-overlay" onClick={canExitSetupGuide ? closeOnboarding : undefined}>
+            <div className="lt-setup-shell" role="dialog" aria-modal="true" aria-label="LoyaltyTree setup" onClick={e=>e.stopPropagation()}>
+              <header className="lt-setup-header">
+                <div className="lt-setup-top"><span>LoyaltyTree setup · Step {safeStep+1} of {totalSteps}</span>{canExitSetupGuide&&<button type="button" onClick={closeOnboarding}>Exit setup</button>}</div>
+                <h2>{['Set up your loyalty card','Set up your team','Set up customer Wi-Fi','Set up Digital Billboard','Set up reservations','Set up your digital menu','Share your business QR','Get your free NFC tags','Setup complete'][safeStep]}</h2>
+                {(business?.name || business?.business_name || user?.business_name) && <p className="lt-setup-business-name" title={business?.name || business?.business_name || user?.business_name}>{business?.name || business?.business_name || user?.business_name}</p>}
+                <div className="lt-setup-progress" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={totalSteps} aria-valuenow={safeStep+1}>{Array.from({length:totalSteps}).map((_,i)=><span key={i} className={i<=safeStep?'done':''}/>)}</div>
+              </header>
+              <div className="lt-setup-body" ref={setupScrollRef}>
+                {safeStep === 0 && <LoyaltyCardCustomizer API_BASE={API_BASE} user={user} programPublicId={selectedProgramPublicId} onSaved={goNextAfterCard} guided/>}
+                {safeStep === 1 && <StaffSetup staff={staff} branches={branches} invite={inviteFromSetup} onAdded={()=>loadData({background:true})} onNext={()=>setOnboardingStep(2)}/>}
+                {safeStep === 2 && <GuestWifiSetup API_BASE={API_BASE} user={user} onNext={()=>setOnboardingStep(3)}/>}
+                {safeStep === 3 && <DigitalBillboard API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(4)}/>}
+                {safeStep === 4 && <NativeBookingOwner API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(5)}/>}
+                {safeStep === 5 && (
+                  <QRMenuSection API_BASE={API_BASE} user={user} business={business} authFetch={authFetch} guided onNext={()=>setOnboardingStep(6)} onUpgrade={()=>{closeOnboarding();setActiveTab('billing')}}
+                    renderBuilder={onChanged=><OrderAheadMenuBuilder API_BASE={API_BASE} user={user} business={business} branches={branches} authFetch={authFetch} onChanged={onChanged} setMessage={setMessage} browseOnly/>}/>
+                )}
 
-                  <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',justifyContent:'flex-end'}}>
-                    <div style={{display: 'flex', gap: 6}}>
-                      {Array.from({length: totalSteps}).map((_, i) => (
-                        <span
-                          key={i}
-                          style={{
-                            width: i === safeStep ? 28 : 9,
-                            height: 9,
-                            borderRadius: 999,
-                            background: i < safeStep ? '#22c55e' : i === safeStep ? cardExperience.accent : '#e2e8f0',
-                            transition: 'all .2s ease',
-                          }}
-                        />
-                      ))}
-                    </div>
-                    {canExitSetupGuide && (
-                      <button
-                        type="button"
-                        onClick={closeOnboarding}
-                        style={{
-                          border:'1px solid #cbd5e1',
-                          background:'#fff',
-                          color:'#475569',
-                          borderRadius:10,
-                          padding:'8px 11px',
-                          fontSize:12,
-                          fontWeight:800,
-                          cursor:'pointer',
-                          whiteSpace:'nowrap',
-                        }}
-                      >
-                        ← Back to Dashboard
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{
-                padding: safeStep === 0 ? 18 : 24,
-                overflowY: 'auto',
-                maxHeight: 'calc(92vh - 84px)',
-                background: '#f8fafc',
-                ...(isMobile ? styles.onboardingBodyMobile : {}),
-              }}>
-                {safeStep === 0 && (
-                  <div>
-                    <p style={{margin: '0 0 16px', color: '#64748b', fontSize: 14, lineHeight: 1.55}}>
-                      Welcome to LoyaltyTree! We’ll guide you one question at a time. First choose the kind of loyalty card your business needs, then we’ll help you name, describe, configure and design it.
-                    </p>
-                    <div style={{
-                      background: 'white',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: 18,
-                      padding: isMobile ? 0 : 18,
-                      width: '100%',
-                      maxWidth: '100%',
-                      minWidth: 0,
-                      boxSizing: 'border-box',
-                      overflowX: 'hidden',
-                    }}>
-                      <div style={{
-                        width: '100%',
-                        maxWidth: '100%',
-                        minWidth: 0,
-                        boxSizing: 'border-box',
-                        overflowX: 'hidden',
-                      }}>
-                        <LoyaltyCardCustomizer
-                          API_BASE={API_BASE}
-                          user={user}
-                          programPublicId={selectedProgramPublicId}
-                          onSaved={goNextAfterCard}
-                          guided
-                        />
+                {safeStep === 6 && (
+                  <section style={{background:'white',border:'1px solid #dce9e3',borderRadius:18,padding:isMobile?16:24,textAlign:'center',color:'#073f36'}}>
+                    <h3 className="lt-setup-question">Everything starts with a tap.</h3>
+                    <p style={{color:'#47675e',fontSize:14,lineHeight:1.55}}>One QR connects customers to your enabled services.</p>
+                    {nfcJoinUrl ? <>
+                      <img src={joinQrImageUrl(nfcJoinUrl,320)} alt="Business QR code" style={{width:240,height:240,maxWidth:'100%',boxSizing:'border-box',border:'1px solid #dce9e3',borderRadius:16,padding:10,background:'white'}}/>
+                      <p style={{fontSize:12,overflowWrap:'anywhere'}}><a href={nfcJoinUrl} target="_blank" rel="noreferrer" style={{color:'#0f766e'}}>{nfcJoinUrl}</a></p>
+                      <div style={{display:'flex',flexWrap:'wrap',justifyContent:'center',gap:8}}>
+                        <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{try{await navigator.clipboard.writeText(nfcJoinUrl);setSetupShareNotice('Business link copied.')}catch(_){setSetupShareNotice('Select the business link and copy it manually.')}}}>Copy link</button>
+                        <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{try{if(navigator.share)await navigator.share({title:business?.name||user?.business_name||'LoyaltyTree',url:nfcJoinUrl});else{await navigator.clipboard.writeText(nfcJoinUrl);setSetupShareNotice('Business link copied for sharing.')}}catch(e){if(e.name!=='AbortError')setSetupShareNotice('Copy the link above to share it.')}}}>Share</button>
+                        <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{const url=joinQrImageUrl(nfcJoinUrl,600);try{const response=await fetch(url);if(!response.ok)throw Error('QR unavailable');const blob=await response.blob();if(!blob.type.startsWith('image/'))throw Error('Invalid QR image');const objectUrl=URL.createObjectURL(blob);const a=document.createElement('a');a.href=objectUrl;a.download='loyaltree-business-qr.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);setSetupShareNotice('QR download started.')}catch(_){setSetupShareNotice('Could not download. Open the printable QR link instead.')}}}>Download QR</button>
                       </div>
+                      <p style={{fontSize:12}}><a href={joinQrImageUrl(nfcJoinUrl,600)} target="_blank" rel="noreferrer" style={{color:'#0f766e'}}>Open printable QR</a></p>
+                    </>:<p role="alert">Business link is unavailable. Reopen setup after your account loads.</p>}
+                    {setupShareNotice&&<p role="status" style={{fontSize:13,color:'#0f766e'}}>{setupShareNotice}</p>}
+                    <button type="button" className="lt-setup-primary" disabled={!nfcJoinUrl} onClick={()=>{setSetupShareNotice('');setOnboardingStep(7)}} style={{...styles.submitBtn,background:'#0f766e'}}>Next</button>
+                  </section>
+                )}
+
+                {safeStep === 7 && (
+                  <section style={{background:'white',border:'1px solid #dce9e3',borderRadius:18,padding:isMobile?16:24,color:'#073f36'}}>
+                    <div style={{textAlign:'center',background:'#e7f4ed',padding:18,borderRadius:14}}>
+                      <h3 className="lt-setup-question">Get your free NFC tags</h3>
+                      <p style={{fontSize:14,lineHeight:1.55,margin:0}}>Contact our team to confirm tag availability, quantity and delivery.</p>
                     </div>
-                  </div>
-                )}
-
-                {safeStep === 1 && (
-                  <div style={{
-                    background: 'white',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 18,
-                    padding: 22,
-                  }}>
-                    {cashierSetUp ? (
-                      <div style={{textAlign:'center', padding:'12px 4px'}}>
-                        <div style={{fontSize:46, marginBottom:8}}>✅</div>
-                        <h3 style={{margin:'0 0 8px', color:'#0f172a'}}>Cashier already set up</h3>
-                        <p style={{margin:'0 auto 18px', maxWidth:420, color:'#64748b', fontSize:14, lineHeight:1.55}}>
-                          We found an existing cashier for {business?.name || user?.business_name || 'your business'}, so you do not need to create another one.
-                        </p>
-                        <button type="button" style={{...styles.submitBtn,width:'100%'}} onClick={() => setOnboardingStep(2)}>
-                          Continue to Join QR →
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                    <p style={{margin: '0 0 18px', color: '#64748b', fontSize: 14, lineHeight: 1.55}}>
-                      Create the cashier account that will scan customer cards and record visits, stamps, points, or sessions.
-                    </p>
-
-                    <form onSubmit={submitCashierInsideTutorial}>
-                      <label style={styles.label}>Cashier name</label>
-                      <input
-                        style={styles.input}
-                        value={inviteForm.name}
-                        onChange={e => setInviteForm({...inviteForm, name: e.target.value})}
-                        placeholder="Full name"
-                        required
-                      />
-
-                      <label style={styles.label}>Email</label>
-                      <input
-                        style={styles.input}
-                        type="email"
-                        value={inviteForm.email}
-                        onChange={e => setInviteForm({...inviteForm, email: e.target.value})}
-                        placeholder="cashier@example.com"
-                        required
-                      />
-
-                      <label style={styles.label}>Phone</label>
-                      <input
-                        style={styles.input}
-                        value={inviteForm.phone}
-                        onChange={e => setInviteForm({...inviteForm, phone: e.target.value})}
-                        placeholder="09XXXXXXXXX"
-                      />
-
-                      {branches.length > 0 && (
-                        <>
-                          <label style={styles.label}>Branch</label>
-                          <select
-                            style={styles.input}
-                            value={inviteForm.branch_public_id}
-                            onChange={e => setInviteForm({...inviteForm, branch_public_id: e.target.value})}
-                          >
-                            <option value="">Unassigned</option>
-                            {branches.map(branch => (
-                              <option key={branch.public_id} value={branch.public_id}>{branch.name}</option>
-                            ))}
-                          </select>
-                        </>
-                      )}
-
-                      <div style={{
-                        background: '#f0fdfa',
-                        border: '1px solid #99f6e4',
-                        borderRadius: 12,
-                        padding: 13,
-                        margin: '4px 0 16px',
-                        color: '#0f766e',
-                        fontSize: 13,
-                        lineHeight: 1.5,
-                      }}>
-                        The initial cashier PIN is <strong>0000</strong>. You can change it later from the Team section.
-                      </div>
-
-                      <button type="submit" style={{...styles.submitBtn, width: '100%'}}>
-                        Create Cashier and Continue
-                      </button>
-                    </form>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {safeStep === 2 && (
-                  <div style={{background:'white',border:'1px solid #e2e8f0',borderRadius:18,padding:'30px 24px',textAlign:'center'}}>
-                    <div style={{fontSize:50,marginBottom:10}}>🌳</div>
-                    <h3 style={{fontSize:24,margin:'0 0 8px',color:'#0f172a'}}>Welcome to your business dashboard</h3>
-                    <p style={{margin:'0 auto 20px',maxWidth:450,color:'#64748b',fontSize:14,lineHeight:1.6}}>
-                      This is your LoyaltyTree command center. Manage customers, staff, rewards, announcements, analytics, billing and your loyalty program here.
-                    </p>
-                    <button type="button" onClick={() => setOnboardingStep(3)} style={{...styles.submitBtn,background:cardExperience.accent}}>Continue to Join QR →</button>
-                  </div>
-                )}
-
-                {safeStep === 3 && (
-                  <div style={{
-                    background: 'white',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 18,
-                    padding: 24,
-                    textAlign: 'center',
-                  }}>
-                    <p style={{margin: '0 0 18px', color: '#64748b', fontSize: 14, lineHeight: 1.55}}>
-                      Customers scan this QR code to join your program and receive their digital card.
-                    </p>
-
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(selectedJoinUrl)}`}
-                      alt="Customer join QR"
-                      style={{
-                        width: 240,
-                        height: 240,
-                        maxWidth: '100%',
-                        borderRadius: 16,
-                        border: '1px solid #e2e8f0',
-                        padding: 10,
-                        background: 'white',
-                      }}
-                    />
-
-                    <p style={{
-                      margin: '14px auto 18px',
-                      fontSize: 12,
-                      color: '#64748b',
-                      wordBreak: 'break-all',
-                      maxWidth: 440,
-                    }}>
-                      {selectedJoinUrl}
-                    </p>
-
-                    <div style={{display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap'}}>
-                      <button
-                        type="button"
-                        onClick={shareQR}
-                        style={styles.submitBtn}
-                      >
-                        📤 Share QR
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const joinUrl = selectedJoinUrl
-                          navigator.clipboard.writeText(joinUrl)
-                          setMessage('Join link copied!')
-                        }}
-                        style={{...styles.submitBtn, background: '#475569'}}
-                      >
-                        🔗 Copy Join Link
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setOnboardingStep(4)}
-                        style={{...styles.submitBtn, background: cardExperience.accent}}
-                      >
-                        Continue
-                      </button>
+                    <p style={{fontSize:13,lineHeight:1.6,color:'#47675e'}}>Your tags use the same link as your business QR. No payment is initiated.</p>
+                    <div style={{display:'grid',gap:8}}>
+                      <a href={FACEBOOK_SUPPORT_URL} className="lt-setup-primary" target="_blank" rel="noopener noreferrer" style={{...styles.submitBtn,background:'#0f766e',display:'block',textAlign:'center',textDecoration:'none'}} onClick={()=>{const msg=['Hi LoyaltyTree! I would like to coordinate my free NFC tags.','Business: '+(business?.name||user?.business_name||''),'Business ID: '+(business?.public_id||user?.business_slug||''),'Business link: '+nfcJoinUrl,'Please help me confirm the tag quantity, branch locations and delivery arrangements.'].join('\n');setSetupShareNotice('Messenger opened. Send your request to the team.');navigator.clipboard?.writeText(msg).then(()=>setSetupShareNotice('Request message copied. Paste it into Messenger and send it.')).catch(()=>{})}}>Coordinate free NFC tags</a>
+                      <p style={{fontSize:12,color:'#47675e',margin:0}}>Send your request in Messenger. Opening the chat does not place an order.</p>
+                      {setupShareNotice&&<p role="status" style={{fontSize:13,color:'#0f766e'}}>{setupShareNotice}</p>}
+                      <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(8)}}>Next</button>
+                      <button type="button" className="lt-setup-secondary" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(6)}}>Back</button>
                     </div>
-                  </div>
+                  </section>
                 )}
 
-                {safeStep === 4 && (
+                {safeStep === 8 && (
                   <div style={{
                     background: 'white',
                     border: '1px solid #e2e8f0',
@@ -5981,7 +5751,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                       Your LoyaltyTree is ready
                     </h3>
                     <p style={{margin: '0 auto 22px', maxWidth: 430, color: '#64748b', fontSize: 14, lineHeight: 1.6}}>
-                      Your card is configured, your cashier is ready, and your customer join link can now be shared.
+                      Your card and business QR are ready. You can manage your settings anytime.
                     </p>
 
                     <div style={{
@@ -5995,15 +5765,15 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                         ✅ Card configured
                       </div>
                       <div style={{padding: 13, borderRadius: 12, background: '#f0fdf4', color: '#166534', fontWeight: 750, fontSize: 13}}>
-                        ✅ Cashier created
+                        {staffSetUp ? '✅ Team set up' : 'Team can be added later'}
                       </div>
                       <div style={{padding: 13, borderRadius: 12, background: '#f0fdf4', color: '#166534', fontWeight: 750, fontSize: 13}}>
-                        ✅ Join QR ready
+                        ✅ Business QR ready
                       </div>
                     </div>
 
                     <button
-                      type="button"
+                      type="button" className="lt-setup-primary"
                       onClick={finishSetup}
                       style={{
                         ...styles.submitBtn,
@@ -6011,7 +5781,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                         background: cardExperience.accent,
                       }}
                     >
-                      Open My Dashboard
+                      Open dashboard
                     </button>
                   </div>
                 )}

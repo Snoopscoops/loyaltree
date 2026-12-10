@@ -7,6 +7,10 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
   const [automationsOpened, setAutomationsOpened] = useState(false)
   const [announcements, setAnnouncements] = useState([])
   const [editing, setEditing] = useState(null)
+  const [confirmSend,setConfirmSend]=useState(false)
+  const deliveryTimeNote='Delivery may take approximately 5–30 minutes depending on the number of your customers. Actual Wallet delivery times may vary.'
+  const [advancedCompose,setAdvancedCompose]=useState(false)
+  const sendingRef=React.useRef(false)
   const [form, setForm] = useState({
     title: '',
     message: '',
@@ -145,11 +149,18 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if(sendingRef.current) return
+    if(!form.title.trim()||!form.message.trim()||form.message.length>600){setBanner({type:'warn',text:'Enter a title and a description up to 600 characters.'});return}
+    if(!editing && quotaReached){setBanner({type:'warn',text:'Your announcement allowance has been used.'});return}
+    if(!editing&&!confirmSend){setConfirmSend(true);return}
+    sendingRef.current=true
+    setConfirmSend(false)
     setSaving(true)
     setBanner(null)
     if (form.target_scope === 'branch' && !form.branch_public_id) {
       setBanner({ type: 'warn', text: 'Choose which branch should receive this announcement.' })
       setSaving(false)
+      sendingRef.current=false
       return
     }
     try {
@@ -160,7 +171,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
       const res = await fetch(url, {
         method: editing ? 'PUT' : 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(form)
+        body: JSON.stringify({...form,title:form.title.trim(),message:form.message.trim()})
       })
 
       if (res.ok) {
@@ -190,6 +201,8 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
           target_scope: managerMode ? 'branch' : 'business', branch_public_id: managerMode ? (lockedBranch?.public_id || '') : '', program_public_id: '',
         })
         setEditing(null)
+        setConfirmSend(false)
+        setAdvancedCompose(false)
         fetchAnnouncements()
         if (!editing) fetchPlanInfo()
       } else {
@@ -198,12 +211,15 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
       }
     } catch (err) {
       console.error(err)
-    }
-    setSaving(false)
+      setBanner({type:'warn',text:'The send result is unknown. Check Published notifications before trying again to avoid sending twice.'})
+      fetchAnnouncements()
+    } finally { sendingRef.current=false; setSaving(false) }
   }
 
   const handleEdit = (ann) => {
     setEditing(ann.id)
+    setAdvancedCompose(true)
+    setConfirmSend(false)
     setForm({
       title: ann.title,
       message: ann.message,
@@ -229,6 +245,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
   }
 
   const handleNotify = async (id) => {
+    if(notifyingId!==null||saving||!window.confirm('Send this notification again to its saved audience?'))return
     setNotifyingId(id)
     setBanner(null)
     try {
@@ -261,6 +278,8 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
 
   const handleNew = () => {
     setEditing(null)
+    setConfirmSend(false)
+    setAdvancedCompose(false)
     setForm({
       title: '', message: '', type: 'info', is_active: true,
       target_scope: managerMode ? 'branch' : 'business', branch_public_id: managerMode ? (lockedBranch?.public_id || '') : '', program_public_id: '',
@@ -291,9 +310,9 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
 
   return (
     <div style={styles.overlay}>
-      <div style={{...styles.modal,maxWidth:section === 'automations' ? 920 : 720}}>
+      <div className="lt-announcement-shell" style={{...styles.modal,maxWidth:section === 'automations' ? 920 : 720}}>
         <div style={styles.header}>
-          <h2 style={styles.title}>📢 Announcements</h2>
+          <h2 style={styles.title}>Notifications</h2>
           <button onClick={onClose} style={styles.closeBtn}>✕</button>
         </div>
 
@@ -305,7 +324,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
               aria-pressed={section === tab}
               onClick={() => { setSection(tab); if (tab === 'automations') setAutomationsOpened(true) }}
               style={{border:'1px solid #d9e4dd',borderRadius:8,padding:'9px 14px',fontSize:13,fontWeight:700,cursor:'pointer',background:section===tab?'#173f35':'white',color:section===tab?'white':'#415c4d'}}
-            >{tab === 'announcements' ? 'Announcements' : 'Automations'}</button>)}
+            >{tab === 'announcements' ? 'Notifications' : 'Automations'}</button>)}
           </div>
         )}
         <div style={styles.body}>
@@ -339,8 +358,18 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
           )}
           {/* Editor */}
           <div style={styles.editor}>
-            <h3 style={styles.editorTitle}>{editing ? 'Edit Announcement' : 'New Announcement'}</h3>
-            <form onSubmit={handleSubmit}>
+            <h3 style={styles.editorTitle}>{editing ? 'Edit announcement' : 'Send announcement'}</h3>
+            {!editing&&!advancedCompose ? <form onSubmit={handleSubmit}>
+              <div style={styles.inputGroup}><label htmlFor="notification-title" style={styles.label}>Title</label><input id="notification-title" value={form.title} onChange={e=>{setConfirmSend(false);setForm(s=>({...s,title:e.target.value}))}} style={styles.input} placeholder="e.g. A little treat for you" required disabled={saving}/></div>
+              <div style={styles.inputGroup}><label htmlFor="notification-message" style={styles.label}>Description</label><textarea id="notification-message" value={form.message} maxLength={600} onChange={e=>{setConfirmSend(false);setForm(s=>({...s,message:e.target.value}))}} style={styles.textarea} placeholder="Write a message for your customers" rows={5} required disabled={saving}/><div style={{textAlign:'right',fontSize:12,color:'#47675e'}}>{form.message.length}/600 characters</div></div>
+              <p style={{fontSize:13,color:'#47675e'}}>Audience: <b>{form.target_scope==='branch'?(selectedBranch?.name||lockedBranch?.name||'Assigned branch'):'Whole business'}</b> · {selectedProgram?.program_name||selectedProgram?.card_name||'All programs'}.</p>
+              <details style={{margin:'12px 0'}}><summary style={{cursor:'pointer',fontSize:13,color:'#0f766e'}}>Audience settings</summary>
+                {managerMode?<p style={{fontSize:13}}>Assigned branch: {lockedBranch?.name||'Unavailable'}</p>:<><label style={styles.label}>Audience<select style={styles.select} value={form.target_scope} onChange={e=>setForm(s=>({...s,target_scope:e.target.value,branch_public_id:''}))}><option value="business">Whole business</option><option value="branch">Specific branch</option></select></label>{form.target_scope==='branch'&&<label style={styles.label}>Branch<select style={styles.select} value={form.branch_public_id} onChange={e=>setForm(s=>({...s,branch_public_id:e.target.value}))}><option value="">Choose branch</option>{branches.map(b=><option key={b.public_id} value={b.public_id}>{b.name}</option>)}</select></label>}</>}
+                <label style={styles.label}>Loyalty program<select style={styles.select} value={form.program_public_id} onChange={e=>setForm(s=>({...s,program_public_id:e.target.value}))}><option value="">All programs</option>{programs.map(p=><option key={p.public_id} value={p.public_id}>{p.program_name||p.card_name||'Loyalty program'}</option>)}</select></label>
+              </details>
+              <div style={styles.formFooter}><button type="submit" className="lt-setup-primary" disabled={saving||quotaReached||!form.title.trim()||!form.message.trim()||form.message.length>600||(form.target_scope==='branch'&&!form.branch_public_id)} style={{...styles.saveBtn,background:'#0f766e'}}>{saving?'Sending…':quotaReached?'Cycle limit reached':'Send announcement'}</button></div>
+              <button type="button" style={{...styles.newBtn,marginTop:8}} disabled={saving} onClick={()=>setAdvancedCompose(true)}>Advanced settings</button>
+            </form>:<form onSubmit={handleSubmit}>
               <div style={styles.inputGroup}>
                 <label style={styles.label}>Audience</label>
                 {managerMode ? (
@@ -358,7 +387,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
                         ...(form.target_scope==='business' ? styles.audienceBtnActive : {}),
                       }}
                     >
-                      <strong>🏪 Whole Business</strong>
+                      <strong>🏪 Whole business</strong>
                       <span>Notify the business-wide Wallet audience.</span>
                     </button>
                     <button
@@ -369,7 +398,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
                         ...(form.target_scope==='branch' ? styles.audienceBtnActive : {}),
                       }}
                     >
-                      <strong>📍 Specific Branch</strong>
+                      <strong>📍 Specific branch</strong>
                       <span>Notify customers with recorded activity at one branch.</span>
                     </button>
                   </div>
@@ -407,7 +436,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
                   onChange={e=>setForm({...form,program_public_id:e.target.value})}
                   style={styles.select}
                 >
-                  <option value="">All Programs / Both Cards</option>
+                  <option value="">All programs</option>
                   {programs.map(program=>(
                     <option key={program.public_id} value={program.public_id}>
                       {program.program_name || program.card_name || 'Loyalty Program'} · {String(program.card_type || 'card').replace('_',' ')}
@@ -436,15 +465,17 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
                 />
               </div>
               <div style={styles.inputGroup}>
-                <label style={styles.label}>Message</label>
+                <label style={styles.label}>Description</label>
                 <textarea
                   value={form.message}
                   onChange={e => setForm({...form, message: e.target.value})}
                   style={styles.textarea}
                   placeholder="What do you want to tell your customers?"
                   rows={4}
+                  maxLength={600}
                   required
                 />
+                <div style={{textAlign:'right',fontSize:12,color:'#47675e'}}>{form.message.length}/600 characters</div>
               </div>
               <div style={styles.row}>
                 <div style={styles.inputGroup}>
@@ -469,10 +500,12 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
                   </button>
                 )}
                 <button type="submit" disabled={saving || (!editing && quotaReached)} style={styles.saveBtn}>
-                  {saving ? 'Saving...' : quotaReached && !editing ? 'Cycle limit reached' : (editing ? 'Update' : 'Post Announcement')}
+                  {saving ? 'Saving...' : quotaReached && !editing ? 'Cycle limit reached' : (editing ? 'Update' : 'Send announcement')}
                 </button>
               </div>
-            </form>
+              {!editing&&<button type="button" style={styles.newBtn} disabled={saving} onClick={()=>{setAdvancedCompose(false);setConfirmSend(false)}}>Back to simple sender</button>}
+            </form>}
+            {confirmSend&&!editing&&<div role="dialog" aria-modal="true" aria-label="Confirm announcement" style={{position:'fixed',inset:0,zIndex:1200,background:'#0f172a99',display:'grid',placeItems:'center',padding:16}}><div style={{background:'white',borderRadius:18,padding:20,maxWidth:420,width:'100%',boxSizing:'border-box',color:'#073f36'}}><h3 style={{margin:'0 0 10px'}}>Send announcement?</h3><p style={{fontSize:14,lineHeight:1.5}}>{deliveryTimeNote}</p><p style={{fontSize:13}}>Send to {form.target_scope==='branch'?(selectedBranch?.name||lockedBranch?.name||'your assigned branch'):'the whole business'} · {selectedProgram?.program_name||selectedProgram?.card_name||'All programs'}.</p><div style={{...styles.formFooter,flexWrap:'wrap'}}><button type="button" className="lt-setup-secondary" style={styles.newBtn} onClick={()=>setConfirmSend(false)}>Cancel</button><button type="button" className="lt-setup-primary" style={styles.saveBtn} disabled={saving||quotaReached} onClick={handleSubmit}>Confirm and send</button></div></div></div>}
           </div>
 
           {/* List */}
@@ -511,7 +544,7 @@ function Announcements({ API_BASE, businessSlug, businessName, ownerToken, onClo
                         <div style={styles.annActions}>
                           <button
                             onClick={() => handleNotify(ann.id)}
-                            disabled={notifyingId === ann.id}
+                            disabled={notifyingId !== null || saving}
                             style={styles.actionBtn}
                           >
                             {notifyingId === ann.id ? 'Sending...' : (ann.notified_at ? '🔔 Resend' : '🔔 Notify')}
