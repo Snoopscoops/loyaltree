@@ -32,13 +32,16 @@ function hasPin(pin) {
   return pin && pin.latitude !== '' && pin.latitude != null && pin.longitude !== '' && pin.longitude != null
 }
 
-export default function DigitalBillboard({ API_BASE, user, active = true }) {
+export default function DigitalBillboard({ API_BASE, user, active = true, guided = false, onNext }) {
   const [form, setForm] = useState(null)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [openIndex, setOpenIndex] = useState(0)
+  const [guideStep, setGuideStep] = useState(0)
+  const [choice, setChoice] = useState(null)
+  const [showAdvanced, setShowAdvanced] = useState(false)
 
   const authFetch = (url, options = {}) => fetch(url, {
     ...options,
@@ -125,10 +128,11 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
       setForm(current => ({ ...current, ...data, branches: data.branches || current.branches, limits: data.limits || current.limits }))
       setDirty(false)
       setStatus('Settings saved. Wallet updates may take time; device display is not guaranteed.')
+      return true
     } catch (err) {
       setStatus(err.message || 'Could not save')
-    }
-    setSaving(false)
+      return false
+    } finally { setSaving(false) }
   }
 
   const syncWalletCards = async () => {
@@ -174,7 +178,39 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
 
   if (error) return <section className="lt-billboard"><p className="lt-status bad">{error}</p><button className="lt-secondary" onClick={load}>Try again</button></section>
   if (!form) return <section className="lt-billboard"><p className="lt-quiet">Loading Digital Billboard...</p></section>
-  if (!form.feature_enabled) return <section className="lt-billboard"><div className="lt-locked">{form.access_message}</div></section>
+  if (!form.feature_enabled) return <section className="lt-billboard"><div className="lt-locked">{form.access_message}</div>{guided && <button type="button" className="lt-primary" onClick={onNext}>Continue</button>}</section>
+
+  const wizard = guided && !showAdvanced
+  const validPin = pin => hasPin(pin) && Number.isFinite(Number(pin.latitude)) && Number.isFinite(Number(pin.longitude)) && Math.abs(Number(pin.latitude))<=90 && Math.abs(Number(pin.longitude))<=180
+  const guideProblem = () => {
+    if (guideStep===0 && choice===null) return 'Choose Yes or Not right now.'
+    if (guideStep===1 && (!form.message.trim() || form.message.length>120)) return 'Enter a message up to 120 characters.'
+    if (guideStep===2 && (!form.pins.length || form.pins.some(p=>!validPin(p) || !form.branches.some(b=>b.public_id===p.branch_public_id)) || new Set(form.pins.map(p=>p.branch_public_id)).size!==form.pins.length)) return 'Choose a different branch for each location and place every pin on the map.'
+    if (guideStep===3 && form.schedule_enabled && (!form.schedule_available || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(form.start_time) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(form.end_time) || form.start_time===form.end_time)) return 'Choose available daily hours with different start and end times.'
+    return ''
+  }
+  const guideNext = async () => {
+    const problem=guideProblem()
+    if(problem){setStatus(problem);return}
+    setStatus('')
+    if(guideStep===0 && choice===false){onNext?.();return}
+    if(guideStep===1 && !form.pins.length && form.branches.length) patch({pins:[{branch_public_id:form.branches[0].public_id,label:'',latitude:'',longitude:''}]})
+    if(guideStep===4){if(await save({...form,enabled:true})) onNext?.();return}
+    setGuideStep(step=>step+1)
+  }
+  if(wizard) return <section className="lt-billboard" aria-label="Digital Billboard setup">
+    <header className="lt-billboard-head"><p className="lt-kicker">Digital Billboard · {guideStep+1} of 5</p><h1>{['Reach customers nearby','What should customers see?','Where is your business located?','When should alerts be active?','Review and activate'][guideStep]}</h1></header>
+    <div aria-label="Setup progress" style={{display:'flex',gap:5}}>{Array.from({length:5},(_,i)=><span key={i} style={{height:6,flex:1,borderRadius:99,background:i<=guideStep?'#0f766e':'#dcece6'}}/>)}</div>
+    <div className="lt-billboard-card">
+      {guideStep===0 && <><p className="lt-quiet">Remind customers about your business when they are nearby. No changes are applied until you save.</p>{[[true,'Yes, reach nearby customers'],[false,'Not right now']].map(([value,label])=><button key={label} type="button" aria-pressed={choice===value} onClick={()=>{setChoice(value);setStatus('')}} className="lt-secondary" style={{display:'block',width:'100%',marginTop:10,textAlign:'left',borderRadius:12,background:choice===value?'#ddf7ea':'white',borderColor:choice===value?'#0f766e':'#d5e3db'}}>{label}</button>)}<p className="lt-quiet">Skipping keeps your existing settings unchanged.</p></>}
+      {guideStep===1 && <><label className="lt-field">Your message<input maxLength={120} value={form.message} onChange={e=>patch({message:e.target.value})}/></label><p className="lt-quiet">{form.message.length}/120 characters</p><div style={{background:'#ddf7ea',padding:14,borderRadius:14}}><small>iPhone Wallet preview</small><p><strong>{user.business_name||'Your business'}</strong></p><p>{appleLockScreenLine(form.message)}</p></div><p className="lt-quiet">Android may show a generic nearby reminder instead.</p></>}
+      {guideStep===2 && <><p className="lt-quiet">Choose each branch and tap the map to verify its exact location. Existing pins stay saved unless you edit them.</p>{!form.branches.length && <p className="lt-status bad">Add a branch in your dashboard first.</p>}{form.pins.map((pin,index)=><article className="lt-pin" key={index} style={{marginTop:12}}><label className="lt-field">Branch<select value={pin.branch_public_id||''} onChange={e=>patchPin(index,{branch_public_id:e.target.value,latitude:'',longitude:''})}><option value="">Choose branch</option>{form.branches.map(b=><option key={b.public_id} value={b.public_id}>{b.name}</option>)}</select></label><div className="lt-map"><NearbyPinMap key={pin.branch_public_id||index} active={active} latitude={pin.latitude} longitude={pin.longitude} radius={form.radius_meters} onMove={(latitude,longitude)=>patchPin(index,{latitude,longitude})}/></div><p className="lt-quiet">{validPin(pin)?'Pin placed. Verify the location before continuing.':'No location selected yet.'}</p></article>)}<button type="button" className="lt-secondary" disabled={form.pins.length>=pinLimit || !form.branches.some(b=>!form.pins.some(p=>p.branch_public_id===b.public_id))} onClick={()=>patch({pins:[...form.pins,{branch_public_id:form.branches.find(b=>!form.pins.some(p=>p.branch_public_id===b.public_id))?.public_id||'',label:'',latitude:'',longitude:''}]})}>Add another branch</button></>}
+      {guideStep===3 && <><label className="lt-field"><span><input type="radio" name="billboard-hours" checked={!form.schedule_enabled} onChange={()=>patch({schedule_enabled:false})}/> Always active</span></label><label className="lt-field"><span><input type="radio" name="billboard-hours" disabled={!form.schedule_available} checked={form.schedule_enabled} onChange={()=>patch({schedule_enabled:true})}/> During business hours only</span></label>{!form.schedule_available && <p className="lt-quiet">Daily scheduling is not available on the server yet.</p>}{form.schedule_enabled && <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:12}}><label className="lt-field">Start time<input type="time" value={form.start_time} onChange={e=>patch({start_time:e.target.value})}/></label><label className="lt-field">End time<input type="time" value={form.end_time} onChange={e=>patch({end_time:e.target.value})}/></label></div>}<p className="lt-quiet">Repeats daily, Philippine time. Wallet refresh delays may affect delivery.</p></>}
+      {guideStep===4 && <><p><strong>Message</strong><br/>{form.message}</p><p><strong>Branches</strong><br/>{form.pins.map(p=>form.branches.find(b=>b.public_id===p.branch_public_id)?.name).join(', ')}</p><p><strong>Active hours</strong><br/>{form.schedule_enabled?form.start_time+' – '+form.end_time:'Always active'}</p><p className="lt-quiet">Saving activates your nearby alerts. Wallet display depends on the device and location permissions.</p></>}
+    </div>
+    {status && <p role="alert" className="lt-status bad">{status}</p>}
+    <div className="lt-actions">{guideStep>0 && <button type="button" className="lt-secondary" disabled={saving} onClick={()=>{setGuideStep(s=>s-1);setStatus('')}}>Back</button>}<button type="button" className="lt-primary" disabled={saving} onClick={guideNext}>{saving?'Saving…':guideStep===4?'Save and continue':'Next'}</button>{guideStep===0 && <button type="button" className="lt-secondary" onClick={()=>setShowAdvanced(true)}>Advanced settings</button>}</div>
+  </section>
 
   const minRadius = form.limits?.min_radius_meters || 100
   const maxRadius = 150
@@ -187,6 +223,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true }) {
 
   return (
     <section className={form.enabled ? 'lt-billboard is-on' : 'lt-billboard is-off'} aria-label="Digital Billboard">
+      {guided && <div className="lt-actions"><button type="button" className="lt-secondary" disabled={saving} onClick={()=>{setShowAdvanced(false);setGuideStep(0)}}>Back to guided setup</button><button type="button" className="lt-secondary" disabled={saving||dirty} onClick={onNext}>Continue</button></div>}
       <header className="lt-billboard-head">
         <p className="lt-kicker">Digital Billboard</p>
         <h1>Nearby alerts</h1>
