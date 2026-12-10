@@ -517,6 +517,7 @@ function CustomerJoin({ API_BASE }) {
                 <span style={styles.guestJoinArrow}>{chevron}</span>
               </button>
             )}
+            {!connectionVerified && menuPublished && <a href={menuHref+'?connect=card'} style={styles.guestWelcomeBtn}>Already have a card? Reconnect</a>}
             <section className="lt-directory-actions" aria-label="Customer services">
             {menuPublished && (
               <a href={menuHref} className="lt-directory-tile" style={styles.guestCard}>
