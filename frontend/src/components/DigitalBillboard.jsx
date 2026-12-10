@@ -32,7 +32,7 @@ function hasPin(pin) {
   return pin && pin.latitude !== '' && pin.latitude != null && pin.longitude !== '' && pin.longitude != null
 }
 
-export default function DigitalBillboard({ API_BASE, user, active = true, guided = false, onNext }) {
+export default function DigitalBillboard({ API_BASE, user, active = true, guided = false, management = false, onNext }) {
   const [form, setForm] = useState(null)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -40,6 +40,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
   const [dirty, setDirty] = useState(false)
   const [openIndex, setOpenIndex] = useState(0)
   const [choice, setChoice] = useState(null)
+  const savedForm=useRef(null)
   const [locating,setLocating]=useState(null)
   const locationRequest=useRef(null)
   useEffect(()=>{setLocating(null);return ()=>{locationRequest.current=null}},[user?.business_slug,user?.token])
@@ -56,7 +57,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
       const res = await authFetch(`${API_BASE}/api/v1/business/${user.business_slug}/geofence`)
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(detailOf(data, 'Could not load Digital Billboard'))
-      setForm({
+      const loaded={
         feature_enabled: !!data.feature_enabled,
         access_message: data.access_message || 'Nearby alerts are not included on this plan.',
         enabled: !!data.enabled,
@@ -73,7 +74,10 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
         pins: data.pins || [],
         branches: data.branches || [],
         limits: { ...(data.limits || {}), min_radius_meters: data.limits?.min_radius_meters || 100, max_radius_meters: 150, max_pins: data.limits?.max_pins || 10 },
-      })
+      }
+      savedForm.current=loaded
+      setForm(loaded)
+      setChoice(management?loaded.enabled:null)
       setDirty(false)
     } catch (err) {
       setError(err.message || 'Could not load Digital Billboard')
@@ -96,7 +100,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
 
   const pinLimit = Math.min(form?.limits?.max_pins || 1, (form?.branches || []).length || 1)
 
-  const save = async (next = form) => {
+  const save = async (next = form, preservePins = false) => {
     if(locationRequest.current){setStatus('Wait for your location to finish loading.');return false}
     if (!next?.feature_enabled) return
     if (next.enabled && !(next.pins || []).some(hasPin)) {
@@ -120,7 +124,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
           pins: (next.pins || []).filter(hasPin).map(pin => ({
             branch_public_id: pin.branch_public_id || '',
             label: pin.label || '',
-            message: next.message || '',
+            message: preservePins?(pin.message||next.message||''):(next.message||''),
             latitude: Number(pin.latitude),
             longitude: Number(pin.longitude),
           })),
@@ -128,7 +132,10 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(detailOf(data, 'Could not save'))
-      setForm(current => ({ ...current, ...data, branches: data.branches || current.branches, limits: data.limits || current.limits }))
+      const updated={...next,...data,branches:data.branches||next.branches,limits:data.limits||next.limits}
+      savedForm.current=updated
+      setForm(updated)
+      if(management)setChoice(updated.enabled)
       setDirty(false)
       setStatus('Settings saved. Wallet updates may take time; device display is not guaranteed.')
       return true
@@ -227,13 +234,23 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
     const problem=guideProblem()
     if(problem){setStatus(problem);return}
     setStatus('')
+    if(management){
+      if(choice===false){
+        if(!savedForm.current?.enabled){setForm(savedForm.current||form);setDirty(false);setStatus('Nearby alerts are off.');return}
+        if(!window.confirm('Turn off nearby alerts? Your saved branch locations and schedule will be kept.'))return
+        await save({...savedForm.current,enabled:false},true)
+        return
+      }
+      await save({...form,enabled:true})
+      return
+    }
     if(choice===false){onNext?.();return}
     if(await save({...form,enabled:true}))onNext?.()
   }
   if(wizard) return <section className="lt-billboard lt-setup-billboard" aria-label="Digital Billboard setup">
-    <header className="lt-billboard-head"><h1>Enable nearby alerts?</h1><p className="lt-quiet">Remind customers about your business when they are nearby.</p></header>
-    <div className="lt-setup-choice">{[[true,'Yes'],[false,'No']].map(([value,label])=><button key={label} type="button" aria-pressed={choice===value} disabled={saving||locating!==null} onClick={()=>choose(value)} className="lt-setup-choice-button">{label}</button>)}</div>
-    {choice===false && <p className="lt-quiet">Skip this setup. Existing settings stay unchanged.</p>}
+    <header className="lt-billboard-head"><h1>{management?'Nearby alerts':'Enable nearby alerts?'}</h1><p className="lt-quiet">Remind customers about your business when they are nearby.</p></header>
+    <div className="lt-setup-choice">{[[true,'Yes'],[false,'No']].map(([value,label])=><button key={label} type="button" aria-pressed={choice===value} disabled={saving||locating!==null} onClick={()=>choose(value)} className="lt-setup-choice-button">{management?(value?'On':'Off'):label}</button>)}</div>
+    {choice===false && <p className="lt-quiet">{management?'Nearby alerts will be off after saving. Your saved locations and schedule stay intact.':'Skip this setup. Existing settings stay unchanged.'}</p>}
     {choice===true && <div className="lt-billboard-card lt-setup-billboard-details">
       <h2>Digital Billboard details</h2>
       <label className="lt-field">Message<textarea rows={3} maxLength={120} disabled={saving} value={form.message} onChange={e=>patch({message:e.target.value})}/></label>
@@ -256,8 +273,8 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
       {form.schedule_enabled && <div className="lt-setup-hours"><label className="lt-field">Start time<input type="time" disabled={saving} value={form.start_time} onChange={e=>patch({start_time:e.target.value})}/></label><label className="lt-field">End time<input type="time" disabled={saving} value={form.end_time} onChange={e=>patch({end_time:e.target.value})}/></label></div>}
       <p className="lt-quiet">Times repeat daily in Philippine time. Saving activates nearby alerts. Wallet display depends on device and location permissions.</p>
     </div>}
-    {status && <p role="alert" className="lt-status bad">{status}</p>}
-    <div className="lt-actions lt-setup-nav"><button type="button" className="lt-primary lt-setup-primary" disabled={saving||locating!==null||choice===null} onClick={guideNext}>{saving?'Saving…':choice===true?'Save and continue':'Next'}</button></div>
+    {status && <p role="status" className={'lt-status '+(status.startsWith('Settings saved')||status==='Nearby alerts are off.'?'good':'bad')}>{status}</p>}
+    <div className="lt-actions lt-setup-nav"><button type="button" className="lt-primary lt-setup-primary" disabled={saving||locating!==null||choice===null} onClick={guideNext}>{saving?'Saving…':management?'Save settings':choice===true?'Save and continue':'Next'}</button></div>
     <button type="button" className="lt-secondary" disabled={saving||locating!==null} onClick={()=>setShowAdvanced(true)}>Advanced settings</button>
   </section>
 
@@ -272,7 +289,7 @@ export default function DigitalBillboard({ API_BASE, user, active = true, guided
 
   return (
     <section className={form.enabled ? 'lt-billboard is-on' : 'lt-billboard is-off'} aria-label="Digital Billboard">
-      {guided && <div className="lt-actions"><button type="button" className="lt-secondary" disabled={saving} onClick={()=>{setShowAdvanced(false)}}>Back to guided setup</button><button type="button" className="lt-secondary" disabled={saving||dirty} onClick={onNext}>Continue</button></div>}
+      {guided && <div className="lt-actions"><button type="button" className="lt-secondary" disabled={saving} onClick={()=>{setShowAdvanced(false);if(management)setChoice(form.enabled)}}>{management?'Back to simple settings':'Back to guided setup'}</button>{!management&&<button type="button" className="lt-secondary" disabled={saving||dirty} onClick={onNext}>Continue</button>}</div>}
       <header className="lt-billboard-head">
         <p className="lt-kicker">Digital Billboard</p>
         <h1>Nearby alerts</h1>

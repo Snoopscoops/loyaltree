@@ -28,3 +28,12 @@ test('guided branch setup offers explicit device location and keeps manual map f
  assert.match(source,/pin===target/)
  assert.match(guided,/disabled=\{saving\|\|locating!==null\|\|choice===null\}/)
 })
+
+test('dashboard uses the same simple editor in management mode',()=>{
+ const owner=readFileSync(new URL('../src/components/OwnerDashboard.jsx',import.meta.url),'utf8')
+ assert.match(owner,/activeTab === 'billboard' && <div className="lt-setup-body lt-billboard-workspace"/)
+ assert.match(owner,/active guided management onNext/)
+ assert.match(source,/setChoice\(management\?loaded.enabled:null\)/)
+ assert.match(source,/await save\(\{\.\.\.savedForm.current,enabled:false\},true\)/)
+ assert.match(source,/management\?'Save settings'/)
+})

@@ -88,3 +88,13 @@
 .lt-inline-menu-details .lt-setup-secondary{width:100%}
 .lt-setup-body .lt-nb fieldset>p,.lt-inline-menu-details>p{margin:0}
 .lt-setup-body .lt-inline-menu .lt-setup-nav>button{width:100%}
+
+/* The dashboard shortcut uses the same simple editor, without onboarding chrome. */
+.lt-billboard-workspace{--lt-ink:#073f36;--lt-muted:#47675e;--lt-primary:#0f766e;--lt-border:#c9dcd3;--lt-radius:10px;width:min(100%,700px);margin:0 auto;padding:0 0 24px;overflow:visible;scrollbar-gutter:auto}
+.lt-billboard-workspace-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 16px}
+.lt-billboard-workspace-head h2{font-size:20px;line-height:1.3;color:#073f36;margin:0;font-weight:700}
+.lt-billboard-workspace .lt-setup-billboard{background:#fff;border:1px solid #dce9e3;border-radius:14px;padding:16px}
+.lt-billboard-workspace .lt-setup-billboard .lt-billboard-head{margin:0}
+.lt-billboard-workspace .lt-setup-billboard .lt-setup-nav>button{width:100%}
+.lt-billboard-workspace .lt-status.good{color:#0f766e}
+@media(max-width:640px){.lt-billboard-workspace{padding:0 0 16px}.lt-billboard-workspace-head h2{font-size:18px}.lt-billboard-workspace .lt-setup-billboard{padding:12px}}
