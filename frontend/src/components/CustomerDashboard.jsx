@@ -267,3 +267,47 @@ export default function CustomerDashboard({ API_BASE, user, onOpen }) {
     </section>
   )
 }
+
+
+export function GuestWifiSetup({API_BASE,user,onNext}) {
+  const [saved,setSaved]=useState(null),[choice,setChoice]=useState(null)
+  const [name,setName]=useState(''),[password,setPassword]=useState('')
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  const url=API_BASE+'/api/v1/business/'+encodeURIComponent(user.business_slug)+'/guest-page'
+  const request=async(options={})=>{
+    const res=await fetch(url,{cache:'no-store',...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+user.token}})
+    const data=await res.json().catch(()=>null)
+    if(!res.ok||!data)throw Error(detailOf(data,'Could not load or save Wi-Fi settings.'))
+    return data
+  }
+  const load=async()=>{
+    setBusy(true);setError('')
+    try{const data=await request();setSaved(data);setChoice(data.wifi_published?true:null);setName(data.wifi_name||'');setPassword(data.wifi_password||'')}
+    catch(e){setError(e.message)}
+    finally{setBusy(false)}
+  }
+  useEffect(()=>{setSaved(null);setChoice(null);setName('');setPassword('');load()},[url,user.token])
+  const next=async()=>{
+    if(choice===null){setError('Choose Yes or No.');return}
+    if(choice&&!name.trim()){setError('Enter your guest Wi-Fi name.');return}
+    setBusy(true);setError('')
+    try{
+      const latest=await request()
+      const updated=await request({method:'POST',body:JSON.stringify({...latest,wifi_published:choice,wifi_name:choice?name.trim():'',wifi_password:choice?password.trim():''})})
+      if(Boolean(updated.wifi_published)!==choice)throw Error('Wi-Fi settings could not be verified.')
+      onNext?.()
+    }catch(e){setError(e.message)}
+    finally{setBusy(false)}
+  }
+  return <section className="lt-cd" aria-label="Customer Wi-Fi setup">
+    <header className="lt-cd-head"><p className="lt-cd-kicker">Customer Wi-Fi</p><h1>Keep your customers connected.</h1><p>Do you offer guest Wi-Fi?</p></header>
+    {error&&<p role="alert" className="lt-cd-status-line bad">{error}</p>}
+    {!saved?<button type="button" className="lt-cd-retry" disabled={busy} onClick={load}>{busy?'Loading…':'Try again'}</button>:<section className="lt-cd-card">
+      <div className="lt-cd-row">{[[true,'Yes'],[false,'No']].map(([value,label])=><button type="button" key={label} aria-pressed={choice===value} disabled={busy} className={choice===value?'lt-cd-show':'lt-cd-outline'} onClick={()=>{setChoice(value);setError('')}}>{label}</button>)}</div>
+      {choice===true&&<><label className="lt-cd-field">Wi-Fi name<input maxLength={80} value={name} disabled={busy} onChange={e=>setName(e.target.value)} placeholder="Guest Wi-Fi"/></label><label className="lt-cd-field">Wi-Fi password (optional)<input maxLength={80} type="text" autoComplete="off" value={password} disabled={busy} onChange={e=>setPassword(e.target.value)}/></label><p className="lt-cd-hint">Anyone who scans your business QR can see these guest network details. Do not enter a private staff or payment network password. This setting applies to the whole business.</p></>}
+      {choice===false&&<p className="lt-cd-hint">Wi-Fi will be hidden and its saved name and password cleared. You can add it later.</p>}
+      <button type="button" className="lt-cd-save" disabled={busy||choice===null} onClick={next}>{busy?'Saving…':'Next'}</button>
+    </section>}
+    <button type="button" className="lt-cd-outline" disabled={busy} onClick={onNext}>Skip for now (keep existing settings)</button>
+  </section>
+}
