@@ -1047,6 +1047,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
   const [staffSearch, setStaffSearch] = useState('')
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingStep, setOnboardingStep] = useState(0)
+  const [setupShareNotice,setSetupShareNotice]=useState('')
   const [announcementsChecked, setAnnouncementsChecked] = useState(false)
   const [analyticsChecked, setAnalyticsChecked] = useState(false)
   const [satisfaction, setSatisfaction] = useState({summary:null, feedback:[]})
@@ -5651,7 +5652,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
       )}
 
       {showOnboarding && (() => {
-        const totalSteps = 7
+        const totalSteps = 8
         const safeStep = Math.min(onboardingStep, totalSteps - 1)
 
         const goNextAfterCard = () => {
@@ -5717,9 +5718,11 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                         : safeStep === 3
                         ? 'Set up reservations (optional)'
                         : safeStep === 4
-                        ? 'Welcome to your dashboard'
+                        ? 'Set up your digital menu or services'
                         : safeStep === 5
-                        ? 'Share your join QR'
+                        ? 'Your business QR'
+                        : safeStep === 6
+                        ? 'Coordinate your free NFC tags'
                         : 'Your business is ready'}
                     </h2>
                   </div>
@@ -5813,83 +5816,47 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                 {safeStep === 2 && <DigitalBillboard API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(3)}/>}
                 {safeStep === 3 && <NativeBookingOwner API_BASE={API_BASE} user={user} guided onNext={()=>setOnboardingStep(4)}/>}
                 {safeStep === 4 && (
-                  <div style={{background:'white',border:'1px solid #e2e8f0',borderRadius:18,padding:'30px 24px',textAlign:'center'}}>
-                    <div style={{fontSize:50,marginBottom:10}}>🌳</div>
-                    <h3 style={{fontSize:24,margin:'0 0 8px',color:'#0f172a'}}>Welcome to your business dashboard</h3>
-                    <p style={{margin:'0 auto 20px',maxWidth:450,color:'#64748b',fontSize:14,lineHeight:1.6}}>
-                      This is your LoyaltyTree command center. Manage customers, staff, rewards, announcements, analytics, billing and your loyalty program here.
-                    </p>
-                    <button type="button" onClick={() => setOnboardingStep(5)} style={{...styles.submitBtn,background:cardExperience.accent}}>Continue to Join QR →</button>
-                  </div>
+                  <QRMenuSection API_BASE={API_BASE} user={user} business={business} authFetch={authFetch} guided onNext={()=>setOnboardingStep(5)} onUpgrade={()=>{closeOnboarding();setActiveTab('billing')}}
+                    renderBuilder={onChanged=><OrderAheadMenuBuilder API_BASE={API_BASE} user={user} business={business} branches={branches} authFetch={authFetch} onChanged={onChanged} setMessage={setMessage} browseOnly/>}/>
                 )}
 
                 {safeStep === 5 && (
-                  <div style={{
-                    background: 'white',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 18,
-                    padding: 24,
-                    textAlign: 'center',
-                  }}>
-                    <p style={{margin: '0 0 18px', color: '#64748b', fontSize: 14, lineHeight: 1.55}}>
-                      Customers scan this QR code to join your program and receive their digital card.
-                    </p>
-
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(selectedJoinUrl)}`}
-                      alt="Customer join QR"
-                      style={{
-                        width: 240,
-                        height: 240,
-                        maxWidth: '100%',
-                        borderRadius: 16,
-                        border: '1px solid #e2e8f0',
-                        padding: 10,
-                        background: 'white',
-                      }}
-                    />
-
-                    <p style={{
-                      margin: '14px auto 18px',
-                      fontSize: 12,
-                      color: '#64748b',
-                      wordBreak: 'break-all',
-                      maxWidth: 440,
-                    }}>
-                      {selectedJoinUrl}
-                    </p>
-
-                    <div style={{display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap'}}>
-                      <button
-                        type="button"
-                        onClick={shareQR}
-                        style={styles.submitBtn}
-                      >
-                        📤 Share QR
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const joinUrl = selectedJoinUrl
-                          navigator.clipboard.writeText(joinUrl)
-                          setMessage('Join link copied!')
-                        }}
-                        style={{...styles.submitBtn, background: '#475569'}}
-                      >
-                        🔗 Copy Join Link
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setOnboardingStep(6)}
-                        style={{...styles.submitBtn, background: cardExperience.accent}}
-                      >
-                        Continue
-                      </button>
-                    </div>
-                  </div>
+                  <section style={{background:'white',border:'1px solid #dce9e3',borderRadius:18,padding:isMobile?16:24,textAlign:'center',color:'#073f36'}}>
+                    <h3 style={{fontSize:23,margin:'0 0 8px'}}>Everything starts with a tap.</h3>
+                    <p style={{color:'#47675e',fontSize:14,lineHeight:1.55}}>Share one business QR. Customers can open your loyalty card, menu, reservations and guest Wi-Fi when those features are enabled.</p>
+                    {nfcJoinUrl ? <>
+                      <img src={joinQrImageUrl(nfcJoinUrl,320)} alt="Business QR code" style={{width:240,height:240,maxWidth:'100%',boxSizing:'border-box',border:'1px solid #dce9e3',borderRadius:16,padding:10,background:'white'}}/>
+                      <p style={{fontSize:12,overflowWrap:'anywhere'}}><a href={nfcJoinUrl} target="_blank" rel="noreferrer" style={{color:'#0f766e'}}>{nfcJoinUrl}</a></p>
+                      <div style={{display:'flex',flexWrap:'wrap',justifyContent:'center',gap:8}}>
+                        <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{try{await navigator.clipboard.writeText(nfcJoinUrl);setSetupShareNotice('Business link copied.')}catch(_){setSetupShareNotice('Select the business link and copy it manually.')}}}>Copy link</button>
+                        <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{try{if(navigator.share)await navigator.share({title:business?.name||user?.business_name||'LoyaltyTree',url:nfcJoinUrl});else{await navigator.clipboard.writeText(nfcJoinUrl);setSetupShareNotice('Business link copied for sharing.')}}catch(e){if(e.name!=='AbortError')setSetupShareNotice('Copy the link above to share it.')}}}>Share</button>
+                        <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={async()=>{const url=joinQrImageUrl(nfcJoinUrl,600);try{const response=await fetch(url);if(!response.ok)throw Error('QR unavailable');const blob=await response.blob();if(!blob.type.startsWith('image/'))throw Error('Invalid QR image');const objectUrl=URL.createObjectURL(blob);const a=document.createElement('a');a.href=objectUrl;a.download='loyaltree-business-qr.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);setSetupShareNotice('QR download started.')}catch(_){setSetupShareNotice('Could not download. Open the printable QR link instead.')}}}>Download QR</button>
+                      </div>
+                      <p style={{fontSize:12}}><a href={joinQrImageUrl(nfcJoinUrl,600)} target="_blank" rel="noreferrer" style={{color:'#0f766e'}}>Open printable QR</a></p>
+                    </>:<p role="alert">Business link is unavailable. Reopen setup after your account loads.</p>}
+                    {setupShareNotice&&<p role="status" style={{fontSize:13,color:'#0f766e'}}>{setupShareNotice}</p>}
+                    <button type="button" disabled={!nfcJoinUrl} onClick={()=>{setSetupShareNotice('');setOnboardingStep(6)}} style={{...styles.submitBtn,background:'#0f766e'}}>Next</button>
+                  </section>
                 )}
 
                 {safeStep === 6 && (
+                  <section style={{background:'white',border:'1px solid #dce9e3',borderRadius:18,padding:isMobile?16:24,color:'#073f36'}}>
+                    <div style={{textAlign:'center',background:'#e7f4ed',padding:18,borderRadius:14}}>
+                      <h3 style={{fontSize:22,margin:'0 0 8px'}}>Let’s get your NFC tags ready.</h3>
+                      <p style={{fontSize:14,lineHeight:1.55,margin:0}}>Coordinate your free NFC tags directly with the LoyaltyTree team. We’ll confirm availability, branch requirements and delivery arrangements with you.</p>
+                    </div>
+                    <p style={{fontSize:13,lineHeight:1.6,color:'#47675e'}}>Your NFC tags use the same business link as your QR. No separate purchase or payment is initiated here.</p>
+                    <div style={{display:'grid',gap:8}}>
+                      <a href={FACEBOOK_SUPPORT_URL} target="_blank" rel="noopener noreferrer" style={{...styles.submitBtn,background:'#0f766e',display:'block',textAlign:'center',textDecoration:'none'}} onClick={()=>{const msg=['Hi LoyaltyTree! I would like to coordinate my free NFC tags.','Business: '+(business?.name||user?.business_name||''),'Business ID: '+(business?.public_id||user?.business_slug||''),'Business link: '+nfcJoinUrl,'Please help me confirm the tag quantity, branch locations and delivery arrangements.'].join('\n');setSetupShareNotice('Messenger opened. Send your request to the team.');navigator.clipboard?.writeText(msg).then(()=>setSetupShareNotice('Request message copied. Paste it into Messenger and send it.')).catch(()=>{})}}>Coordinate free NFC tags</a>
+                      <p style={{fontSize:12,color:'#47675e',margin:0}}>Opening Messenger does not submit an order or confirm shipping. If copying is unavailable, mention your business name and free NFC tags in the chat.</p>
+                      {setupShareNotice&&<p role="status" style={{fontSize:13,color:'#0f766e'}}>{setupShareNotice}</p>}
+                      <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(7)}}>Continue to dashboard</button>
+                      <button type="button" style={{...styles.secondaryActionBtn,color:'#073f36'}} onClick={()=>{setSetupShareNotice('');setOnboardingStep(5)}}>Back to business QR</button>
+                    </div>
+                  </section>
+                )}
+
+                {safeStep === 7 && (
                   <div style={{
                     background: 'white',
                     border: '1px solid #e2e8f0',
@@ -5902,7 +5869,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                       Your LoyaltyTree is ready
                     </h3>
                     <p style={{margin: '0 auto 22px', maxWidth: 430, color: '#64748b', fontSize: 14, lineHeight: 1.6}}>
-                      Your card is configured and your customer join link can now be shared. You can manage your team anytime.
+                      Your card is configured and your business QR can now be shared. You can manage your team, menu and optional features anytime.
                     </p>
 
                     <div style={{
@@ -5919,7 +5886,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
                         {staffSetUp ? '✅ Team set up' : 'Team can be added later'}
                       </div>
                       <div style={{padding: 13, borderRadius: 12, background: '#f0fdf4', color: '#166534', fontWeight: 750, fontSize: 13}}>
-                        ✅ Join QR ready
+                        ✅ Business QR ready
                       </div>
                     </div>
 
