@@ -8,7 +8,7 @@ create table public.coupons(id integer primary key,public_id text,business_id in
 create table public.campaign_coupon_issues(id bigint primary key,coupon_public_id text,campaign_id bigint,business_id integer,customer_id integer,status text,starts_at date,expires_at date,reward_type text,reward_value numeric,min_redemption_spend numeric,applicable_product_text text,redeemed_at timestamptz,redemption_branch_id integer,redemption_gross_amount numeric,discount_amount numeric,redemption_net_amount numeric);
 create table public.campaign_activity(campaign_id bigint,campaign_issue_id bigint,business_id bigint,customer_id bigint,branch_id bigint,activity_type text,gross_amount numeric,discount_amount numeric,source_transaction_id text,metadata jsonb);
 create table public.menu_counter_orders(public_id text primary key,business_id bigint,branch_public_id text,member_customer_public_id text,items jsonb,total numeric,status text,payment_status text,payment_method text,batch_a_stock_tracked boolean,parent_order_public_id text,checkout_reward_kind text default '',checkout_reward_id text default '',checkout_reward_name text default '');
-create table public.pos_coupon_reservations(id uuid primary key,coupon_id integer,status text,expires_at timestamptz);
+create table public.pos_coupon_reservations(id uuid primary key,coupon_id integer,status text,expires_at timestamptz,branch_id integer);
 create table public.pos_redemption_codes(reservation_id uuid,kind text,status text);
 CREATE OR REPLACE FUNCTION public.menu_lock_counter_order(p_business_id bigint, p_branch text, p_order_public_id text)
  RETURNS menu_counter_orders
@@ -237,4 +237,24 @@ begin
   v:=public.campaign_issue_daily_batch(8,100);
   if (v->>'issued')::integer<>0 then raise exception 'paused campaign issued';end if;
   if has_function_privilege('anon','public.campaign_issue_daily_batch(bigint,integer)','execute') then raise exception 'unsafe daily grants';end if;
+end $$;
+
+do $$
+declare v jsonb; v_coupon integer;
+begin
+  insert into public.campaigns(id,business_id,status,scope,public_id,name,coupon_start_date,coupon_end_date,reward_type,reward_value,redemption_window)
+  select 9,business_id,'active','selected_branches','daily-branch-fixture',name,coupon_start_date,coupon_end_date,reward_type,reward_value,redemption_window
+  from public.campaigns where id=8;
+  insert into public.campaign_branches values(9,200);
+  v:=public.campaign_issue_daily_batch(9,100);
+  if (v->>'issued')::integer<>0 then raise exception 'cross merchant branch accepted';end if;
+  insert into public.campaign_branches values(9,100);
+  v:=public.campaign_issue_daily_batch(9,100);
+  if (v->>'issued')::integer<>2 then raise exception 'branch campaign did not issue to both members';end if;
+  select c.id into v_coupon from public.coupons c join public.campaign_coupon_issues i on i.coupon_public_id=c.public_id where i.campaign_id=9 and i.customer_id=10;
+  begin
+    insert into public.pos_coupon_reservations(id,coupon_id,status,expires_at,branch_id) values('00000000-0000-0000-0000-000000000009',v_coupon,'reserved',now()+interval '10 minutes',101);
+    raise exception 'wrong branch daily POS reservation accepted';
+  exception when check_violation then null;end;
+  insert into public.pos_coupon_reservations(id,coupon_id,status,expires_at,branch_id) values('00000000-0000-0000-0000-000000000010',v_coupon,'reserved',now()+interval '10 minutes',100);
 end $$;
