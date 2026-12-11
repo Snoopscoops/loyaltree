@@ -46,6 +46,7 @@ def test_browser_login_stamp_redeem_and_add(hybrid):
     # reward balance on redemption (legacy behavior). Other balances untouched.
     responses = []
     count = 9
+    rendered_page = cashier_html(hybrid)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         page = browser.new_page()
@@ -56,7 +57,7 @@ def test_browser_login_stamp_redeem_and_add(hybrid):
             req=route.request
             url=req.url
             if url=="http://cashier.test/stamp/fake-card":
-                route.fulfill(status=200,content_type="text/html",body=cashier_html(hybrid))
+                route.fulfill(status=200,content_type="text/html",body=rendered_page)
                 return
             base="http://cashier.test/api/v1/business/test-business/"
             if url==base+"staff/session":
