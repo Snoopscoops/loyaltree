@@ -23,7 +23,7 @@ export function readKnownCard(storage, businessIds) {
       try {
         const saved = JSON.parse(raw)
         if (saved && typeof saved.customerId === 'string' && saved.customerId) {
-          return { businessId: id, customerId: saved.customerId, name: String(saved.name || ''), token: safeGet(storage, menuCardKey(id)) }
+          return { businessId: id, customerId: saved.customerId, name: String(saved.name || ''), token: safeGet(storage, menuCardKey(id)), ...(saved.recovery === true ? { recovery: true } : {}) }
         }
       } catch { /* bad value; ignore it */ }
     }
@@ -36,6 +36,16 @@ export function readKnownCard(storage, businessIds) {
 export function rememberJoinedCard(storage, businessId, customerId, name) {
   if (!businessId || !customerId) return
   try { storage?.setItem(joinCardKey(businessId), JSON.stringify({ customerId: String(customerId), name: String(name || '').slice(0, 80), savedAt: new Date().toISOString() })) } catch { /* storage is optional */ }
+}
+
+// Only called after successful OTP and program verification.
+export function rememberConnectedCard(storage, joinId, card) {
+  if (!joinId || !card?.customer_public_id || !card?.token) return
+  try {
+    storage?.setItem(menuCardKey(joinId), card.token)
+    storage?.setItem(menuCardNameKey(joinId), String(card.name || '').slice(0, 80))
+    storage?.setItem(joinCardKey(joinId), JSON.stringify({ customerId: String(card.customer_public_id), name: String(card.name || '').slice(0, 80), recovery: true }))
+  } catch { /* Current page can still display the verified card. */ }
 }
 
 export function forgetKnownCard(storage, businessIds) {
