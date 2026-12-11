@@ -69,7 +69,7 @@
   min-height: 110px;
   padding: 13px !important;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-start;
   gap: 0 !important;
   text-align: left;
@@ -134,7 +134,8 @@
   .lt-directory-v2 .lt-directory-actions > .lt-nb-reservation:has(.lt-nb-entry[aria-expanded=true],.lt-nb-receipt-summary) {
     grid-column: 1 / -1;
   }
-  .lt-directory-v2 .lt-directory-actions .lt-nb-entry[aria-expanded=true] {
+  .lt-directory-v2 .lt-directory-actions .lt-nb-entry[aria-expanded=true],
+  .lt-directory-v2 .lt-directory-actions > .lt-nb-reservation:has(.lt-nb-receipt-summary) > .lt-nb-entry {
     height: auto;
   }
   .lt-directory-v2 .lt-directory-actions .lt-nb-entry[aria-expanded=true] .lt-nb-chevron {
