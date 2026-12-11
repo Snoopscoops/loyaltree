@@ -5,7 +5,7 @@ import { useParams } from 'react-router-dom'
 import { readBenefitsSession } from './benefitsModel'
 import { requestJsonResponse } from './requestTimeout'
 import { findTikTokLink } from './guestTikTok.js'
-import { readKnownCard, rememberJoinedCard, forgetKnownCard, welcomeTitle, cardProgress, sameBusiness } from './joinWelcomeModel'
+import { readKnownCard, rememberJoinedCard, rememberConnectedCard, forgetKnownCard, welcomeTitle, cardProgress, sameBusiness } from './joinWelcomeModel'
 
 const EMPLOYEE_POSITION_OPTIONS = [
   'Manager', 'Supervisor / Team Lead', 'Admin / Office Staff', 'Cashier',
@@ -100,6 +100,66 @@ function SignaturePad({ value, onChange, color = '#0f766e' }) {
   )
 }
 
+
+function ConnectExistingCard({ apiBase, slug, onConnected, onClose }) {
+  const [email,setEmail]=useState('')
+  const [challenge,setChallenge]=useState('')
+  const [masked,setMasked]=useState('')
+  const [code,setCode]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const controller=useRef(null)
+  useEffect(()=>()=>controller.current?.abort(),[])
+  const request=async (action,body,signal)=>{
+    const {response,payload}=await requestJsonResponse(fetch,`${apiBase}/api/v1/public/business/${encodeURIComponent(slug)}/card/${action}`,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal,cache:'no-store'
+    })
+    if(!response.ok)throw new Error(typeof payload?.detail==='string'?payload.detail:'Unable to connect your card. Please try again.')
+    return payload
+  }
+  const run=async (action)=>{
+    if(busy)return
+    const current=new AbortController()
+    controller.current?.abort()
+    controller.current=current
+    setBusy(true);setError('')
+    try {
+      if(action==='request'){
+        const result=await request('request',{email:email.trim()},current.signal)
+        if(current.signal.aborted)return
+        if(!result?.challenge)throw new Error('Unable to request a code.')
+        setChallenge(result.challenge);setMasked(result.email_masked || email.trim());setCode('')
+      }else{
+        const result=await request('verify',{challenge,code},current.signal)
+        if(current.signal.aborted)return
+        await onConnected(result,current.signal)
+      }
+    }catch(err){if(!current.signal.aborted)setError(err.message || 'Could not connect your card. Try again.')}
+    finally{if(!current.signal.aborted)setBusy(false)}
+  }
+  const close=()=>{controller.current?.abort();onClose()}
+  return <section style={styles.connectForm} aria-label="Connect your existing card">
+    <div style={styles.connectHeader}>
+      <strong style={styles.connectTitle}>{challenge?'Verify your email':'Connect your card'}</strong>
+      <button type="button" aria-label="Close card connection" onClick={close} style={styles.connectClose}>×</button>
+    </div>
+    <p style={styles.connectHint}>{challenge?`If a card is registered, a 6-digit code was sent to ${masked}. Enter it below.`:'Enter the email you used to register your loyalty card.'}</p>
+    <form onSubmit={e=>{e.preventDefault();run(challenge?'verify':'request')}} style={styles.connectFields}>
+      {challenge?<label style={styles.connectLabel}>Verification code
+        <input style={{...styles.connectInput,letterSpacing:5}} type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={code} onChange={e=>setCode(e.target.value.replace(/[^0-9]/g,'').slice(0,6))} disabled={busy}/>
+      </label>:<label style={styles.connectLabel}>Email address
+        <input style={styles.connectInput} type="email" autoComplete="email" required maxLength={200} placeholder="Enter your email address" value={email} onChange={e=>setEmail(e.target.value)} disabled={busy}/>
+      </label>}
+      {error&&<p role="alert" style={{...styles.connectHint,color:'#b91c1c'}}>{error}</p>}
+      <button type="submit" disabled={busy || (challenge?code.length!==6:!email.trim())} style={styles.connectPrimary}>{busy?'Please wait…':challenge?'Connect my card':'Send verification code'}</button>
+    </form>
+    {challenge&&<div style={styles.connectActions}>
+      <button type="button" onClick={()=>{setChallenge('');setCode('');setError('')}} disabled={busy} style={styles.connectTextButton}>Change email</button>
+      <button type="button" onClick={()=>run('request')} disabled={busy} style={styles.connectTextButton}>Resend code</button>
+    </div>}
+    {challenge&&<p style={styles.connectHint}>Code expires in 10 minutes.</p>}
+  </section>
+}
 
 function CustomerJoin({ API_BASE }) {
   const { businessSlug } = useParams()
@@ -224,6 +284,8 @@ function CustomerJoin({ API_BASE }) {
   })()
 
   const [connectionRetry, setConnectionRetry] = useState(0)
+  const [connectOpen, setConnectOpen] = useState(false)
+  useEffect(()=>setConnectOpen(false),[businessSlug])
   useEffect(()=>{
     const controller = new AbortController()
     setBusinessInfo(null)
@@ -280,7 +342,8 @@ function CustomerJoin({ API_BASE }) {
       const liveName = String(payload?.customer?.name || name || '')
       setKnownCard({ ...candidate, customerId: id, name: liveName })
       setKnownProgress(cardProgress(payload))
-      rememberJoinedCard(storage, businessSlug, id, liveName)
+      if (candidate.recovery) rememberConnectedCard(storage, businessSlug, {customer_public_id:id,name:liveName,token:candidate.token})
+      else rememberJoinedCard(storage, businessSlug, id, liveName)
       setConnectionVerified(true)
       setConnectionIssue(false)
       return true
@@ -290,6 +353,14 @@ function CustomerJoin({ API_BASE }) {
       for (const candidate of candidates) {
         if (controller.signal.aborted) return
         try {
+          if (candidate.recovery) {
+            if (!candidate.token) continue
+            const verified = await fetch(`${API_BASE}/api/v1/public/business/${encodeURIComponent(businessSlug)}/card`, {headers:{Authorization:`Bearer ${candidate.token}`},signal:controller.signal,cache:'no-store'})
+            if (!verified.ok) continue
+            const body = await verified.json()
+            if (body.customer_public_id === candidate.customerId && await loadCustomer(body.customer_public_id,body.name,candidate)) return
+            continue
+          }
           if (candidate.customerId && await loadCustomer(candidate.customerId, candidate.name, candidate)) return
         } catch { /* retain saved identifier */ }
         if (candidate.token) {
@@ -305,6 +376,25 @@ function CustomerJoin({ API_BASE }) {
     })()
     return () => controller.abort()
   }, [API_BASE, businessSlug, businessInfo?.public_id, businessInfo?.program_public_id, connectionRetry])
+
+  const connectVerifiedCard = async (card, signal) => {
+    if (!card?.customer_public_id || !card?.token || !businessInfo?.public_id || card.program_public_id !== businessInfo.program_public_id) throw new Error('This card belongs to a different loyalty program.')
+    const response = await fetch(`${API_BASE}/api/v1/customer/${encodeURIComponent(card.customer_public_id)}`,{signal,cache:'no-store'})
+    if (!response.ok) throw new Error('Could not load your saved card. Request a new code if needed.')
+    const payload=await response.json()
+    if (!payload?.customer || payload?.business?.public_id !== businessInfo.public_id || payload?.program?.public_id !== businessInfo.program_public_id) throw new Error('Could not verify your existing card.')
+    if (signal.aborted) return
+    const liveName=String(payload.customer.name || card.name || '')
+    try {
+      rememberConnectedCard(window.localStorage,businessSlug,{...card,name:liveName})
+    } catch { /* optional storage */ }
+    setKnownCard({businessId:businessSlug,customerId:card.customer_public_id,name:liveName,token:card.token,recovery:true})
+    setKnownProgress(cardProgress(payload))
+    setConnectionIssue(false)
+    setConnectionVerified(true)
+    setConnectOpen(false)
+    window.dispatchEvent(new CustomEvent('lt-menu-card-change',{detail:{business:businessSlug,card:{...card,name:liveName}}}))
+  }
 
   const switchCard = () => {
     try { forgetKnownCard(window.localStorage, welcomeIds) } catch { /* ignore */ }
@@ -517,7 +607,16 @@ function CustomerJoin({ API_BASE }) {
                 <span style={styles.guestJoinArrow}>{chevron}</span>
               </button>
             )}
-            {!connectionVerified && menuPublished && <a href={menuHref+'?connect=card'} style={styles.guestWelcomeBtn}>Already have a card? Reconnect</a>}
+            {!connectionVerified && businessInfo?.program_public_id && (
+              connectOpen ? <ConnectExistingCard key={businessSlug} apiBase={API_BASE} slug={businessSlug} onConnected={connectVerifiedCard} onClose={()=>setConnectOpen(false)} /> :
+              <div style={styles.connectRow}>
+                <span style={styles.guestCopy}>
+                  <strong style={styles.connectTitle}>Already have a card?</strong>
+                  <span style={styles.connectHint}>Link your existing loyalty card.</span>
+                </span>
+                <button type="button" style={styles.connectButton} onClick={()=>setConnectOpen(true)}>Connect card</button>
+              </div>
+            )}
             <section className="lt-directory-actions" aria-label="Customer services">
             {menuPublished && (
               <a href={menuHref} className="lt-directory-tile" style={styles.guestCard}>
@@ -1130,6 +1229,19 @@ const styles = {
   guestWelcomeCount: { display: 'block', marginTop: 8, fontSize: 15, fontWeight: 800, color: '#073f36' },
   guestBarTrack: { display: 'block', width: '100%', height: 8, marginTop: 6, borderRadius: 99, background: 'rgba(15,118,110,.15)', overflow: 'hidden' },
   guestBarFill: { display: 'block', height: '100%', borderRadius: 99, background: '#0f766e' },
+  connectRow: { display:'flex', alignItems:'center', justifyContent:'space-between', gap:10, padding:'12px 14px', border:'1px solid rgba(15,118,110,.25)', borderRadius:18, background:'#e7f5ef' },
+  connectTitle: {display:'block',fontSize:15,fontWeight:800,color:'#0f172a',letterSpacing:'-.02em'},
+  connectHint: {display:'block',margin:'3px 0 0',fontSize:12,lineHeight:1.45,color:'#475569'},
+  connectButton: {border:0,borderRadius:99,background:'#075e50',color:'#fff',fontSize:13,fontWeight:800,padding:'10px 14px',whiteSpace:'nowrap',cursor:'pointer',flexShrink:0},
+  connectForm: {display:'grid',gap:10,padding:16,border:'1px solid rgba(15,118,110,.25)',borderRadius:18,background:'#f0faf5'},
+  connectHeader: {display:'flex',alignItems:'center',justifyContent:'space-between',gap:10},
+  connectClose: {background:'none',border:0,color:'#475569',fontSize:24,cursor:'pointer',lineHeight:1},
+  connectFields: {display:'grid',gap:10},
+  connectLabel: {display:'grid',gap:6,color:'#0f172a',fontSize:13,fontWeight:700},
+  connectInput: {width:'100%',boxSizing:'border-box',border:'1px solid #bfd8cf',borderRadius:10,background:'#fff',color:'#0f172a',padding:'12px',fontSize:16},
+  connectPrimary: {border:0,borderRadius:10,background:'#075e50',color:'#fff',padding:12,fontSize:14,fontWeight:800,cursor:'pointer'},
+  connectActions: {display:'flex',justifyContent:'space-between',gap:8},
+  connectTextButton: {background:'none',border:0,color:'#0f766e',fontSize:12,fontWeight:700,cursor:'pointer',padding:0},
   guestWelcomeBtn: { display: 'inline-block', marginTop: 12, padding: '10px 16px', borderRadius: 12, background: '#0f766e', color: '#fff', fontSize: 13, fontWeight: 800, textDecoration: 'none' },
   guestNotYou: { marginTop: 10, padding: 0, border: 0, background: 'none', color: '#475569', fontSize: 12, textDecoration: 'underline', cursor: 'pointer', fontFamily: 'inherit' },
   guestCard: {
