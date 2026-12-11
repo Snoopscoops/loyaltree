@@ -283,6 +283,7 @@ function CustomerJoin({ API_BASE }) {
     }
   })()
 
+  const connectionCheck = useRef(null)
   const [connectionRetry, setConnectionRetry] = useState(0)
   const [connectOpen, setConnectOpen] = useState(false)
   useEffect(()=>setConnectOpen(false),[businessSlug])
@@ -331,6 +332,7 @@ function CustomerJoin({ API_BASE }) {
     setConnectionVerified(false)
     if (!found || !businessInfo?.public_id) return undefined
     const controller = new AbortController()
+    connectionCheck.current = controller
     const retryable = () => { if (!controller.signal.aborted) setConnectionIssue(true) }
     const loadCustomer = async (id, name, candidate) => {
       const response = await fetch(`${API_BASE}/api/v1/customer/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
@@ -378,12 +380,13 @@ function CustomerJoin({ API_BASE }) {
   }, [API_BASE, businessSlug, businessInfo?.public_id, businessInfo?.program_public_id, connectionRetry])
 
   const connectVerifiedCard = async (card, signal) => {
-    if (!card?.customer_public_id || !card?.token || !businessInfo?.public_id || card.program_public_id !== businessInfo.program_public_id) throw new Error('This card belongs to a different loyalty program.')
+    if (!card?.customer_public_id || !card?.token || !businessInfo?.public_id || (card.program_public_id || null) !== (businessInfo.program_public_id || null)) throw new Error('This card belongs to a different loyalty program.')
     const response = await fetch(`${API_BASE}/api/v1/customer/${encodeURIComponent(card.customer_public_id)}`,{signal,cache:'no-store'})
     if (!response.ok) throw new Error('Could not load your saved card. Request a new code if needed.')
     const payload=await response.json()
-    if (!payload?.customer || payload?.business?.public_id !== businessInfo.public_id || payload?.program?.public_id !== businessInfo.program_public_id) throw new Error('Could not verify your existing card.')
+    if (!payload?.customer || payload?.business?.public_id !== businessInfo.public_id || (payload?.program?.public_id || null) !== (businessInfo.program_public_id || null) || String(payload?.program?.id) !== String(card.program_id)) throw new Error('Could not verify your existing card.')
     if (signal.aborted) return
+    connectionCheck.current?.abort()
     const liveName=String(payload.customer.name || card.name || '')
     try {
       rememberConnectedCard(window.localStorage,businessSlug,{...card,name:liveName})
@@ -607,7 +610,7 @@ function CustomerJoin({ API_BASE }) {
                 <span style={styles.guestJoinArrow}>{chevron}</span>
               </button>
             )}
-            {!connectionVerified && businessInfo?.program_public_id && (
+            {!connectionVerified && businessInfo?.public_id && (
               connectOpen ? <ConnectExistingCard key={businessSlug} apiBase={API_BASE} slug={businessSlug} onConnected={connectVerifiedCard} onClose={()=>setConnectOpen(false)} /> :
               <div style={styles.connectRow}>
                 <span style={styles.guestCopy}>
