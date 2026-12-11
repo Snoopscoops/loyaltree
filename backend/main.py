@@ -29620,20 +29620,40 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Staff verification failed: {str(e)}")
 
+    def reject_stamp(status_code, reason, detail, balance=None, action='stamp_add'):
+        # Only record customer/staff attribution after this business's
+        # session or PIN has been validated. No credentials in diagnostics.
+        print(json.dumps({
+            'event': 'stamp_rejected', 'business_slug': public_id,
+            'customer_id': customer.get('id'), 'staff_id': stamping_staff_id,
+            'actor_type': _audit_actor(stamping_staff_id, req.as_owner),
+            'status_code': status_code, 'reason': reason,
+            'ts': datetime.utcnow().isoformat() + 'Z',
+        }))
+        rejected = start_transaction_audit(
+            business_id=business.get('id'), customer_id=customer.get('id'),
+            staff_id=stamping_staff_id, branch_id=stamping_branch_id,
+            actor_type=_audit_actor(stamping_staff_id, req.as_owner),
+            action=action, delta=0, balance_before=balance,
+            metadata={'rejected_before_mutation': True},
+        )
+        fail_transaction_audit(rejected, reason)
+        raise HTTPException(status_code=status_code, detail=detail)
+
     program = safe_get_customer_program(customer, business.get('id'))
     if program and not program_uses_stamps(program):
-        raise HTTPException(status_code=400, detail="This card does not use stamps. Use its configured loyalty action instead.")
+        reject_stamp(400, "stamps_not_enabled", "This card does not use stamps. Use its configured loyalty action instead.")
 
     reward_stamp_enabled = bool(program and program_reward_uses_stamps(program))
     tier_stamp_enabled = bool(program and tier_stamps_enabled(program))
     if not reward_stamp_enabled and not tier_stamp_enabled:
-        raise HTTPException(status_code=400, detail="This card does not use stamps. Use its configured loyalty action instead.")
+        reject_stamp(400, "stamps_not_enabled", "This card does not use stamps. Use its configured loyalty action instead.")
 
     requested_stamp_kind = (req.stamp_kind or '').strip().lower() if req.stamp_kind else None
     if requested_stamp_kind == 'tier' and not tier_stamp_enabled:
-        raise HTTPException(status_code=400, detail="Tier-by-Stamps is not enabled for this card")
+        reject_stamp(400, "tier_stamps_not_enabled", "Tier-by-Stamps is not enabled for this card", action="tier_stamp")
     if requested_stamp_kind == 'reward' and not reward_stamp_enabled:
-        raise HTTPException(status_code=400, detail="Redeemable Stamp rewards are not enabled for this card")
+        reject_stamp(400, "reward_stamps_not_enabled", "Redeemable Stamp rewards are not enabled for this card")
 
     # When only one stamp engine exists, old clients do not need to send a kind.
     # If both exist, omitted kind remains the legacy reward-stamp action.
@@ -29644,7 +29664,7 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
 
     if use_tier_stamp:
         if bool((program or {}).get('tier_stamp_once_per_day')) and tier_stamped_today(business.get('id'), customer.get('id')):
-            raise HTTPException(status_code=409, detail="This customer already received a Tier stamp today. One Tier stamp per day is enabled.")
+            reject_stamp(409, "tier_daily_limit", "This customer already received a Tier stamp today. One Tier stamp per day is enabled.", action="tier_stamp")
         old_count = tier_stamp_value(customer, program)
         old_tier = get_vip_tier(customer, program)
         new_count = old_count + 1
@@ -29715,15 +29735,14 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
     rewards = get_stamp_rewards(program)
     goal = int(rewards[-1]['stamps'])
     if bool((program or {}).get('stamp_once_per_day')) and stamped_today(business.get('id'), customer.get('id')):
-        raise HTTPException(status_code=409, detail="This customer already received a stamp today. One stamp per day is enabled.")
+        reject_stamp(409, "stamp_daily_limit", "This customer already received a stamp today. One stamp per day is enabled.")
 
     # Recover an already redeemed final milestone left full by the old handler.
     # Do this only on an authorized stamp request, with all claims verified.
     customer = reset_completed_standalone_stamp_cycle(customer, program, rewards)
     old_count = int(customer.get('stamp_count') or 0)
     if old_count >= goal:
-        print(f"STAMP REJECTED: business={public_id}, customer={req.customer_public_id}, reason=maximum_milestone, count={old_count}, goal={goal}")
-        raise HTTPException(status_code=409, detail=f"Maximum stamp milestone reached ({goal}/{goal}). Redeem any available reward; additional normal stamps are disabled.")
+        reject_stamp(409, "maximum_milestone", f"Maximum stamp milestone reached ({goal}/{goal}). Redeem any available reward; additional normal stamps are disabled.", balance=old_count)
     new_count = old_count + 1
     newly_reached = [r for r in rewards if old_count < int(r['stamps']) <= new_count]
     available_rewards = get_available_stamp_rewards({**customer, 'stamp_count': new_count}, program)
