@@ -53025,6 +53025,13 @@ register_menu_card_routes(app, db=supabase, get_business=safe_get_business,
     get_customer_by_public_id=safe_get_customer, get_program=safe_get_customer_program,
     get_redeemables=get_current_card_redeemables,
     uses_points=program_reward_uses_points, uses_stamps=program_reward_uses_stamps)
+# Join-page recovery is available independently of the QR Menu plan feature.
+try:
+    from .join_card_connection import register_join_card_routes
+except ImportError:
+    from join_card_connection import register_join_card_routes
+register_join_card_routes(app, db=supabase, get_business=safe_get_business,
+    get_program=safe_get_loyalty_program, split_slug=split_program_join_slug, send_email=send_email)
 # LoyaltyTree V6: merchant-owned reward rules and verified cash checkout quotes.
 try:
     from .menu_reward_routes_v6 import register_menu_reward_v6_routes, price_public_reward as _price_public_reward_v6, order_reward_discount as _order_reward_discount_v6
