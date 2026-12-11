@@ -643,9 +643,6 @@ function CustomerJoin({ API_BASE }) {
               </a>
             )}
             <NativeBookingCustomer key={slug} apiBase={API_BASE} slug={slug} />
-            {connectionVerified && knownCard?.customerId && <a className="lt-directory-tile" style={styles.guestCard} href={`${API_BASE}/wallet/${encodeURIComponent(knownCard.customerId)}`}>
-              <span style={styles.guestCopy}><span style={styles.guestKickerMuted}>Loyalty</span><strong style={styles.guestCardTitle}>My rewards</strong><span style={styles.guestHint}>View your card and rewards.</span></span><span style={styles.guestArrow}>{chevron}</span>
-            </a>}
             {connectionVerified && menuPublished && knownCard?.token && <a className="lt-directory-tile" style={styles.guestCard} href={menuHref+'?view=activity'}>
               <span style={styles.guestCopy}><span style={styles.guestKickerMuted}>Your history</span><strong style={styles.guestCardTitle}>Activity</strong><span style={styles.guestHint}>Orders and loyalty activity.</span></span><span style={styles.guestArrow}>{chevron}</span>
             </a>}
