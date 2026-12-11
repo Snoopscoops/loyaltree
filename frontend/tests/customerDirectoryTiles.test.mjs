@@ -13,3 +13,11 @@ test('service link and reservation share size and typography without wrapping wo
   assert.match(css, /\.lt-directory-actions \.lt-nb-chevron\s*\{\s*display: none !important/)
   assert.match(css, /:has\(\.lt-nb-entry\[aria-expanded=true\],\.lt-nb-receipt-summary\)\s*\{\s*grid-column: 1 \/ -1/)
 })
+
+test('customer dashboard keeps the primary card button without a duplicate rewards tile', () => {
+  const source = readFileSync(new URL('../src/components/CustomerJoin.jsx', import.meta.url), 'utf8')
+  assert.match(source, />View my card<\/a>/)
+  assert.doesNotMatch(source, />My rewards<\/strong>/)
+  assert.match(source, />Order now<\/strong>/)
+  assert.match(source, />Activity<\/strong>/)
+})
