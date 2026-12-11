@@ -101,6 +101,90 @@ function SignaturePad({ value, onChange, color = '#0f766e' }) {
 }
 
 
+const dashboardRecoveryKey = slug => `lt-dashboard-card:${slug}`
+
+function ConnectExistingCard({ apiBase, slug, onConnected }) {
+  const [open, setOpen] = useState(false)
+  const [email, setEmail] = useState('')
+  const [challenge, setChallenge] = useState('')
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [retryAt, setRetryAt] = useState(0)
+  const [now, setNow] = useState(Date.now())
+  const pending = useRef(null)
+  useEffect(() => () => pending.current?.abort(), [])
+  useEffect(() => {
+    if (!retryAt) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [retryAt])
+  const remaining = Math.max(0, Math.ceil((retryAt - now) / 1000))
+  const endpoint = `${apiBase}/api/v1/public/business/${encodeURIComponent(slug)}/card`
+  const send = async (verify) => {
+    if (pending.current || (!verify && remaining)) return
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(true)
+    setMessage('')
+    const timeout = window.setTimeout(() => controller.abort(), 20000)
+    try {
+      const response = await fetch(endpoint + (verify ? '/verify' : '/request'), {
+        method: 'POST', cache: 'no-store', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(verify ? { email: email.trim(), challenge_id: challenge, code } : { email: email.trim() }),
+      })
+      const data = await response.json()
+      if (controller.signal.aborted) return
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Please check your details and try again.')
+      if (verify) {
+        if (!data.token || !data.customer_public_id) throw new Error('Card connection could not be verified.')
+        onConnected(data.token)
+        setOpen(false)
+        setEmail('')
+        setChallenge('')
+        setCode('')
+      } else {
+        if (!data.challenge_id) throw new Error('Could not request a code. Try again.')
+        setChallenge(data.challenge_id)
+        setCode('')
+        setNow(Date.now())
+        setRetryAt(Date.now() + Math.max(60, Number(data.retry_after) || 60) * 1000)
+        setMessage('If a matching card exists, a code has been sent. Check your email and spam folder.')
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) setMessage(err.message || 'Connection unavailable. Please try again.')
+    } finally {
+      window.clearTimeout(timeout)
+      if (pending.current === controller) {
+        pending.current = null
+        setBusy(false)
+        if (controller.signal.aborted) setMessage('Connection timed out. Please try again.')
+      }
+    }
+  }
+  if (!open) return <button type="button" style={{...styles.guestWelcomeBtn, width:'100%', border:0, cursor:'pointer', marginTop:0}} onClick={() => setOpen(true)}>Connect Your Card</button>
+  return (
+    <form style={{...styles.guestWelcome, gap:10, background:'#fff'}} onSubmit={event => {event.preventDefault(); send(Boolean(challenge))}}>
+      <strong style={styles.guestJoinTitle}>{challenge ? 'Verify your email' : 'Connect Your Card'}</strong>
+      <span style={styles.guestHint}>{challenge ? 'Enter the 6-digit code. It expires in 10 minutes.' : 'Already have a card? Enter the email you registered with.'}</span>
+      {challenge ? <>
+        <label style={styles.label} htmlFor="lt-recovery-code">Verification code</label>
+        <input id="lt-recovery-code" style={styles.input} inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g,'').slice(0,6))} required pattern="[0-9]{6}" disabled={busy}/>
+      </> : <>
+        <label style={styles.label} htmlFor="lt-recovery-email">Registered email</label>
+        <input id="lt-recovery-email" style={styles.input} type="email" autoComplete="email" maxLength={200} value={email} onChange={e => setEmail(e.target.value)} required disabled={busy}/>
+      </>}
+      {message && <span role="status" style={styles.guestHint}>{message}</span>}
+      <button type="submit" style={{...styles.guestWelcomeBtn, border:0, width:'100%', marginTop:0, opacity:busy ? 0.6 : 1}} disabled={busy || (challenge ? code.length !== 6 : !email.trim() || remaining > 0)}>{busy ? 'Please wait…' : challenge ? 'Verify & Connect' : 'Send code'}</button>
+      {challenge && <button type="button" style={styles.guestNotYou} disabled={busy || remaining > 0} onClick={() => send(false)}>{remaining ? 'Resend in '+remaining+'s' : 'Resend code'}</button>}
+      {challenge && <button type="button" style={styles.guestNotYou} disabled={busy} onClick={() => {setChallenge('');setCode('');setMessage('')}}>Use another email</button>}
+      <button type="button" style={styles.guestNotYou} disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+      <span style={styles.guestHint}>Your card stays connected for 180 days on this browser.</span>
+    </form>
+  )
+}
+
 function CustomerJoin({ API_BASE }) {
   const { businessSlug } = useParams()
   const [benefitsConfig, setBenefitsConfig] = useState(null)
@@ -258,11 +342,21 @@ function CustomerJoin({ API_BASE }) {
     try { return readKnownCard(window.localStorage, [businessSlug]) } catch { return null }
   })
   const [knownProgress, setKnownProgress] = useState(null)
+  const [recoverySession, setRecoverySession] = useState(null)
+  const connectRecoveredCard = token => {
+    try { window.localStorage.setItem(dashboardRecoveryKey(businessSlug), token) } catch { /* current page can still use the verified session */ }
+    setRecoverySession({ slug: businessSlug, token })
+    setConnectionVerified(false)
+    setKnownProgress(null)
+  }
   useEffect(() => {
     let storage = null
     try { storage = window.localStorage } catch { storage = null }
     const candidates = [...new Set(welcomeIds.filter(Boolean))].map(id => readKnownCard(storage, [id])).filter(Boolean)
-    const found = candidates[0]
+    let savedRecoveryToken = ''
+    try { savedRecoveryToken = storage?.getItem(dashboardRecoveryKey(businessSlug)) || '' } catch { /* storage blocked */ }
+    const recoveryToken = recoverySession?.slug === businessSlug ? recoverySession.token : savedRecoveryToken
+    const found = recoveryToken ? { businessId: businessSlug, customerId: '', name: '', recoveryToken } : candidates[0]
     setKnownCard(found || null)
     setKnownProgress(null)
     setConnectionIssue(false)
@@ -280,12 +374,27 @@ function CustomerJoin({ API_BASE }) {
       const liveName = String(payload?.customer?.name || name || '')
       setKnownCard({ ...candidate, customerId: id, name: liveName })
       setKnownProgress(cardProgress(payload))
-      rememberJoinedCard(storage, businessSlug, id, liveName)
+      if (!candidate.recoveryToken) rememberJoinedCard(storage, businessSlug, id, liveName)
       setConnectionVerified(true)
       setConnectionIssue(false)
       return true
     }
     ;(async () => {
+      // A recovered card must always use its signed, expiring session. Never
+      // fall back to a legacy raw customer ID after it expires.
+      if (recoveryToken) {
+        try {
+          const response = await fetch(`${API_BASE}/api/v1/public/business/${encodeURIComponent(businessSlug)}/card`, {
+            headers: { Authorization: `Bearer ${recoveryToken}` }, signal: controller.signal, cache: 'no-store'
+          })
+          if (response.ok) {
+            const data = await response.json()
+            if (data.customer_public_id && await loadCustomer(data.customer_public_id, data.name, found)) return
+          }
+        } catch { /* keep saved session during temporary outages */ }
+        retryable()
+        return
+      }
       // Try every existing scoped identifier before considering recovery.
       for (const candidate of candidates) {
         if (controller.signal.aborted) return
@@ -304,10 +413,14 @@ function CustomerJoin({ API_BASE }) {
       retryable()
     })()
     return () => controller.abort()
-  }, [API_BASE, businessSlug, businessInfo?.public_id, businessInfo?.program_public_id, connectionRetry])
+  }, [API_BASE, businessSlug, businessInfo?.public_id, businessInfo?.program_public_id, connectionRetry, recoverySession])
 
   const switchCard = () => {
-    try { forgetKnownCard(window.localStorage, welcomeIds) } catch { /* ignore */ }
+    try {
+      window.localStorage.removeItem(dashboardRecoveryKey(businessSlug))
+      forgetKnownCard(window.localStorage, welcomeIds)
+    } catch { /* ignore */ }
+    setRecoverySession(null)
     setKnownCard(null)
     setKnownProgress(null)
     setConnectionVerified(false)
@@ -517,7 +630,7 @@ function CustomerJoin({ API_BASE }) {
                 <span style={styles.guestJoinArrow}>{chevron}</span>
               </button>
             )}
-            {!connectionVerified && menuPublished && <a href={menuHref+'?connect=card'} style={styles.guestWelcomeBtn}>Already have a card? Reconnect</a>}
+            {!connectionVerified && businessInfo?.public_id && <ConnectExistingCard key={businessSlug} apiBase={API_BASE} slug={businessSlug} onConnected={connectRecoveredCard}/>}
             <section className="lt-directory-actions" aria-label="Customer services">
             {menuPublished && (
               <a href={menuHref} className="lt-directory-tile" style={styles.guestCard}>
