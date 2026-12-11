@@ -2811,7 +2811,10 @@ class CustomerUpdate(BaseModel):
     occupation: Optional[str] = None
     gender: Optional[Literal['male','female','lgbtq','rather_not_say']] = None
     last_order_date: Optional[str] = None
-    stamp_count: Optional[int] = Field(default=None, ge=0)  # lets the owner manually correct a customer's stamp count
+    stamp_count: Optional[int] = Field(default=None, ge=0, le=2147483647)  # owner manual balance
+    expected_stamp_count: Optional[int] = Field(default=None, ge=0, le=2147483647)
+    expected_stamp_cycle: Optional[int] = Field(default=None, ge=1, le=2147483647)
+    stamp_edit_reason: Optional[str] = Field(default=None, max_length=200)
     points_balance: Optional[int] = Field(default=None, ge=0)  # lets the owner manually correct a customer's points balance
     multipass_sessions_remaining: Optional[int] = Field(default=None, ge=0)  # lets the owner manually correct a customer's remaining sessions
     membership_status: Optional[Literal['inactive', 'active', 'suspended', 'cancelled', 'lifetime']] = None
@@ -22831,6 +22834,9 @@ async def update_customer(public_id: str, customer_public_id: str, update: Custo
         raise HTTPException(status_code=404, detail="Customer not found for this business")
 
     raw_update = update.dict(exclude_unset=True)
+    expected_stamp_count = raw_update.pop('expected_stamp_count', None)
+    expected_stamp_cycle = raw_update.pop('expected_stamp_cycle', None)
+    stamp_edit_reason = raw_update.pop('stamp_edit_reason', None) or 'Owner correction'
     # Exact age is never stored. Legacy clients are converted to a bracket.
     if 'age' in raw_update:
         if not raw_update.get('age_bracket'):
@@ -22943,10 +22949,21 @@ async def update_customer(public_id: str, customer_public_id: str, update: Custo
 
     update_data['updated_at'] = datetime.utcnow().isoformat()
 
+    atomic_stamp_edit = 'stamp_count' in update_data and bool(program and program_reward_uses_stamps(program))
     try:
-        res = supabase.table("customers").update(update_data).eq("id", customer.get("id")).execute()
-        updated_customer = res.data[0] if res.data else {**customer, **update_data}
+        if atomic_stamp_edit:
+            outcome = owner_reward_stamp_edit(business, customer, program, update_data,
+                expected_count=expected_stamp_count, expected_cycle=expected_stamp_cycle, reason=stamp_edit_reason)
+            updated_customer = outcome['customer']
+        else:
+            res = supabase.table("customers").update(update_data).eq("id", customer.get("id")).execute()
+            updated_customer = res.data[0] if res.data else {**customer, **update_data}
+    except HTTPException:
+        raise
     except Exception as e:
+        if atomic_stamp_edit:
+            print(f"OWNER STAMP EDIT failed: {type(e).__name__}")
+            raise HTTPException(status_code=500, detail="Stamp edit could not be saved. Refresh and try again.")
         error_msg = str(e)
         print(f"CUSTOMER UPDATE ERROR: {error_msg}")
         if 'reward_unlocked' in error_msg.lower() and 'reward_unlocked' in update_data:
@@ -23018,7 +23035,7 @@ async def update_customer(public_id: str, customer_public_id: str, update: Custo
         except Exception as exc:
             print(f'TIER OWNER ADJUST warning: {exc}')
 
-    if 'stamp_count' in update_data:
+    if 'stamp_count' in update_data and not atomic_stamp_edit:
         old_count = int(customer.get('stamp_count') or 0)
         new_count = int(updated_customer.get('stamp_count') or 0)
         delta = new_count - old_count
@@ -29902,6 +29919,20 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
 
 
 
+def owner_reward_stamp_edit(business, customer, program, patch, *, expected_count=None, expected_cycle=None, reason='Owner correction'):
+    """Owner-only callers: the RPC atomically updates the balance and audit history."""
+    outcome = supabase.rpc('owner_reward_stamp_edit_v1', {
+        'p_business': business['id'], 'p_customer': customer['id'], 'p_program': program['id'],
+        'p_expected_count': int(customer.get('stamp_count') or 0) if expected_count is None else expected_count,
+        'p_expected_cycle': max(1, int(customer.get('card_cycle') or 1)) if expected_cycle is None else expected_cycle,
+        'p_patch': patch, 'p_rewards': get_stamp_rewards(program), 'p_reason': reason,
+    }).execute().data
+    if not isinstance(outcome, dict) or not outcome.get('ok'):
+        raise HTTPException(status_code=409, detail="Card changed; refresh before editing stamps")
+    invalidate_owner_activity(business['id'])
+    return outcome
+
+
 @app.post("/api/v1/business/{public_id}/stamp/adjust")
 async def adjust_stamp(public_id: str, req: StampAdjustRequest, background_tasks: BackgroundTasks, authorization: str = Header(default="")):
     """Audited correction for either redeemable Reward stamps or cumulative Tier stamps."""
@@ -29989,6 +30020,22 @@ async def adjust_stamp(public_id: str, req: StampAdjustRequest, background_tasks
     old_count = int(customer.get('stamp_count') or 0)
     new_count = max(0, old_count + int(req.delta))
     actual_delta = new_count - old_count
+    if req.as_owner or (claims and claims.get('role') == 'owner'):
+        try:
+            outcome = owner_reward_stamp_edit(business, customer, program, {'stamp_count': new_count},
+                reason=(req.reason or 'Owner correction'))
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=500, detail="Stamp edit could not be saved. Refresh and try again.")
+        persisted = outcome['customer']
+        if outcome['delta']:
+            background_tasks.add_task(sync_loyalty_wallets_background, dict(persisted), dict(business), dict(program), 'stamp_adjust')
+        return {
+            'message':'Stamp balance updated', 'stamp_count':persisted['stamp_count'], 'delta':outcome['delta'],
+            'reward_unlocked':persisted['reward_unlocked'], 'available_rewards':outcome['available_rewards'],
+            'transaction_id':outcome.get('transaction_id'), 'wallet_sync':{'status':'queued' if outcome['delta'] else 'unchanged'},
+        }
     available = get_available_stamp_rewards({**customer, 'stamp_count': new_count}, program)
     reward_unlocked = bool(available)
     update_data = {'stamp_count': new_count, 'reward_unlocked': reward_unlocked, 'updated_at': datetime.utcnow().isoformat()}
