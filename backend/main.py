@@ -28816,6 +28816,41 @@ def get_stamp_claims(customer_id: int, card_cycle: Optional[int] = None) -> List
         print(f"STAMP CLAIM lookup warning: {e}")
         return []
 
+def reset_completed_standalone_stamp_cycle(customer: dict, program: dict, rewards: List[dict]) -> dict:
+    """Reset only a fully claimed standalone Stamp card with auto-reset enabled.
+
+    Claims are read directly (fail closed), retained in the previous cycle,
+    and the compare-and-set prevents two requests resetting a newer cycle.
+    Hybrid clocks and other balances are deliberately not modified here.
+    """
+    if (program or {}).get('card_type') != 'stamp' or program.get('stamp_reset_after_final') is False or not rewards:
+        return customer
+    old_count = int(customer.get('stamp_count') or 0)
+    if old_count < int(rewards[-1]['stamps']):
+        return customer
+    old_cycle = max(1, int(customer.get('card_cycle') or 1))
+    claims = (supabase.table('stamp_reward_claims').select('milestone_id')
+              .eq('business_id', customer.get('business_id'))
+              .eq('customer_id', customer.get('id')).eq('card_cycle', old_cycle).execute()).data or []
+    if not {str(r['id']) for r in rewards}.issubset({str(c.get('milestone_id')) for c in claims}):
+        return customer
+    now = datetime.utcnow().isoformat()
+    update_data = {
+        **card_cycle_signup_fields(program),
+        'card_cycle': old_cycle + 1,
+        'stamp_count': 0,
+        'reward_unlocked': False,
+        'last_card_reset_at': now,
+        'updated_at': now,
+    }
+    result = (supabase.table('customers').update(update_data)
+              .eq('id', customer.get('id')).eq('business_id', customer.get('business_id'))
+              .eq('card_cycle', old_cycle).eq('stamp_count', old_count).execute())
+    if not result.data:
+        raise HTTPException(status_code=409, detail="Card changed; refresh and try again")
+    return {**customer, **update_data, **result.data[0]}
+
+
 def get_available_stamp_rewards(customer: dict, program: Optional[dict]) -> List[dict]:
     count = int(customer.get('stamp_count') or 0)
     cycle = max(1, int(customer.get('card_cycle') or 1))
@@ -29585,20 +29620,40 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Staff verification failed: {str(e)}")
 
+    def reject_stamp(status_code, reason, detail, balance=None, action='stamp_add'):
+        # Only record customer/staff attribution after this business's
+        # session or PIN has been validated. No credentials in diagnostics.
+        print(json.dumps({
+            'event': 'stamp_rejected', 'business_slug': public_id,
+            'customer_id': customer.get('id'), 'staff_id': stamping_staff_id,
+            'actor_type': _audit_actor(stamping_staff_id, req.as_owner),
+            'status_code': status_code, 'reason': reason,
+            'ts': datetime.utcnow().isoformat() + 'Z',
+        }))
+        rejected = start_transaction_audit(
+            business_id=business.get('id'), customer_id=customer.get('id'),
+            staff_id=stamping_staff_id, branch_id=stamping_branch_id,
+            actor_type=_audit_actor(stamping_staff_id, req.as_owner),
+            action=action, delta=0, balance_before=balance,
+            metadata={'rejected_before_mutation': True},
+        )
+        fail_transaction_audit(rejected, reason)
+        raise HTTPException(status_code=status_code, detail=detail)
+
     program = safe_get_customer_program(customer, business.get('id'))
     if program and not program_uses_stamps(program):
-        raise HTTPException(status_code=400, detail="This card does not use stamps. Use its configured loyalty action instead.")
+        reject_stamp(400, "stamps_not_enabled", "This card does not use stamps. Use its configured loyalty action instead.")
 
     reward_stamp_enabled = bool(program and program_reward_uses_stamps(program))
     tier_stamp_enabled = bool(program and tier_stamps_enabled(program))
     if not reward_stamp_enabled and not tier_stamp_enabled:
-        raise HTTPException(status_code=400, detail="This card does not use stamps. Use its configured loyalty action instead.")
+        reject_stamp(400, "stamps_not_enabled", "This card does not use stamps. Use its configured loyalty action instead.")
 
     requested_stamp_kind = (req.stamp_kind or '').strip().lower() if req.stamp_kind else None
     if requested_stamp_kind == 'tier' and not tier_stamp_enabled:
-        raise HTTPException(status_code=400, detail="Tier-by-Stamps is not enabled for this card")
+        reject_stamp(400, "tier_stamps_not_enabled", "Tier-by-Stamps is not enabled for this card", action="tier_stamp")
     if requested_stamp_kind == 'reward' and not reward_stamp_enabled:
-        raise HTTPException(status_code=400, detail="Redeemable Stamp rewards are not enabled for this card")
+        reject_stamp(400, "reward_stamps_not_enabled", "Redeemable Stamp rewards are not enabled for this card")
 
     # When only one stamp engine exists, old clients do not need to send a kind.
     # If both exist, omitted kind remains the legacy reward-stamp action.
@@ -29609,7 +29664,7 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
 
     if use_tier_stamp:
         if bool((program or {}).get('tier_stamp_once_per_day')) and tier_stamped_today(business.get('id'), customer.get('id')):
-            raise HTTPException(status_code=409, detail="This customer already received a Tier stamp today. One Tier stamp per day is enabled.")
+            reject_stamp(409, "tier_daily_limit", "This customer already received a Tier stamp today. One Tier stamp per day is enabled.", action="tier_stamp")
         old_count = tier_stamp_value(customer, program)
         old_tier = get_vip_tier(customer, program)
         new_count = old_count + 1
@@ -29680,11 +29735,14 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
     rewards = get_stamp_rewards(program)
     goal = int(rewards[-1]['stamps'])
     if bool((program or {}).get('stamp_once_per_day')) and stamped_today(business.get('id'), customer.get('id')):
-        raise HTTPException(status_code=409, detail="This customer already received a stamp today. One stamp per day is enabled.")
+        reject_stamp(409, "stamp_daily_limit", "This customer already received a stamp today. One stamp per day is enabled.")
 
+    # Recover an already redeemed final milestone left full by the old handler.
+    # Do this only on an authorized stamp request, with all claims verified.
+    customer = reset_completed_standalone_stamp_cycle(customer, program, rewards)
     old_count = int(customer.get('stamp_count') or 0)
     if old_count >= goal:
-        raise HTTPException(status_code=409, detail=f"Maximum stamp milestone reached ({goal}/{goal}). Redeem any available reward; additional normal stamps are disabled.")
+        reject_stamp(409, "maximum_milestone", f"Maximum stamp milestone reached ({goal}/{goal}). Redeem any available reward; additional normal stamps are disabled.", balance=old_count)
     new_count = old_count + 1
     newly_reached = [r for r in rewards if old_count < int(r['stamps']) <= new_count]
     available_rewards = get_available_stamp_rewards({**customer, 'stamp_count': new_count}, program)
@@ -29714,44 +29772,66 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
         'reward_unlocked': reward_unlocked,
         'updated_at': updated_at,
     }
-    try:
-        result = (
-            supabase.table("customers")
-            .update(update_data)
-            .eq("id", customer.get("id"))
-            .execute()
-        )
-    except Exception as e:
-        error_msg = str(e)
-
-        # Backward compatibility for an older database that has not yet added
-        # reward_unlocked. The important fix here is that after this retry we
-        # CONTINUE into Google/Apple sync instead of returning early.
-        if 'reward_unlocked' in error_msg.lower():
-            try:
-                fallback_update = {
-                    'stamp_count': new_count,
-                    'updated_at': updated_at,
-                }
-                result = (
-                    supabase.table("customers")
-                    .update(fallback_update)
-                    .eq("id", customer.get("id"))
-                    .execute()
-                )
-                print("STAMP DB: reward_unlocked column unavailable; stamp persisted with compatibility fallback")
-            except Exception as e2:
-                raise HTTPException(status_code=500, detail=friendly_db_error(e2))
-        else:
-            if "row-level security" in error_msg.lower() or "rls" in error_msg.lower():
-                raise HTTPException(
-                    status_code=500,
-                    detail=(
-                        "Stamp was NOT saved because Supabase Row Level Security blocked the update. "
-                        "Use the server-side service_role key or correct the RLS policy."
-                    ),
-                )
+    if (program or {}).get('card_type') == 'stamp':
+        # Compare-and-set against the balance and cycle we actually read.
+        # A stale request must not resurrect stamps after another redemption.
+        try:
+            query = (supabase.table("customers").update(update_data)
+                     .eq("id", customer.get("id")).eq("business_id", business.get('id'))
+                     .eq("card_cycle", max(1, int(customer.get('card_cycle') or 1))))
+            if customer.get('stamp_count') is None:
+                query = query.is_("stamp_count", "null")
+            else:
+                query = query.eq("stamp_count", old_count)
+            result = query.execute()
+            if not getattr(result, 'data', None):
+                raise HTTPException(status_code=409, detail="Card changed; refresh before adding another stamp")
+        except HTTPException as e:
+            fail_transaction_audit(audit_row, e.detail)
+            raise
+        except Exception as e:
+            fail_transaction_audit(audit_row, e)
             raise HTTPException(status_code=500, detail=friendly_db_error(e))
+    else:
+        try:
+            result = (
+                supabase.table("customers")
+                .update(update_data)
+                .eq("id", customer.get("id"))
+                .execute()
+            )
+        except Exception as e:
+            error_msg = str(e)
+
+            # Backward compatibility for an older database that has not yet added
+            # reward_unlocked. The important fix here is that after this retry we
+            # CONTINUE into Google/Apple sync instead of returning early.
+            if 'reward_unlocked' in error_msg.lower():
+                try:
+                    fallback_update = {
+                        'stamp_count': new_count,
+                        'updated_at': updated_at,
+                    }
+                    result = (
+                        supabase.table("customers")
+                        .update(fallback_update)
+                        .eq("id", customer.get("id"))
+                        .execute()
+                    )
+                    print("STAMP DB: reward_unlocked column unavailable; stamp persisted with compatibility fallback")
+                except Exception as e2:
+                    raise HTTPException(status_code=500, detail=friendly_db_error(e2))
+            else:
+                if "row-level security" in error_msg.lower() or "rls" in error_msg.lower():
+                    raise HTTPException(
+                        status_code=500,
+                        detail=(
+                            "Stamp was NOT saved because Supabase Row Level Security blocked the update. "
+                            "Use the server-side service_role key or correct the RLS policy."
+                        ),
+                    )
+                raise HTTPException(status_code=500, detail=friendly_db_error(e))
+
 
     persisted = (result.data[0] if getattr(result, 'data', None) else None) or {
         **customer,
@@ -33669,9 +33749,9 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
     if not available:
         raise HTTPException(status_code=400, detail="No reward available to redeem")
 
-    # Redeem the earliest earned, unredeemed milestone. Redemption NEVER
-    # subtracts or resets stamps; progress remains continuous up to the
-    # highest configured milestone.
+    # Redeem the earliest earned, unredeemed milestone. Intermediate rewards
+    # preserve progress; the final standalone Stamp reward starts a fresh cycle
+    # only if automatic reset is enabled and every milestone is claimed.
     reward = available[0]
     audit_row = start_transaction_audit(
         business_id=business.get('id'),
@@ -33694,27 +33774,44 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
         return audit_row['_duplicate_response']
 
     try:
-        supabase.table('stamp_reward_claims').insert({
-            'business_id': business.get('id'),
-            'customer_id': customer.get('id'),
-            'card_cycle': max(1, int(customer.get('card_cycle') or 1)),
-            'milestone_id': str(reward['id']),
-            'milestone_stamps': int(reward['stamps']),
-            'reward_name': reward['reward_name'],
-            'staff_id': redeeming_staff_id,
-            'branch_id': redeeming_branch_id,
-            'redeemed_at': datetime.utcnow().isoformat(),
-        }).execute()
+        if program.get('card_type') == 'stamp' and customer.get('program_id') == program.get('id'):
+            outcome = supabase.rpc('redeem_standalone_stamp_atomic', {
+                'p_business': business.get('id'), 'p_customer': customer.get('id'),
+                'p_program': program.get('id'), 'p_cycle': max(1, int(customer.get('card_cycle') or 1)),
+                'p_count': int(customer.get('stamp_count') or 0), 'p_rewards': rewards,
+                'p_milestone': str(reward['id']), 'p_staff': redeeming_staff_id,
+                'p_branch': redeeming_branch_id,
+            }).execute().data
+            if not isinstance(outcome, dict) or not outcome.get('ok'):
+                raise HTTPException(status_code=409, detail="Card or reward changed; refresh and try again")
+            remaining = outcome.get('available_rewards') or []
+            customer = {**customer, **{k: outcome[k] for k in (
+                'stamp_count', 'card_cycle', 'reward_unlocked', 'card_started_at',
+                'card_expires_at', 'last_card_reset_at', 'updated_at')}}
+        else:
+            supabase.table('stamp_reward_claims').insert({
+                'business_id': business.get('id'),
+                'customer_id': customer.get('id'),
+                'card_cycle': max(1, int(customer.get('card_cycle') or 1)),
+                'milestone_id': str(reward['id']),
+                'milestone_stamps': int(reward['stamps']),
+                'reward_name': reward['reward_name'],
+                'staff_id': redeeming_staff_id,
+                'branch_id': redeeming_branch_id,
+                'redeemed_at': datetime.utcnow().isoformat(),
+            }).execute()
 
-        new_count = int(customer.get('stamp_count') or 0)
-        customer['stamp_count'] = new_count
-        remaining = get_available_stamp_rewards(customer, program)
-        customer['reward_unlocked'] = bool(remaining)
-        supabase.table("customers").update({
-            'stamp_count': new_count,
-            'reward_unlocked': customer['reward_unlocked'],
-            'updated_at': datetime.utcnow().isoformat(),
-        }).eq("id", customer.get("id")).execute()
+            prior_cycle = max(1, int(customer.get('card_cycle') or 1))
+            customer = reset_completed_standalone_stamp_cycle(customer, program, rewards)
+            new_count = int(customer.get('stamp_count') or 0)
+            remaining = get_available_stamp_rewards(customer, program)
+            customer['reward_unlocked'] = bool(remaining)
+            if max(1, int(customer.get('card_cycle') or 1)) == prior_cycle:
+                supabase.table("customers").update({
+                    'reward_unlocked': customer['reward_unlocked'],
+                    'updated_at': datetime.utcnow().isoformat(),
+                }).eq("id", customer.get("id")).eq("business_id", business.get('id')).eq("card_cycle", prior_cycle).execute()
+
 
         background_tasks.add_task(
             sync_loyalty_wallets_background,
@@ -33728,8 +33825,12 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
             business.get('id'), customer.get('id'), redeeming_staff_id,
             redeeming_branch_id, prize_name=reward['reward_name']
         )
+    except HTTPException as e:
+        fail_transaction_audit(audit_row, e.detail)
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        fail_transaction_audit(audit_row, e)
+        raise HTTPException(status_code=500, detail="Reward redemption could not be completed; refresh the card before retrying")
 
     review_url = google_review_url_for_redemption(
         business,
@@ -33737,7 +33838,7 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
         redeeming_branch_id,
     )
 
-    response_payload = {"message": f"{reward['reward_name']} redeemed!", "success": True, "reward": reward, "stamp_count": customer.get("stamp_count", 0), "google_review_url": review_url}
+    response_payload = {"message": f"{reward['reward_name']} redeemed!", "success": True, "reward": reward, "stamp_count": customer.get("stamp_count", 0), "reward_unlocked": bool(customer.get('reward_unlocked')), "available_rewards": remaining, "card_cycle": customer.get('card_cycle'), "google_review_url": review_url}
     if audit_row and audit_row.get('transaction_id'):
         response_payload["transaction_id"] = str(audit_row.get('transaction_id'))
     complete_transaction_audit(
@@ -40269,7 +40370,7 @@ async def cashier_stamp_page(customer_public_id: str):
         '});'
         'const d=await res.json();'
         'if(res.ok){'
-        'stampCount=0;rewardUnlocked=false;'
+        'stampCount=Number(d.stamp_count);rewardUnlocked=!!d.reward_unlocked;'
         'renderCard(s?s.name:"",{ok:true,text:"Reward redeemed!"});'
         '}else if(res.status===401){'
         'clearSession();renderLogin(d.detail||"Session expired - log in again");'
