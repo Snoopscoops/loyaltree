@@ -1982,6 +1982,7 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
       occupation: c.occupation || '',
       last_order_date: c.last_order_date || '',
       stamp_count: c.stamp_count ?? 0,
+      card_cycle: c.card_cycle ?? null,
       tier_stamp_count: c.tier_stamp_count ?? (c.tier_progression_type === 'stamps' ? (c.stamp_count ?? 0) : 0),
       points_balance: c.points_balance ?? 0,
       multipass_sessions_remaining: c.multipass_sessions_remaining ?? 0,
@@ -2493,6 +2494,15 @@ function OwnerDashboardOwner({ API_BASE, user, onLogout, designPreview = false }
           .filter(key => String(payload[key] ?? '') !== String(comparableOriginal[key] ?? ''))
           .map(key => [key, payload[key]])
       )
+      if (Object.prototype.hasOwnProperty.call(changedPayload, 'stamp_count')) {
+        const desired = Number(changedPayload.stamp_count)
+        if (!Number.isInteger(desired) || desired < 0 || desired > 2147483647 || changedPayload.stamp_count == null) {
+          throw new Error('Enter a valid non-negative whole stamp balance.')
+        }
+        changedPayload.expected_stamp_count = Number(editOriginal.stamp_count ?? 0)
+        if (editOriginal.card_cycle != null) changedPayload.expected_stamp_cycle = Number(editOriginal.card_cycle)
+        changedPayload.stamp_edit_reason = 'Owner correction'
+      }
       const profileChanged = Object.keys(changedPayload).length > 0
 
       if (profileChanged) {
