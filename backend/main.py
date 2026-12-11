@@ -29753,44 +29753,66 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
         'reward_unlocked': reward_unlocked,
         'updated_at': updated_at,
     }
-    try:
-        result = (
-            supabase.table("customers")
-            .update(update_data)
-            .eq("id", customer.get("id"))
-            .execute()
-        )
-    except Exception as e:
-        error_msg = str(e)
-
-        # Backward compatibility for an older database that has not yet added
-        # reward_unlocked. The important fix here is that after this retry we
-        # CONTINUE into Google/Apple sync instead of returning early.
-        if 'reward_unlocked' in error_msg.lower():
-            try:
-                fallback_update = {
-                    'stamp_count': new_count,
-                    'updated_at': updated_at,
-                }
-                result = (
-                    supabase.table("customers")
-                    .update(fallback_update)
-                    .eq("id", customer.get("id"))
-                    .execute()
-                )
-                print("STAMP DB: reward_unlocked column unavailable; stamp persisted with compatibility fallback")
-            except Exception as e2:
-                raise HTTPException(status_code=500, detail=friendly_db_error(e2))
-        else:
-            if "row-level security" in error_msg.lower() or "rls" in error_msg.lower():
-                raise HTTPException(
-                    status_code=500,
-                    detail=(
-                        "Stamp was NOT saved because Supabase Row Level Security blocked the update. "
-                        "Use the server-side service_role key or correct the RLS policy."
-                    ),
-                )
+    if (program or {}).get('card_type') == 'stamp':
+        # Compare-and-set against the balance and cycle we actually read.
+        # A stale request must not resurrect stamps after another redemption.
+        try:
+            query = (supabase.table("customers").update(update_data)
+                     .eq("id", customer.get("id")).eq("business_id", business.get('id'))
+                     .eq("card_cycle", max(1, int(customer.get('card_cycle') or 1))))
+            if customer.get('stamp_count') is None:
+                query = query.is_("stamp_count", "null")
+            else:
+                query = query.eq("stamp_count", old_count)
+            result = query.execute()
+            if not getattr(result, 'data', None):
+                raise HTTPException(status_code=409, detail="Card changed; refresh before adding another stamp")
+        except HTTPException as e:
+            fail_transaction_audit(audit_row, e.detail)
+            raise
+        except Exception as e:
+            fail_transaction_audit(audit_row, e)
             raise HTTPException(status_code=500, detail=friendly_db_error(e))
+    else:
+        try:
+            result = (
+                supabase.table("customers")
+                .update(update_data)
+                .eq("id", customer.get("id"))
+                .execute()
+            )
+        except Exception as e:
+            error_msg = str(e)
+
+            # Backward compatibility for an older database that has not yet added
+            # reward_unlocked. The important fix here is that after this retry we
+            # CONTINUE into Google/Apple sync instead of returning early.
+            if 'reward_unlocked' in error_msg.lower():
+                try:
+                    fallback_update = {
+                        'stamp_count': new_count,
+                        'updated_at': updated_at,
+                    }
+                    result = (
+                        supabase.table("customers")
+                        .update(fallback_update)
+                        .eq("id", customer.get("id"))
+                        .execute()
+                    )
+                    print("STAMP DB: reward_unlocked column unavailable; stamp persisted with compatibility fallback")
+                except Exception as e2:
+                    raise HTTPException(status_code=500, detail=friendly_db_error(e2))
+            else:
+                if "row-level security" in error_msg.lower() or "rls" in error_msg.lower():
+                    raise HTTPException(
+                        status_code=500,
+                        detail=(
+                            "Stamp was NOT saved because Supabase Row Level Security blocked the update. "
+                            "Use the server-side service_role key or correct the RLS policy."
+                        ),
+                    )
+                raise HTTPException(status_code=500, detail=friendly_db_error(e))
+
 
     persisted = (result.data[0] if getattr(result, 'data', None) else None) or {
         **customer,
