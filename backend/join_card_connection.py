@@ -9,7 +9,7 @@ import html
 import secrets
 import time
 
-from fastapi import HTTPException
+from fastapi import Header, HTTPException
 from fastapi.responses import JSONResponse
 
 try:
@@ -106,3 +106,19 @@ def register_join_card_routes(app, *, db, get_business, get_program, split_slug,
                         email=email,name=name,exp=int(time.time())+duration))
         return response(dict(token=token,name=name,customer_public_id=customer['public_id'],
                              program_public_id=program.get('public_id'),expires_in=duration))
+
+    @app.get('/api/v1/public/business/{slug}/card')
+    def current_join_card(slug: str, authorization: str=Header(default='')):
+        business,program=context(slug)
+        scheme,_,token=authorization.partition(' ')
+        if scheme.lower()!='bearer' or not token:
+            raise HTTPException(401,'Reconnect your loyalty card.')
+        payload=read_token(token,'session')
+        if (payload.get('business_public_id')!=str(business['public_id']) or
+            payload.get('program_id')!=str(program['id'])):
+            raise HTTPException(401,'Reconnect your loyalty card.')
+        customer=find_card(business,program,normalize_email(payload.get('email')))
+        if not customer or customer['public_id']!=payload.get('customer_public_id'):
+            raise HTTPException(401,'Reconnect your loyalty card.')
+        return response(dict(name=str(customer.get('name') or 'Loyalty card')[:80],
+            customer_public_id=customer['public_id'],program_public_id=program.get('public_id')))
