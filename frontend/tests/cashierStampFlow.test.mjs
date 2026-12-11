@@ -8,7 +8,7 @@ import vm from 'node:vm'
 const source = readFileSync(new URL('../../backend/main.py', import.meta.url), 'utf8')
 function handler(name, nextName) {
   const from = source.indexOf("'async function " + name + "(){'")
-  const to = source.indexOf("'async function " + nextName + "(){'", from)
+  const to = source.indexOf("'async function " + nextName + "(", from)
   assert.ok(from >= 0 && to > from)
   return source.slice(from,to).split('\n').map(line=>line.trim())
     .filter(line=>line.startsWith("'") && line.endsWith("'"))
