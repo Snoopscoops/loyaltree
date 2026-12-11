@@ -33733,28 +33733,44 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
         return audit_row['_duplicate_response']
 
     try:
-        supabase.table('stamp_reward_claims').insert({
-            'business_id': business.get('id'),
-            'customer_id': customer.get('id'),
-            'card_cycle': max(1, int(customer.get('card_cycle') or 1)),
-            'milestone_id': str(reward['id']),
-            'milestone_stamps': int(reward['stamps']),
-            'reward_name': reward['reward_name'],
-            'staff_id': redeeming_staff_id,
-            'branch_id': redeeming_branch_id,
-            'redeemed_at': datetime.utcnow().isoformat(),
-        }).execute()
+        if program.get('card_type') == 'stamp' and customer.get('program_id') == program.get('id'):
+            outcome = supabase.rpc('redeem_standalone_stamp_atomic', {
+                'p_business': business.get('id'), 'p_customer': customer.get('id'),
+                'p_program': program.get('id'), 'p_cycle': max(1, int(customer.get('card_cycle') or 1)),
+                'p_count': int(customer.get('stamp_count') or 0), 'p_rewards': rewards,
+                'p_milestone': str(reward['id']), 'p_staff': redeeming_staff_id,
+                'p_branch': redeeming_branch_id,
+            }).execute().data
+            if not isinstance(outcome, dict) or not outcome.get('ok'):
+                raise HTTPException(status_code=409, detail="Card or reward changed; refresh and try again")
+            remaining = outcome.get('available_rewards') or []
+            customer = {**customer, **{k: outcome[k] for k in (
+                'stamp_count', 'card_cycle', 'reward_unlocked', 'card_started_at',
+                'card_expires_at', 'last_card_reset_at', 'updated_at')}}
+        else:
+            supabase.table('stamp_reward_claims').insert({
+                'business_id': business.get('id'),
+                'customer_id': customer.get('id'),
+                'card_cycle': max(1, int(customer.get('card_cycle') or 1)),
+                'milestone_id': str(reward['id']),
+                'milestone_stamps': int(reward['stamps']),
+                'reward_name': reward['reward_name'],
+                'staff_id': redeeming_staff_id,
+                'branch_id': redeeming_branch_id,
+                'redeemed_at': datetime.utcnow().isoformat(),
+            }).execute()
 
-        prior_cycle = max(1, int(customer.get('card_cycle') or 1))
-        customer = reset_completed_standalone_stamp_cycle(customer, program, rewards)
-        new_count = int(customer.get('stamp_count') or 0)
-        remaining = get_available_stamp_rewards(customer, program)
-        customer['reward_unlocked'] = bool(remaining)
-        if max(1, int(customer.get('card_cycle') or 1)) == prior_cycle:
-            supabase.table("customers").update({
-                'reward_unlocked': customer['reward_unlocked'],
-                'updated_at': datetime.utcnow().isoformat(),
-            }).eq("id", customer.get("id")).eq("business_id", business.get('id')).eq("card_cycle", prior_cycle).execute()
+            prior_cycle = max(1, int(customer.get('card_cycle') or 1))
+            customer = reset_completed_standalone_stamp_cycle(customer, program, rewards)
+            new_count = int(customer.get('stamp_count') or 0)
+            remaining = get_available_stamp_rewards(customer, program)
+            customer['reward_unlocked'] = bool(remaining)
+            if max(1, int(customer.get('card_cycle') or 1)) == prior_cycle:
+                supabase.table("customers").update({
+                    'reward_unlocked': customer['reward_unlocked'],
+                    'updated_at': datetime.utcnow().isoformat(),
+                }).eq("id", customer.get("id")).eq("business_id", business.get('id')).eq("card_cycle", prior_cycle).execute()
+
 
         background_tasks.add_task(
             sync_loyalty_wallets_background,
@@ -33768,8 +33784,12 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
             business.get('id'), customer.get('id'), redeeming_staff_id,
             redeeming_branch_id, prize_name=reward['reward_name']
         )
+    except HTTPException as e:
+        fail_transaction_audit(audit_row, e.detail)
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        fail_transaction_audit(audit_row, e)
+        raise HTTPException(status_code=500, detail="Reward redemption could not be completed; refresh the card before retrying")
 
     review_url = google_review_url_for_redemption(
         business,
