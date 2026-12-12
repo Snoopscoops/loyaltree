@@ -1295,6 +1295,8 @@ private fun OrdersScreen(store: CounterStore) {
     val bills = groupCounterBills(shown)
     val current = bills.filter { it.active }
     val earlier = bills.filterNot { it.active }
+    var reportsOpen by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
     Scroll {
         Text("Orders", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Text(
@@ -1303,13 +1305,6 @@ private fun OrdersScreen(store: CounterStore) {
             color = Muted, fontSize = 15.sp
         )
         RingingBar()
-        // owner-v14: UI-only placeholder. No NextPay integration, redirect,
-        // refund API request, payment mutation or refund action is wired.
-        Card {
-            Text("Refunds", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Primary("Refunds · Coming soon", enabled = false) { }
-            Text("Refund processing is not available yet. Awaiting NextPay refund protocols. No refunds can be started from this app.", color = Muted, fontSize = 12.sp)
-        }
         if (store.alertsNote.isNotBlank()) Text(store.alertsNote, color = Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         if (who?.isOwner == true && store.branches.size > 1) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1318,8 +1313,7 @@ private fun OrdersScreen(store: CounterStore) {
             }
         }
         if (canReport) {
-            store.daySummary?.let { DaySummaryCard(it, showBranches = who?.isOwner == true && store.ordersBranch.isBlank() && store.branches.size > 1) }
-            SalesReportCard(store)
+            TextButton(onClick = { reportsOpen = !reportsOpen }) { Text(if (reportsOpen) "Hide reports" else "Sales reports", color = Forest) }
         }
         if (store.ordersNote.isNotBlank()) Text(store.ordersNote, color = Bad, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         if (current.isEmpty()) Text("No current orders.", color = Muted)
@@ -1345,8 +1339,19 @@ private fun OrdersScreen(store: CounterStore) {
             }
         }
         if (earlier.isNotEmpty()) {
-            Text("EARLIER", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            earlier.take(12).forEach { bill -> androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) } }
+            TextButton(onClick = { historyOpen = !historyOpen }) { Text(if (historyOpen) "Hide earlier orders" else "Earlier orders (${earlier.size})", color = Forest) }
+            if (historyOpen) earlier.take(12).forEach { bill -> androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) } }
+        }
+        if (canReport && reportsOpen) {
+            store.daySummary?.let { DaySummaryCard(it, showBranches = who?.isOwner == true && store.ordersBranch.isBlank() && store.branches.size > 1) }
+            SalesReportCard(store)
+        }
+        // owner-v14: UI-only placeholder. No NextPay integration, redirect,
+        // refund API request, payment mutation or refund action is wired.
+        Card {
+            Text("Refunds", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Primary("Refunds · Coming soon", enabled = false) { }
+            Text("Refund processing is not available yet. Awaiting NextPay refund protocols. No refunds can be started from this app.", color = Muted, fontSize = 12.sp)
         }
         Secondary("Refresh") { store.loadOrders() }
     }
@@ -1489,7 +1494,7 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
         return
     }
     var adding by remember(bill.key) { mutableStateOf(false) }
-    var expanded by remember(bill.key) { mutableStateOf(setOfNotNull(parent?.id)) }
+    var expanded by remember(bill.key) { mutableStateOf(emptySet<String>()) }
     var paymentSnapshot by remember(bill.key) { mutableStateOf<Map<String, String>?>(null) }
     var paymentError by remember(bill.key) { mutableStateOf("") }
     val busy = store.orderBusy.isNotBlank()
@@ -1501,21 +1506,22 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
         pending.all { it.status == "new" && it.rawTotal.toBigDecimalOrNull()?.let { amount -> amount.signum() >= 0 && amount.stripTrailingZeros().scale() <= 2 } == true }
     val outstanding = pending.mapNotNull { it.rawTotal.toBigDecimalOrNull() }.fold(java.math.BigDecimal.ZERO) { sum, amount -> sum.add(amount) }
     Card {
-        Text(parent?.number ?: "Additional orders", color = Forest, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text(listOfNotNull(parent?.customer, parent?.tableNo?.takeIf { it.isNotBlank() }?.let { "Table $it" },
-            branchLabel(bill.orders.first().branch)).filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 13.sp)
-        Text(if (limited) "Loaded bill total" else "Combined bill", color = Muted, fontSize = 13.sp)
-        Text(bill.total?.let(::billMoney) ?: "Unavailable", color = Forest, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(parent?.tableNo?.takeIf { it.isNotBlank() }?.let { "Table $it" } ?: "Order", color = Forest, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(listOfNotNull(parent?.customer, branchLabel(bill.orders.first().branch)).filter { it.isNotBlank() }.joinToString(" · "), color = Ink, fontSize = 13.sp)
+                Text(parent?.number ?: "Additional orders", color = Muted, fontSize = 12.sp)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(bill.total?.let(::billMoney) ?: "Unavailable", color = Forest, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(if (limited) "Loaded total" else "Total", color = Muted, fontSize = 12.sp)
+            }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column { Text("Paid", color = Muted, fontSize = 12.sp); Text(bill.paid?.let(::billMoney) ?: "—", color = Forest, fontWeight = FontWeight.Bold) }
             Column(horizontalAlignment = Alignment.End) { Text("Balance", color = Muted, fontSize = 12.sp); Text(bill.balance?.let(::billMoney) ?: "—", color = Ink, fontWeight = FontWeight.Bold) }
         }
         if (limited) Text("Some order details may not be loaded. Do not use this subtotal as a payment amount.", color = Muted, fontSize = 12.sp)
-        if (eligible) Primary("Mark all as paid · ${billMoney(outstanding)}", enabled = !busy) {
-            paymentError = ""
-            paymentSnapshot = pending.associate { it.id to it.rawTotal }
-        }
-        if (parent?.canAddSubOrder == true) Primary("＋ Add order", enabled = !busy) { adding = true }
         bill.orders.forEach { order ->
             androidx.compose.runtime.key(order.id) {
                 val open = order.id in expanded
@@ -1528,10 +1534,21 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
                         }
                         Text("${order.total}  ${if (open) "▴" else "▾"}", color = Forest, fontWeight = FontWeight.Bold)
                     }
+                    if (!open) order.items.forEach { line ->
+                        Text(line.name, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        if (line.detail.isNotBlank()) Text(line.detail, color = Muted, fontSize = 12.sp)
+                    }
                     if (open) OrderCard(store, order, insideBill = true,
                         blockCompletion = order.id == parent?.id && bill.orders.any { it.id != order.id && it.status != "cancelled" && (it.status != "completed" || it.payment != "paid") })
                 }
             }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            if (parent?.canAddSubOrder == true) TextButton(onClick = { adding = true }, enabled = !busy) { Text("+ Add order", color = Forest) }
+            if (eligible) TextButton(enabled = !busy, onClick = {
+                paymentError = ""
+                paymentSnapshot = pending.associate { it.id to it.rawTotal }
+            }) { Text("Mark all paid · ${billMoney(outstanding)}", color = Forest, fontWeight = FontWeight.Bold) }
         }
         if (parent?.canAddSubOrder == true && adding) CounterAddOrderDialog(store, parent) { adding = false }
     }
@@ -1564,6 +1581,7 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
     val busy = store.orderBusy.isNotBlank()
     var adding by remember(order.id) { mutableStateOf(false) }
     var cancelling by remember(order.id) { mutableStateOf(false) }
+    var actionsOpen by remember(order.id) { mutableStateOf(false) }
     var voiding by remember(order.id) { mutableStateOf<OrderLine?>(null) }
     val next = when (order.status) {
         "new" -> "preparing" to "Start preparing"
@@ -1573,8 +1591,26 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
     }
     val content: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(order.number, color = Forest, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Column(Modifier.weight(1f)) {
+                if (!insideBill && order.tableNo.isNotBlank()) Text("Table ${order.tableNo}", color = Forest, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(order.number, color = Forest, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
             Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "cancelled") Bad else Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            val cancelMenu = order.canCancel == true || (order.canCancel == null && order.source == "menu" && order.paymentMethod == "cash" && order.payment == "unpaid" && order.status == "new")
+            val legacyCancel = order.canCancel == null && order.source != "menu" && next != null && (order.status == "new" || order.status == "preparing")
+            val voidLines = order.items.filter { order.canVoidItems && store.session?.role in listOf("owner", "manager") && it.id.isNotBlank() }
+            if (cancelMenu || legacyCancel || voidLines.isNotEmpty()) Box {
+                TextButton(onClick = { actionsOpen = true }, enabled = !busy) { Text("⋮", color = Forest, fontSize = 22.sp) }
+                androidx.compose.material3.DropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
+                    if (cancelMenu || legacyCancel) androidx.compose.material3.DropdownMenuItem(text = { Text("Cancel order") }, enabled = !busy, onClick = {
+                        actionsOpen = false
+                        if (cancelMenu) cancelling = true else store.setOrderStatus(order.id, "cancelled")
+                    })
+                    voidLines.forEach { line ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Void: ${line.name}") }, enabled = !busy, onClick = { actionsOpen = false; voiding = line })
+                    }
+                }
+            }
         }
         if (order.parentOrderId.isNotBlank()) {
             val parent = store.orders.firstOrNull { it.id == order.parentOrderId }
@@ -1610,15 +1646,12 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
         order.items.forEach { line ->
             Text(line.name, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             if (line.detail.isNotBlank()) Text(line.detail, color = Muted, fontSize = 13.sp)
-            if (order.canVoidItems && store.session?.role in listOf("owner", "manager") && line.id.isNotBlank()) {
-                TextButton(onClick = { voiding = line }, enabled = !busy) { Text("Void item") }
-            }
         }
         if (order.note.isNotBlank()) Text(order.note, color = Muted, fontSize = 13.sp)
         Text(order.total, color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         if (awaitingCash) {
             // Cash first: the kitchen can start only after the cashier confirms the payment.
-            Primary(if (busy) "Saving" else "Mark as paid", enabled = !busy) { store.markPaid(order.id, order.rawTotal) }
+            TextButton(enabled = !busy, onClick = { store.markPaid(order.id, order.rawTotal) }) { Text(if (busy) "Saving" else "Mark as paid", color = Forest) }
             Text("Start preparing unlocks after the payment is marked paid.", color = Muted, fontSize = 12.sp)
         } else if (order.source == "menu" && order.payment == "unpaid" && order.status != "cancelled") {
             Secondary(if (busy) "Saving" else "Mark as paid") { if (!busy) store.markPaid(order.id, order.rawTotal) }
@@ -1630,13 +1663,6 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
         }
         if (!insideBill && order.canAddSubOrder) {
             Secondary("Add items as a separate order") { if (!busy) adding = true }
-        }
-        if (order.canCancel == true) {
-            Secondary("Cancel order") { if (!busy) cancelling = true }
-        } else if (order.canCancel == null && order.source == "menu" && order.paymentMethod == "cash" && order.payment == "unpaid" && order.status == "new") {
-            Secondary(if (busy) "Saving" else "Cancel order") { if (!busy) cancelling = true }
-        } else if (order.canCancel == null && order.source != "menu" && next != null && (order.status == "new" || order.status == "preparing")) {
-            Secondary(if (busy) "Saving" else "Cancel order") { if (!busy) store.setOrderStatus(order.id, "cancelled") }
         }
     }
     if (insideBill) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() } else Card { content() }
