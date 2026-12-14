@@ -54,7 +54,7 @@ def select_verified_staff(rows, pin, pepper, *, business_id, staff_id=None):
             continue
         if staff_id is not None and row.get("id") != staff_id:
             continue
-        if row.get("role") not in {"cashier", "manager"}:
+        if str(row.get("role") or "").lower() not in {"cashier", "manager"}:
             continue
         if verify_staff_pin(pin, row.get("pin_hash"), pepper):
             matches.append(row)
@@ -79,7 +79,7 @@ def configured_pepper():
 
 
 def _active_staff(row):
-    return isinstance(row, dict) and row.get("is_active") is True and row.get("role") in {"cashier", "manager"}
+    return isinstance(row, dict) and row.get("is_active") is True and str(row.get("role") or "").lower() in {"cashier", "manager"}
 
 
 def verify_staged_credential(row, pin, *, allow_legacy=False):
@@ -93,7 +93,7 @@ def verify_staged_credential(row, pin, *, allow_legacy=False):
     stored = row.get("pin_hash")
     if isinstance(stored, str) and stored.startswith(PREFIX):
         return verify_staff_pin(pin, stored, configured_pepper())
-    if not allow_legacy:
+    if not allow_legacy or os.environ.get("LT_STAFF_HASH_ONLY") == "1":
         return False
     legacy = row.get("pin")
     return isinstance(legacy, str) and bool(_PIN.fullmatch(legacy)) and hmac.compare_digest(legacy, pin)
@@ -136,7 +136,15 @@ def lookup_legacy_pin(db, business_id, pin):
     if business_id is None or not isinstance(pin, str) or not _PIN.fullmatch(pin):
         return SimpleNamespace(data=[])
     reserve_attempt(db, "legacy_pin", business_id)
-    candidates = _rows(db.table("staff").select("*").eq("business_id", business_id).eq("pin", pin))
+    query = db.table("staff").select("*").eq("business_id", business_id)
+    strict = os.environ.get("LT_STAFF_HASH_ONLY") == "1"
+    if strict:
+        if os.environ.get("LT_STAFF_DURABLE_LIMITS") != "1":
+            raise StaffPinConfigurationError("Staff authentication temporarily unavailable")
+        query = query.eq("pin_lookup", pin_lookup_digest(pin, business_id, configured_pepper()))
+    else:
+        query = query.eq("pin", pin)
+    candidates = _rows(query)
     candidates = [r for r in candidates if r.get("business_id") == business_id and _active_staff(r)]
     if len(candidates) > 1:
         raise HTTPException(409, "Please sign in as the staff member before continuing.")
@@ -144,16 +152,29 @@ def lookup_legacy_pin(db, business_id, pin):
     return SimpleNamespace(data=matches)
 
 
-def credential_fields(pin, *, previous_hash=None):
-    """Dual-write only during an explicitly configured compatibility release.
+def pin_lookup_digest(pin, business_id, pepper):
+    """Keyed, tenant-scoped lookup; the independent salted hash verifies a match."""
+    if type(business_id) is not int or business_id <= 0:
+        raise ValueError("Invalid business identity")
+    material = _material(pin, pepper)
+    return hmac.new(pepper, ("loyaltree:staff-lookup:v1:" + str(business_id) + ":" + material).encode("ascii"),
+                    hashlib.sha256).hexdigest()
 
-    Legacy field is retained until old clients and all transaction routes are
-    migrated. If a hash already exists, missing configuration must fail closed.
-    """
+
+def credential_fields(pin, *, business_id=None, previous_hash=None):
+    """Prepare dual-write or hash-only credentials according to release phase."""
     if not isinstance(pin, str) or not _PIN.fullmatch(pin):
         raise HTTPException(400, "Choose a 4 to 8 digit PIN")
-    if os.environ.get("LT_STAFF_PIN_PEPPER") or (isinstance(previous_hash, str) and previous_hash.startswith(PREFIX)):
-        return {"pin": pin, "pin_hash": hash_staff_pin(pin, configured_pepper())}
+    strict = os.environ.get("LT_STAFF_HASH_ONLY") == "1"
+    if strict and os.environ.get("LT_STAFF_DURABLE_LIMITS") != "1":
+        raise StaffPinConfigurationError("Staff authentication temporarily unavailable")
+    if strict or os.environ.get("LT_STAFF_PIN_PEPPER") or (isinstance(previous_hash, str) and previous_hash.startswith(PREFIX)):
+        pepper = configured_pepper()
+        if type(business_id) is not int or business_id <= 0:
+            raise StaffPinConfigurationError("Staff authentication temporarily unavailable")
+        return {"pin": None if strict else pin,
+                "pin_hash": hash_staff_pin(pin, pepper),
+                "pin_lookup": pin_lookup_digest(pin, business_id, pepper)}
     return {"pin": pin}
 
 
@@ -181,7 +202,7 @@ def resolve_staff_session(db, public_id, claims):
     row = rows[0]
     business = row.get("businesses")
     version = claims.get("staff_auth_version", 0)
-    if (not _active_staff(row) or row.get("id") != staff_id or row.get("role") != role
+    if (not _active_staff(row) or row.get("id") != staff_id or str(row.get("role") or "").lower() != role
             or not isinstance(business, dict) or business.get("public_id") != public_id
             or str(business.get("status") or "").upper() != "ACTIVE"
             or type(version) is not int or version < 0

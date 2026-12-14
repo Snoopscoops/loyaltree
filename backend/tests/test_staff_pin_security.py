@@ -90,13 +90,13 @@ class StagedCredentialTests(unittest.TestCase):
 
     def test_dual_write_and_missing_configuration(self):
         with patch.dict(os.environ, {"LT_STAFF_PIN_PEPPER": self.pepper.hex()}):
-            fields = staff.credential_fields("0042")
+            fields = staff.credential_fields("0042", business_id=9)
             self.assertEqual(fields["pin"], "0042")
             self.assertTrue(staff.verify_staff_pin("0042", fields["pin_hash"], self.pepper))
         with patch.dict(os.environ, {"LT_STAFF_PIN_PEPPER": ""}):
             self.assertEqual(staff.credential_fields("0042"), {"pin": "0042"})
             with self.assertRaises(staff.StaffPinConfigurationError):
-                staff.credential_fields("0042", previous_hash=self.digest)
+                staff.credential_fields("0042", business_id=9, previous_hash=self.digest)
 
     def query(self, rows):
         class Q:
@@ -192,6 +192,22 @@ class DurableAttemptTests(unittest.TestCase):
         with patch.dict(os.environ, {"LT_STAFF_DURABLE_LIMITS":"0"}):
             staff.reserve_attempt(db, "staff_email", "test@example.invalid")
         db.rpc.assert_not_called()
+
+
+class HashOnlyTests(unittest.TestCase):
+    def test_keyed_lookup_tenant_scope_and_case_compatibility(self):
+        pepper = b"k"*32
+        self.assertEqual(staff.pin_lookup_digest("0042", 9, pepper), staff.pin_lookup_digest("0042", 9, pepper))
+        self.assertNotEqual(staff.pin_lookup_digest("0042", 9, pepper), staff.pin_lookup_digest("0042", 10, pepper))
+        env = {"LT_STAFF_HASH_ONLY":"1", "LT_STAFF_DURABLE_LIMITS":"1", "LT_STAFF_PIN_PEPPER":pepper.hex()}
+        with patch.dict(os.environ, env):
+            fields = staff.credential_fields("0042", business_id=9)
+            self.assertIsNone(fields["pin"])
+            self.assertTrue(staff.verify_staged_credential(dict(fields,role="CASHIER",is_active=True),"0042"))
+            self.assertFalse(staff.verify_staged_credential(dict(pin="0042",role="cashier",is_active=True),"0042",allow_legacy=True))
+        with patch.dict(os.environ, dict(env,LT_STAFF_DURABLE_LIMITS="0")):
+            with self.assertRaises(staff.StaffPinConfigurationError):
+                staff.credential_fields("0042",business_id=9)
 
 
 if __name__ == "__main__":

@@ -21277,7 +21277,7 @@ async def partner_demo_create_cashier(req:PartnerDemoCashierCreate, claims:dict=
         'phone':None,
         'role':'cashier',
         'branch_id':None,
-        **(await asyncio.to_thread(staff_pin_security.credential_fields, pin)),
+        **(await asyncio.to_thread(staff_pin_security.credential_fields, pin, business_id=business.get('id'))),
         'is_active':True,
         'created_at':datetime.utcnow().isoformat(),
     }
@@ -21312,7 +21312,7 @@ async def partner_demo_update_cashier(staff_public_id:str, req:PartnerDemoCashie
         data['pin']=str(data['pin']).strip()
         if not re.fullmatch(r'\d{4,8}', data['pin']):
             raise HTTPException(status_code=400,detail='Cashier PIN must be 4 to 8 digits')
-        data.update(await asyncio.to_thread(staff_pin_security.credential_fields, data['pin'], previous_hash=rows[0].get('pin_hash')))
+        data.update(await asyncio.to_thread(staff_pin_security.credential_fields, data['pin'], business_id=business.get('id'), previous_hash=rows[0].get('pin_hash')))
     if 'name' in data:
         data['name']=str(data['name']).strip()
     data['role']='cashier'
@@ -23209,6 +23209,7 @@ async def get_staff(public_id: str, authorization: str = Header(default='')):
         row["branch_name"] = (place or {}).get("name") or ""
         row.pop("pin", None)
         row.pop("pin_hash", None)
+        row.pop("pin_lookup", None)
     return rows
 
 @app.get("/api/v1/business/{public_id}/staff/stamp-counts")
@@ -23854,9 +23855,9 @@ async def update_staff(public_id: str, staff_public_id: str, update: StaffUpdate
 
     update_data = {k: v for k, v in update.dict(exclude_unset=True).items() if v is not None}
     if 'pin' in update_data:
-        update_data.update(await asyncio.to_thread(staff_pin_security.credential_fields, update_data['pin'], previous_hash=staff.get('pin_hash')))
+        update_data.update(await asyncio.to_thread(staff_pin_security.credential_fields, update_data['pin'], business_id=business.get('id'), previous_hash=staff.get('pin_hash')))
     if not update_data:
-        return {k: v for k, v in staff.items() if k not in ('pin', 'pin_hash')}
+        return {k: v for k, v in staff.items() if k not in ('pin', 'pin_hash', 'pin_lookup')}
 
     if 'branch_public_id' in update_data:
         branch_public_id = update_data.pop('branch_public_id')
@@ -23868,12 +23869,12 @@ async def update_staff(public_id: str, staff_public_id: str, update: StaffUpdate
                 raise HTTPException(status_code=404, detail="Branch not found for this business")
             update_data['branch_id'] = branch.get('id')
     if not update_data:
-        return {k: v for k, v in staff.items() if k not in ('pin', 'pin_hash')}
+        return {k: v for k, v in staff.items() if k not in ('pin', 'pin_hash', 'pin_lookup')}
 
     try:
         res = supabase.table("staff").update(update_data).eq("id", staff.get("id")).execute()
         result = res.data[0] if res.data else {**staff, **update_data}
-        return {k: v for k, v in result.items() if k not in ('pin', 'pin_hash')}
+        return {k: v for k, v in result.items() if k not in ('pin', 'pin_hash', 'pin_lookup')}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -28691,7 +28692,7 @@ async def invite_staff(public_id: str, invite: StaffInvite, authorization: str =
         'phone': invite.phone,
         'role': invite.role,
         'branch_id': branch_id,
-        **(await asyncio.to_thread(staff_pin_security.credential_fields, staff_pin)),
+        **(await asyncio.to_thread(staff_pin_security.credential_fields, staff_pin, business_id=business.get('id'))),
         'is_active': True,
         'created_at': datetime.utcnow().isoformat(),
     }
