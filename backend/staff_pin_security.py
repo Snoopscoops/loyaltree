@@ -135,6 +135,7 @@ def lookup_legacy_pin(db, business_id, pin):
     """
     if business_id is None or not isinstance(pin, str) or not _PIN.fullmatch(pin):
         return SimpleNamespace(data=[])
+    reserve_attempt(db, "legacy_pin", business_id)
     candidates = _rows(db.table("staff").select("*").eq("business_id", business_id).eq("pin", pin))
     candidates = [r for r in candidates if r.get("business_id") == business_id and _active_staff(r)]
     if len(candidates) > 1:
@@ -188,3 +189,33 @@ def resolve_staff_session(db, public_id, claims):
         raise HTTPException(401, "Staff access has changed. Please sign in again")
     return {**claims, "business_id": row["business_id"], "branch_id": row.get("branch_id"),
             "name": row.get("name") or claims.get("name", "")}
+
+
+def reserve_attempt(db, scope, identity):
+    """Database-backed, atomic reservation before any staff credential check.
+
+    The staged rollout flag is disabled until the migration and server secret
+    have been approved. Once enabled, an unavailable limiter fails closed.
+    All attempts count; a successful attempt cannot reset a concurrent limit.
+    """
+    if os.environ.get("LT_STAFF_DURABLE_LIMITS") != "1":
+        return
+    if scope not in {"staff_email", "legacy_pin", "manager_void"}:
+        raise HTTPException(503, "Staff authentication temporarily unavailable")
+    identity = str(identity or "").strip().lower()[:320]
+    if not identity:
+        raise HTTPException(400, "Staff identity required")
+    try:
+        key = hmac.new(configured_pepper(),
+                       ("loyaltree:staff-limit:v1:" + scope + ":" + identity).encode("utf-8"),
+                       hashlib.sha256).hexdigest()
+        result = db.rpc("lt_reserve_staff_auth_attempt_v1",
+                        {"p_scope": scope, "p_key": key}).execute().data
+        if type(result) is not int or not 0 <= result <= 900:
+            raise ValueError("Invalid attempt reservation")
+    except Exception as exc:
+        raise HTTPException(503, "Staff authentication temporarily unavailable",
+                            headers={"Retry-After": "1"}) from exc
+    if result:
+        raise HTTPException(429, "Too many attempts. Please wait and try again.",
+                            headers={"Retry-After": str(result)})

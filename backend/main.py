@@ -15139,6 +15139,7 @@ async def login(req: LoginRequest, request: Request):
         print(f"Business login error: {e}")
 
     try:
+        await asyncio.to_thread(staff_pin_security.reserve_attempt, supabase, "staff_email", req.email)
         staff = await asyncio.to_thread(staff_pin_security.lookup_email_staff,
             supabase.table("staff").select("*,businesses(public_id,name,logo_url,status,subscription_expires_at,trial_ends_at,last_paid_at)"),
             req.email, req.password, allow_legacy=True)
@@ -33614,6 +33615,7 @@ async def verify_staff_pin(public_id: str, req: PinVerify, request: Request):
 
         # Find the staff account by email first. This lets us count a wrong PIN
         # without revealing whether the email itself exists.
+        await asyncio.to_thread(staff_pin_security.reserve_attempt, supabase, "staff_email", email)
         staff = await asyncio.to_thread(staff_pin_security.lookup_email_staff,
             supabase.table('staff').select('*'), email, req.pin,
             business_id=business.get('id'), allow_legacy=True)
@@ -53146,6 +53148,7 @@ def _verify_menu_void_credential(request, business, scope, credential):
             valid = isinstance(stored, str) and bool(stored) and owner_password_security.verify_owner_password(
                 credential, stored, legacy_hasher=hash_password)
         elif role == 'manager' and scope.get('staff_id') is not None:
+            staff_pin_security.reserve_attempt(supabase, "manager_void", identity)
             rows = (supabase.table('staff').select('id,business_id,role,is_active,pin,pin_hash')
                     .eq('business_id', business['id']).eq('id', scope['staff_id']).limit(1).execute().data or [])
             row = rows[0] if rows else {}
@@ -53155,6 +53158,8 @@ def _verify_menu_void_credential(request, business, scope, credential):
             valid = False
     except owner_password_security.PasswordWorkBusy as exc:
         raise HTTPException(503, 'Verification temporarily unavailable. Try again.', headers={'Retry-After': '1'}) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(503, 'Verification temporarily unavailable.') from exc
     if not valid:

@@ -28,6 +28,21 @@ class TransactionDB(MemoryDB):
         self.customer = {'id': 12, 'public_id': 'card-demo', 'business_id': 7, 'stamp_count': 3}
         self.adjustments = []
 
+    def rpc(self, name, params):
+        if name != 'owner_reward_stamp_edit_v1':
+            return super().rpc(name, params)
+        self.rpc_calls.append((name, deepcopy(params)))
+        assert params['p_business'] == self.customer['business_id']
+        assert params['p_customer'] == self.customer['id']
+        assert params['p_expected_count'] == self.customer['stamp_count']
+        old = self.customer['stamp_count']
+        new = params['p_patch']['stamp_count']
+        self.customer.update(stamp_count=new, reward_unlocked=False)
+        self.adjustments.append({'actor_type':'owner','old_count':old,'new_count':new})
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+            'ok':True,'customer':deepcopy(self.customer),'delta':new-old,
+            'available_rewards':[],'transaction_id':'synthetic-owner-edit'}))
+
     def table(self, name):
         if name not in ('customers', 'stamp_adjustments'): return super().table(name)
         db = self
@@ -60,7 +75,7 @@ def load_transactions(env):
 class OwnerAssertionTests(unittest.TestCase):
     def env(self):
         db = TransactionDB()
-        env = definitions(('get_staff_session_claims', 'require_owner_session', 'validate_owner_auth_version', '_audit_actor', '_verify_legacy_staff_pin'), {
+        env = definitions(('get_staff_session_claims', 'require_owner_session', 'validate_owner_auth_version', '_audit_actor', '_verify_legacy_staff_pin', 'owner_reward_stamp_edit'), {
             'HTTPException': HTTPException, 'asyncio': asyncio, 'Header': Header,
             'datetime': datetime, 'owner_password_security': passwords, 'supabase': db, 'staff_pin_security': staff_pin_security,
             'verify_staff_session_token': lambda token: {
@@ -69,7 +84,8 @@ class OwnerAssertionTests(unittest.TestCase):
             },
             'safe_get_business': Mock(return_value=db.businesses[0]),
             'safe_get_customer': Mock(side_effect=lambda public_id: deepcopy(db.customer)),
-            'safe_get_customer_program': lambda *args: {'card_type': 'stamp', 'stamp_goal': 8},
+            'safe_get_customer_program': lambda *args: {'id': 3, 'card_type': 'stamp', 'stamp_goal': 8},
+            'get_stamp_rewards': lambda *args: [], 'invalidate_owner_activity': Mock(),
             'program_reward_uses_stamps': lambda value: True,
             'tier_stamps_enabled': lambda value: False,
             'get_available_stamp_rewards': lambda *args: [],
@@ -123,8 +139,13 @@ class OwnerAssertionTests(unittest.TestCase):
                 self.assertEqual(result['stamp_count'], 4)
                 self.assertEqual(db.customer['stamp_count'], 4)
                 self.assertEqual(len(db.adjustments), 1)
-                self.assertEqual(env['start_transaction_audit'].call_args.kwargs['actor_type'], expected_actor)
-                env['complete_transaction_audit'].assert_called_once()
+                if owner:
+                    self.assertEqual(db.rpc_calls[0][0], 'owner_reward_stamp_edit_v1')
+                    self.assertEqual(db.adjustments[0]['actor_type'], 'owner')
+                    env['start_transaction_audit'].assert_not_called()
+                else:
+                    self.assertEqual(env['start_transaction_audit'].call_args.kwargs['actor_type'], expected_actor)
+                    env['complete_transaction_audit'].assert_called_once()
 
 
 if __name__ == '__main__':

@@ -163,5 +163,36 @@ class StaffSessionTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 503)
 
 
+class DurableAttemptTests(unittest.TestCase):
+    def test_atomic_rpc_result_is_enforced_without_raw_identity(self):
+        from unittest.mock import Mock
+        db = Mock()
+        env = {"LT_STAFF_DURABLE_LIMITS":"1", "LT_STAFF_PIN_PEPPER":(b"c"*32).hex()}
+        with patch.dict(os.environ, env):
+            db.rpc.return_value.execute.return_value.data = 0
+            staff.reserve_attempt(db, "staff_email", " Test@example.invalid ")
+            first = db.rpc.call_args.args[1]
+            self.assertEqual(len(first["p_key"]), 64)
+            self.assertNotIn("example", str(first))
+            staff.reserve_attempt(db, "staff_email", "test@example.invalid")
+            self.assertEqual(db.rpc.call_args.args[1], first)
+            db.rpc.return_value.execute.return_value.data = 29
+            with self.assertRaises(HTTPException) as caught:
+                staff.reserve_attempt(db, "staff_email", "test@example.invalid")
+            self.assertEqual(caught.exception.status_code, 429)
+            self.assertEqual(caught.exception.headers["Retry-After"], "29")
+            db.rpc.return_value.execute.side_effect = RuntimeError("Database offline")
+            with self.assertRaises(HTTPException) as caught:
+                staff.reserve_attempt(db, "staff_email", "test@example.invalid")
+            self.assertEqual(caught.exception.status_code, 503)
+
+    def test_disabled_staging_flag_does_not_call_db(self):
+        from unittest.mock import Mock
+        db = Mock()
+        with patch.dict(os.environ, {"LT_STAFF_DURABLE_LIMITS":"0"}):
+            staff.reserve_attempt(db, "staff_email", "test@example.invalid")
+        db.rpc.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
