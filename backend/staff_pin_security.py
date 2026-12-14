@@ -220,6 +220,8 @@ def reserve_attempt(db, scope, identity):
     All attempts count; a successful attempt cannot reset a concurrent limit.
     """
     if os.environ.get("LT_STAFF_DURABLE_LIMITS") != "1":
+        if os.environ.get("LT_STAFF_HASH_ONLY") == "1":
+            raise HTTPException(503, "Staff authentication temporarily unavailable")
         return
     if scope not in {"staff_email", "legacy_pin", "manager_void"}:
         raise HTTPException(503, "Staff authentication temporarily unavailable")

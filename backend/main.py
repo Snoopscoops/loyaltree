@@ -33677,7 +33677,7 @@ async def verify_staff_pin(public_id: str, req: PinVerify, request: Request):
         response = {
             'success': True,
             'name': staff.get('name', ''),
-            'role': staff.get('role', 'cashier'),
+            'role': str(staff.get('role') or 'cashier').lower(),
             'device_id': device_id,
             'expires_in_hours': STAFF_SESSION_TTL_HOURS,
         }
@@ -33685,7 +33685,7 @@ async def verify_staff_pin(public_id: str, req: PinVerify, request: Request):
         if not STAFF_SESSION_SECRET:
             raise HTTPException(status_code=503, detail='STAFF_SESSION_SECRET is not configured')
         token = create_staff_session_token(
-            public_id, staff.get('id'), staff.get('role', 'cashier'),
+            public_id, staff.get('id'), str(staff.get('role') or 'cashier').lower(),
             staff.get('name', ''), staff.get('branch_id'),
             staff_auth_version=staff.get('auth_version', 0),
         )

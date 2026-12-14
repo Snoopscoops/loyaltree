@@ -1,4 +1,5 @@
 """Synthetic-only tests on disposable PostgreSQL."""
+from contextlib import closing
 from backend.tests.test_menu_order_adjustments_postgres import pg
 from backend import staff_pin_migration as migration
 from backend import staff_pin_security as security
@@ -15,10 +16,10 @@ def test_additive_migration_preserves_identity_and_repeated_pins(pg):
       (3,20,'0042',NULL,'C','manager',7,true,'{}');""")
     pg.migrate("staff_pin_lookup.draft.sql")
     snapshot=pg.query("SELECT id,business_id,pin,name,role,branch_id,is_active FROM staff ORDER BY id")
-    with pg.connect() as conn:
+    with closing(pg.connect()) as conn:
         conn.set_session(readonly=True)
         assert migration.migrate(conn)==dict(total=3,already_prepared=0,prepared=0,blocked=0)
-    with pg.connect() as conn:
+    with closing(pg.connect()) as conn:
         assert migration.migrate(conn,apply=True,pepper=PEPPER)==dict(total=3,already_prepared=0,prepared=3,blocked=0)
         assert migration.migrate(conn,apply=True,pepper=PEPPER)==dict(total=3,already_prepared=3,prepared=0,blocked=0)
     assert pg.query("SELECT id,business_id,pin,name,role,branch_id,is_active FROM staff ORDER BY id")==snapshot
@@ -33,6 +34,6 @@ def test_migration_blocks_existing_hash_mismatch(pg):
     pg.migrate("staff_pin_lookup.draft.sql")
     digest=security.hash_staff_pin("9999",PEPPER)
     pg.query("UPDATE staff SET pin_hash=%s WHERE id=1",(digest,))
-    with pg.connect() as conn:
+    with closing(pg.connect()) as conn:
         assert migration.migrate(conn,apply=True,pepper=PEPPER)["blocked"]==1
     assert pg.query("SELECT pin_hash,pin_lookup FROM staff")==[(digest,None)]
