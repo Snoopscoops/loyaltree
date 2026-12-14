@@ -82,6 +82,10 @@ try:
     from . import password_security as owner_password_security
 except ImportError:
     import password_security as owner_password_security
+try:
+    from . import staff_pin_security
+except ImportError:
+    import staff_pin_security
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 from email.utils import format_datetime, parsedate_to_datetime
@@ -1579,6 +1583,7 @@ def create_staff_session_token(
     role: str,
     name: str,
     branch_id=None,
+    *, staff_auth_version=0,
 ) -> str:
     import jwt as pyjwt
     if not STAFF_SESSION_SECRET:
@@ -1592,9 +1597,12 @@ def create_staff_session_token(
         return create_owner_session_token({**business, 'name': name})
     if role not in ('manager', 'cashier'):
         raise HTTPException(403, 'Unsupported staff role')
+    if type(staff_id) is not int or staff_id <= 0 or type(staff_auth_version) is not int or staff_auth_version < 0:
+        raise HTTPException(401, 'Invalid staff identity')
     payload = {
         'business_public_id': business_public_id,
-        'staff_id': staff_id,  # None when the owner is the one scanning
+        'staff_id': staff_id,
+        'staff_auth_version': staff_auth_version,
         'role': role,
         'name': name,
         'branch_id': branch_id,
@@ -1626,7 +1634,8 @@ def get_staff_session_claims(public_id: str, authorization: str):
         raise HTTPException(status_code=403, detail='Business staff access required')
     if claims.get('role') == 'owner':
         validate_owner_auth_version(claims)
-    return claims
+        return claims
+    return staff_pin_security.resolve_staff_session(supabase, public_id, claims)
 
 
 def create_owner_session_token(business: dict, *, ttl_seconds=None) -> str:
@@ -1714,6 +1723,8 @@ def require_branch_manager_session(public_id: str, authorization: str):
         raise HTTPException(status_code=403, detail='Manager account is disabled')
     if str(staff.get('role') or '').lower() != 'manager':
         raise HTTPException(status_code=403, detail='Manager access is no longer assigned')
+    if staff.get('auth_version', 0) != claims.get('staff_auth_version', 0):
+        raise HTTPException(401, 'Manager access has changed. Please sign in again')
     branch_id = staff.get('branch_id')
     if not branch_id:
         raise HTTPException(status_code=403, detail='Manager must be assigned to a branch')
@@ -14966,6 +14977,13 @@ async def confirm_business_password_reset(req: PasswordResetConfirm):
     await asyncio.to_thread(_password_reset_audit, business, 'password_changed', 'owner_self_service')
     return {'success': True, 'message': 'Password updated. You can now sign in with your new password.'}
 
+async def _verify_legacy_staff_pin(business_id, pin):
+    try:
+        return await asyncio.to_thread(staff_pin_security.lookup_legacy_pin, supabase, business_id, pin)
+    except owner_password_security.PasswordWorkBusy as exc:
+        raise HTTPException(503, "Staff authentication temporarily unavailable", headers={'Retry-After': '1'}) from exc
+
+
 def _login_lookup_one(query, password=None, *, email=None, password_field='password_hash', owner_password=False):
     """Use list responses so a missing account cannot become a None.data error."""
     if email is not None:
@@ -15121,65 +15139,69 @@ async def login(req: LoginRequest, request: Request):
         print(f"Business login error: {e}")
 
     try:
-        staff = _login_lookup_one(supabase.table("staff").select("*,businesses(public_id,name,logo_url,status,subscription_expires_at,trial_ends_at,last_paid_at)"), req.password, email=req.email, password_field='pin')
+        await asyncio.to_thread(staff_pin_security.reserve_attempt, supabase, "staff_email", req.email)
+        staff = await asyncio.to_thread(staff_pin_security.lookup_email_staff,
+            supabase.table("staff").select("*,businesses(public_id,name,logo_url,status,subscription_expires_at,trial_ends_at,last_paid_at)"),
+            req.email, req.password, allow_legacy=True)
         if staff:
-            stored_pin = staff.get('pin', '')
-            if stored_pin == req.password or stored_pin == hash_password(req.password):
-                biz = staff.get('businesses', {}) or {}
-                status = (biz.get('status') or 'PENDING').upper()
-                if status == 'PENDING':
-                    raise HTTPException(
-                        status_code=403,
-                        detail="This business's application is still pending approval. Please check back once it's reviewed."
-                    )
-                if status != 'ACTIVE':
-                    raise HTTPException(
-                        status_code=403,
-                        detail="This business's account is not active. Please contact support for details."
-                    )
-                if billing_hold(biz):
-                    raise HTTPException(status_code=402, detail='Business access is on hold. Ask the owner to settle the subscription.')
-                staff_role = str(staff.get("role") or "cashier").lower()
-                branch = None
-                if staff.get('branch_id'):
-                    try:
-                        branch_res = supabase.table('branches').select('id,public_id,name,address,is_active').eq('id', staff.get('branch_id')).maybe_single().execute()
-                        branch = branch_res.data if branch_res else None
-                    except Exception:
-                        branch = None
-
-                # Web-login identity is signed for both roles. The scanner can
-                # still perform its normal shift/PIN verification separately.
-                staff_token = create_staff_session_token(
-                    biz.get("public_id", ""), staff.get('id'), staff_role,
-                    staff.get("name", ""), staff.get('branch_id'),
+            biz = staff.get('businesses', {}) or {}
+            status = (biz.get('status') or 'PENDING').upper()
+            if status == 'PENDING':
+                raise HTTPException(
+                    status_code=403,
+                    detail="This business's application is still pending approval. Please check back once it's reviewed."
                 )
-                return {
-                    "success": True,
-                    "token": staff_token,
+            if status != 'ACTIVE':
+                raise HTTPException(
+                    status_code=403,
+                    detail="This business's account is not active. Please contact support for details."
+                )
+            if billing_hold(biz):
+                raise HTTPException(status_code=402, detail='Business access is on hold. Ask the owner to settle the subscription.')
+            staff_role = str(staff.get("role") or "cashier").lower()
+            branch = None
+            if staff.get('branch_id'):
+                try:
+                    branch_res = supabase.table('branches').select('id,public_id,name,address,is_active').eq('id', staff.get('branch_id')).maybe_single().execute()
+                    branch = branch_res.data if branch_res else None
+                except Exception:
+                    branch = None
+
+            # Web-login identity is signed for both roles. The scanner can
+            # still perform its normal shift/PIN verification separately.
+            staff_token = create_staff_session_token(
+                biz.get("public_id", ""), staff.get('id'), staff_role,
+                staff.get("name", ""), staff.get('branch_id'),
+                staff_auth_version=staff.get('auth_version', 0),
+            )
+            return {
+                "success": True,
+                "token": staff_token,
+                "business_slug": biz.get("public_id", ""),
+                "business_name": biz.get("name", ""),
+                "name": staff.get("name", ""),
+                "staff_name": staff.get("name", ""),
+                "staff_public_id": staff.get('public_id'),
+                "role": staff_role,
+                "logo_url": biz.get("logo_url"),
+                "branch_public_id": (branch or {}).get('public_id'),
+                "branch_name": (branch or {}).get('name'),
+                "branch_address": (branch or {}).get('address'),
+                "user": {
                     "business_slug": biz.get("public_id", ""),
                     "business_name": biz.get("name", ""),
                     "name": staff.get("name", ""),
-                    "staff_name": staff.get("name", ""),
-                    "staff_public_id": staff.get('public_id'),
+                    "email": staff.get("email", ""),
                     "role": staff_role,
                     "logo_url": biz.get("logo_url"),
+                    "token": staff_token,
                     "branch_public_id": (branch or {}).get('public_id'),
                     "branch_name": (branch or {}).get('name'),
                     "branch_address": (branch or {}).get('address'),
-                    "user": {
-                        "business_slug": biz.get("public_id", ""),
-                        "business_name": biz.get("name", ""),
-                        "name": staff.get("name", ""),
-                        "email": staff.get("email", ""),
-                        "role": staff_role,
-                        "logo_url": biz.get("logo_url"),
-                        "token": staff_token,
-                        "branch_public_id": (branch or {}).get('public_id'),
-                        "branch_name": (branch or {}).get('name'),
-                        "branch_address": (branch or {}).get('address'),
-                    }
                 }
+            }
+    except owner_password_security.PasswordWorkBusy as exc:
+        raise HTTPException(503, "Staff authentication temporarily unavailable", headers={'Retry-After': '1'}) from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -15618,7 +15640,8 @@ async def get_current_user(request: Request):
         if (not isinstance(staff_rows, list) or len(staff_rows) != 1 or
                 staff_rows[0].get('is_active') is False or
                 staff_rows[0].get('business_id') != business['id'] or
-                str(staff_rows[0].get('role') or 'cashier').lower() != claims['role']):
+                str(staff_rows[0].get('role') or 'cashier').lower() != claims['role'] or
+                staff_rows[0].get('auth_version', 0) != claims.get('staff_auth_version', 0)):
             raise HTTPException(401, 'Staff access has changed. Please sign in again')
         identity = staff_rows[0]
     return {
@@ -21254,7 +21277,7 @@ async def partner_demo_create_cashier(req:PartnerDemoCashierCreate, claims:dict=
         'phone':None,
         'role':'cashier',
         'branch_id':None,
-        'pin':pin,
+        **(await asyncio.to_thread(staff_pin_security.credential_fields, pin, business_id=business.get('id'))),
         'is_active':True,
         'created_at':datetime.utcnow().isoformat(),
     }
@@ -21289,6 +21312,7 @@ async def partner_demo_update_cashier(staff_public_id:str, req:PartnerDemoCashie
         data['pin']=str(data['pin']).strip()
         if not re.fullmatch(r'\d{4,8}', data['pin']):
             raise HTTPException(status_code=400,detail='Cashier PIN must be 4 to 8 digits')
+        data.update(await asyncio.to_thread(staff_pin_security.credential_fields, data['pin'], business_id=business.get('id'), previous_hash=rows[0].get('pin_hash')))
     if 'name' in data:
         data['name']=str(data['name']).strip()
     data['role']='cashier'
@@ -23183,6 +23207,9 @@ async def get_staff(public_id: str, authorization: str = Header(default='')):
         place = by_id.get(str(row.get("branch_id"))) if row.get("branch_id") is not None else None
         row["branch_public_id"] = (place or {}).get("public_id") or ""
         row["branch_name"] = (place or {}).get("name") or ""
+        row.pop("pin", None)
+        row.pop("pin_hash", None)
+        row.pop("pin_lookup", None)
     return rows
 
 @app.get("/api/v1/business/{public_id}/staff/stamp-counts")
@@ -23827,8 +23854,10 @@ async def update_staff(public_id: str, staff_public_id: str, update: StaffUpdate
         raise HTTPException(status_code=404, detail="Staff not found for this business")
 
     update_data = {k: v for k, v in update.dict(exclude_unset=True).items() if v is not None}
+    if 'pin' in update_data:
+        update_data.update(await asyncio.to_thread(staff_pin_security.credential_fields, update_data['pin'], business_id=business.get('id'), previous_hash=staff.get('pin_hash')))
     if not update_data:
-        return staff
+        return {k: v for k, v in staff.items() if k not in ('pin', 'pin_hash', 'pin_lookup')}
 
     if 'branch_public_id' in update_data:
         branch_public_id = update_data.pop('branch_public_id')
@@ -23840,11 +23869,12 @@ async def update_staff(public_id: str, staff_public_id: str, update: StaffUpdate
                 raise HTTPException(status_code=404, detail="Branch not found for this business")
             update_data['branch_id'] = branch.get('id')
     if not update_data:
-        return staff
+        return {k: v for k, v in staff.items() if k not in ('pin', 'pin_hash', 'pin_lookup')}
 
     try:
         res = supabase.table("staff").update(update_data).eq("id", staff.get("id")).execute()
-        return res.data[0] if res.data else {**staff, **update_data}
+        result = res.data[0] if res.data else {**staff, **update_data}
+        return {k: v for k, v in result.items() if k not in ('pin', 'pin_hash', 'pin_lookup')}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -28662,7 +28692,7 @@ async def invite_staff(public_id: str, invite: StaffInvite, authorization: str =
         'phone': invite.phone,
         'role': invite.role,
         'branch_id': branch_id,
-        'pin': staff_pin,
+        **(await asyncio.to_thread(staff_pin_security.credential_fields, staff_pin, business_id=business.get('id'))),
         'is_active': True,
         'created_at': datetime.utcnow().isoformat(),
     }
@@ -28733,7 +28763,7 @@ async def resolve_nfc_member(public_id: str, req: NfcResolveRequest, authorizati
     if not business:
         raise HTTPException(status_code=404, detail="Business not found")
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if not session_claims or not session_claims.get('staff_id'):
         raise HTTPException(status_code=401, detail="Cashier login required before NFC tap")
 
@@ -29612,7 +29642,7 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
     stamping_staff_id = None
     stamping_branch_id = None
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if session_claims:
         stamping_staff_id = session_claims.get('staff_id')
         stamping_branch_id = session_claims.get('branch_id')
@@ -29623,10 +29653,7 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
             raise HTTPException(status_code=400, detail="Staff PIN required")
         try:
             staff_res = (
-                supabase.table("staff").select("*")
-                .eq("business_id", business.get("id"))
-                .eq("pin", req.staff_pin)
-                .execute()
+                (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
             )
             if not staff_res.data:
                 raise HTTPException(status_code=403, detail="Invalid staff PIN")
@@ -29948,7 +29975,7 @@ async def adjust_stamp(public_id: str, req: StampAdjustRequest, background_tasks
         raise HTTPException(status_code=404, detail="Customer not found for this business")
 
     staff_id = branch_id = None
-    claims = get_staff_session_claims(public_id, authorization)
+    claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if claims:
         staff_id = claims.get('staff_id'); branch_id = claims.get('branch_id')
         # Manager corrections are a dashboard-level permission. Resolve the
@@ -29963,8 +29990,7 @@ async def adjust_stamp(public_id: str, req: StampAdjustRequest, background_tasks
     else:
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail="Staff PIN required")
-        staff_res = (supabase.table('staff').select('*').eq('business_id', business.get('id'))
-                     .eq('pin', req.staff_pin).execute())
+        staff_res = ((await _verify_legacy_staff_pin(business.get('id'), req.staff_pin)))
         if not staff_res.data:
             raise HTTPException(status_code=403, detail="Invalid staff PIN")
         staff_id = staff_res.data[0].get('id'); branch_id = staff_res.data[0].get('branch_id')
@@ -30092,7 +30118,7 @@ async def adjust_points_balance(
     if not customer or customer.get('business_id') != business.get('id'):
         raise HTTPException(status_code=404, detail='Customer not found for this business')
 
-    claims = get_staff_session_claims(public_id, authorization)
+    claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     staff_id = branch_id = None
     actor_type = 'owner'
     if claims and str(claims.get('role') or '').lower() == 'manager':
@@ -30160,13 +30186,13 @@ async def add_vip_sale(public_id: str, req: VIPSaleRequest, background_tasks: Ba
     if tier_stamps_enabled(program):
         raise HTTPException(status_code=400, detail="This Tier engine progresses by stamps. Use Add Tier Stamp instead.")
     staff_id = branch_id = None
-    claims = get_staff_session_claims(public_id, authorization)
+    claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if claims:
         staff_id = claims.get('staff_id')
         branch_id = claims.get('branch_id')
     elif not req.as_owner:
         if not req.staff_pin: raise HTTPException(status_code=400, detail="Staff PIN required")
-        sr = supabase.table('staff').select('*').eq('business_id', business.get('id')).eq('pin', req.staff_pin).execute()
+        sr = (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
         if not sr.data: raise HTTPException(status_code=403, detail="Invalid staff PIN")
         staff_id=sr.data[0].get('id'); branch_id=sr.data[0].get('branch_id')
     rate = float(program.get('vip_points_per_amount') or 0)
@@ -30279,7 +30305,7 @@ async def add_points_sale(public_id: str, req: PointsSaleRequest, background_tas
 
     # Same auth pattern as add_stamp: session token from /staff/verify-pin
     # preferred, owner-mode next, raw PIN as legacy fallback.
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         sale_staff_id = session_claims.get('staff_id')  # None for the owner
@@ -30290,7 +30316,7 @@ async def add_points_sale(public_id: str, req: PointsSaleRequest, background_tas
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail="Staff PIN required")
         try:
-            staff_res = supabase.table("staff").select("*").eq("business_id", business.get("id")).eq("pin", req.staff_pin).execute()
+            staff_res = (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
             if not staff_res.data:
                 raise HTTPException(status_code=403, detail="Invalid staff PIN")
             sale_staff_id = staff_res.data[0].get('id')
@@ -32325,7 +32351,7 @@ async def redeem_points_prize(public_id: str, req: PointsRedeemRequest, backgrou
     redeeming_staff_id = None
     redeeming_branch_id = None
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         redeeming_staff_id = session_claims.get('staff_id')
@@ -32336,7 +32362,7 @@ async def redeem_points_prize(public_id: str, req: PointsRedeemRequest, backgrou
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail="Staff PIN required")
         try:
-            staff_res = supabase.table("staff").select("*").eq("business_id", business.get("id")).eq("pin", req.staff_pin).execute()
+            staff_res = (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
             if not staff_res.data:
                 raise HTTPException(status_code=403, detail="Invalid staff PIN")
             redeeming_staff_id = staff_res.data[0].get('id')
@@ -32432,7 +32458,7 @@ async def issue_multipass(public_id: str, req: MultipassIssueRequest, background
     issuing_branch_id = None
 
     # Same staff-session / owner / legacy-PIN auth pattern as /stamp and /points-sale.
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         issuing_staff_id = session_claims.get('staff_id')
@@ -32443,7 +32469,7 @@ async def issue_multipass(public_id: str, req: MultipassIssueRequest, background
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail="Staff PIN required")
         try:
-            staff_res = supabase.table("staff").select("*").eq("business_id", business.get("id")).eq("pin", req.staff_pin).execute()
+            staff_res = (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
             if not staff_res.data:
                 raise HTTPException(status_code=403, detail="Invalid staff PIN")
             issuing_staff_id = staff_res.data[0].get('id')
@@ -32547,7 +32573,7 @@ async def use_multipass_session(public_id: str, req: MultipassUseRequest, backgr
     using_staff_id = None
     using_branch_id = None
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         using_staff_id = session_claims.get('staff_id')
@@ -32558,7 +32584,7 @@ async def use_multipass_session(public_id: str, req: MultipassUseRequest, backgr
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail="Staff PIN required")
         try:
-            staff_res = supabase.table("staff").select("*").eq("business_id", business.get("id")).eq("pin", req.staff_pin).execute()
+            staff_res = (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
             if not staff_res.data:
                 raise HTTPException(status_code=403, detail="Invalid staff PIN")
             using_staff_id = staff_res.data[0].get('id')
@@ -32667,7 +32693,7 @@ async def redeem_membership_benefit(
     # used by stamp, points, multipass and membership visits.
     redeeming_staff_id = None
     redeeming_branch_id = None
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if session_claims:
         redeeming_staff_id = session_claims.get('staff_id')
         redeeming_branch_id = session_claims.get('branch_id')
@@ -32677,8 +32703,7 @@ async def redeem_membership_benefit(
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail='Staff PIN required')
         staff_res = (
-            supabase.table('staff').select('*')
-            .eq('business_id', business.get('id')).eq('pin', req.staff_pin).execute()
+            (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
         )
         if not staff_res.data:
             raise HTTPException(status_code=403, detail='Invalid staff PIN')
@@ -32778,13 +32803,13 @@ async def record_employee_attendance(public_id: str, req: EmployeeAttendanceRequ
 
     staff_id = None
     branch_id = None
-    claims = get_staff_session_claims(public_id, authorization)
+    claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if claims:
         staff_id = claims.get('staff_id'); branch_id = claims.get('branch_id')
     elif not req.as_owner:
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail='Staff PIN required')
-        rows = (supabase.table('staff').select('*').eq('business_id', business.get('id')).eq('pin', req.staff_pin).execute().data or [])
+        rows = ((await _verify_legacy_staff_pin(business.get('id'), req.staff_pin)).data or [])
         if not rows:
             raise HTTPException(status_code=403, detail='Invalid staff PIN')
         staff_id = rows[0].get('id'); branch_id = rows[0].get('branch_id')
@@ -33298,7 +33323,7 @@ async def add_membership_note(public_id: str, req: MembershipNoteRequest, backgr
     noting_branch_id = None
 
     # Same staff-session / owner / legacy-PIN auth pattern as /stamp, /points-sale, /multipass.
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         noting_staff_id = session_claims.get('staff_id')
@@ -33309,7 +33334,7 @@ async def add_membership_note(public_id: str, req: MembershipNoteRequest, backgr
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail="Staff PIN required")
         try:
-            staff_res = supabase.table("staff").select("*").eq("business_id", business.get("id")).eq("pin", req.staff_pin).execute()
+            staff_res = (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
             if not staff_res.data:
                 raise HTTPException(status_code=403, detail="Invalid staff PIN")
             noting_staff_id = staff_res.data[0].get('id')
@@ -33505,13 +33530,14 @@ async def cashier_session_status(public_id: str, request: Request, authorization
             raise HTTPException(401, 'Cashier session expired')
         try:
             rows = await asyncio.to_thread(lambda: supabase.table('staff')
-                .select('id,name,role,is_active,businesses(public_id)')
+                .select('id,name,role,is_active,auth_version,businesses(public_id)')
                 .eq('id', claims['staff_id']).limit(2).execute().data)
         except Exception as exc:
             raise HTTPException(503, 'Cashier authentication is temporarily unavailable') from exc
         if (not isinstance(rows, list) or len(rows) != 1 or rows[0].get('is_active') is False
                 or (rows[0].get('businesses') or {}).get('public_id') != public_id
-                or str(rows[0].get('role') or 'cashier').lower() != claims['role']):
+                or str(rows[0].get('role') or 'cashier').lower() != claims['role']
+                or rows[0].get('auth_version', 0) != claims.get('staff_auth_version', 0)):
             raise HTTPException(401, 'Cashier access has changed. Please sign in again')
         name = rows[0].get('name') or name
     return {
@@ -33590,10 +33616,11 @@ async def verify_staff_pin(public_id: str, req: PinVerify, request: Request):
 
         # Find the staff account by email first. This lets us count a wrong PIN
         # without revealing whether the email itself exists.
-        staff_res = (supabase.table('staff').select('*')
-            .eq('business_id', business.get('id')).ilike('email', email).limit(1).execute())
-        staff = (staff_res.data or [None])[0]
-        pin_ok = bool(staff) and hmac.compare_digest(str(staff.get('pin') or ''), str(req.pin or ''))
+        await asyncio.to_thread(staff_pin_security.reserve_attempt, supabase, "staff_email", email)
+        staff = await asyncio.to_thread(staff_pin_security.lookup_email_staff,
+            supabase.table('staff').select('*'), email, req.pin,
+            business_id=business.get('id'), allow_legacy=True)
+        pin_ok = staff is not None
 
         if not pin_ok:
             _record_auth_failure('cashier', request, email)
@@ -33650,7 +33677,7 @@ async def verify_staff_pin(public_id: str, req: PinVerify, request: Request):
         response = {
             'success': True,
             'name': staff.get('name', ''),
-            'role': staff.get('role', 'cashier'),
+            'role': str(staff.get('role') or 'cashier').lower(),
             'device_id': device_id,
             'expires_in_hours': STAFF_SESSION_TTL_HOURS,
         }
@@ -33658,8 +33685,9 @@ async def verify_staff_pin(public_id: str, req: PinVerify, request: Request):
         if not STAFF_SESSION_SECRET:
             raise HTTPException(status_code=503, detail='STAFF_SESSION_SECRET is not configured')
         token = create_staff_session_token(
-            public_id, staff.get('id'), staff.get('role', 'cashier'),
+            public_id, staff.get('id'), str(staff.get('role') or 'cashier').lower(),
             staff.get('name', ''), staff.get('branch_id'),
+            staff_auth_version=staff.get('auth_version', 0),
         )
         response['session_token'] = token
         json_response = JSONResponse(response)
@@ -33673,6 +33701,8 @@ async def verify_staff_pin(public_id: str, req: PinVerify, request: Request):
             path='/',
         )
         return json_response
+    except owner_password_security.PasswordWorkBusy as exc:
+        raise HTTPException(503, "Staff authentication temporarily unavailable", headers={'Retry-After': '1'}) from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -33765,7 +33795,7 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
     redeeming_staff_id = None
     redeeming_branch_id = None
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         redeeming_staff_id = session_claims.get('staff_id')
@@ -33778,7 +33808,7 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail="Staff PIN required")
         try:
-            staff_res = supabase.table("staff").select("*").eq("business_id", business.get("id")).eq("pin", req.staff_pin).execute()
+            staff_res = (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
             if not staff_res.data:
                 raise HTTPException(status_code=403, detail="Invalid staff PIN")
             redeeming_staff_id = staff_res.data[0].get('id')
@@ -34041,7 +34071,7 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
 
     redeeming_staff_id = None
     redeeming_branch_id = None
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         redeeming_staff_id = session_claims.get('staff_id')
@@ -34052,7 +34082,7 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
         if not req.staff_pin:
             raise HTTPException(status_code=400, detail="Staff PIN required")
         try:
-            staff_res = supabase.table("staff").select("*").eq("business_id", business.get("id")).eq("pin", req.staff_pin).execute()
+            staff_res = (await _verify_legacy_staff_pin(business.get('id'), req.staff_pin))
             if not staff_res.data:
                 raise HTTPException(status_code=403, detail="Invalid staff PIN")
             redeeming_staff_id = staff_res.data[0].get('id')
@@ -53119,17 +53149,18 @@ def _verify_menu_void_credential(request, business, scope, credential):
             valid = isinstance(stored, str) and bool(stored) and owner_password_security.verify_owner_password(
                 credential, stored, legacy_hasher=hash_password)
         elif role == 'manager' and scope.get('staff_id') is not None:
-            rows = (supabase.table('staff').select('id,role,is_active,pin')
+            staff_pin_security.reserve_attempt(supabase, "manager_void", identity)
+            rows = (supabase.table('staff').select('id,business_id,role,is_active,pin,pin_hash')
                     .eq('business_id', business['id']).eq('id', scope['staff_id']).limit(1).execute().data or [])
             row = rows[0] if rows else {}
-            stored = row.get('pin')
-            valid = (row.get('is_active') is True and row.get('role') == 'manager'
-                     and stored is not None and bool(str(stored))
-                     and hmac.compare_digest(str(stored).encode('utf-8'), credential.encode('utf-8')))
+            valid = (row.get('business_id') == business['id'] and row.get('role') == 'manager'
+                     and staff_pin_security.verify_staged_credential(row, credential, allow_legacy=True))
         else:
             valid = False
     except owner_password_security.PasswordWorkBusy as exc:
         raise HTTPException(503, 'Verification temporarily unavailable. Try again.', headers={'Retry-After': '1'}) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(503, 'Verification temporarily unavailable.') from exc
     if not valid:
