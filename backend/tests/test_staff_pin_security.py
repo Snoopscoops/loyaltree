@@ -1,4 +1,7 @@
 import unittest
+import os
+from types import SimpleNamespace
+from fastapi import HTTPException
 from unittest.mock import patch
 from pathlib import Path
 import sys
@@ -55,6 +58,74 @@ class StaffPinSecurityTests(unittest.TestCase):
                           side_effect=password_security.PasswordWorkBusy("busy")):
             with self.assertRaises(password_security.PasswordWorkBusy):
                 staff.hash_staff_pin("0042", self.pepper)
+
+
+class StagedCredentialTests(unittest.TestCase):
+    pepper = b"b" * 32
+
+    @classmethod
+    def setUpClass(cls):
+        cls.digest = staff.hash_staff_pin("0042", cls.pepper)
+
+    def row(self, **changes):
+        return dict(id=1, business_id=9, email="person@example.invalid", role="cashier",
+                    is_active=True, pin="0042", pin_hash=None, **{}) | changes
+
+    def test_legacy_requires_explicit_opt_in_and_active_staff(self):
+        row = self.row()
+        self.assertFalse(staff.verify_staged_credential(row, "0042"))
+        self.assertTrue(staff.verify_staged_credential(row, "0042", allow_legacy=True))
+        self.assertFalse(staff.verify_staged_credential(self.row(is_active=False), "0042", allow_legacy=True))
+        self.assertFalse(staff.verify_staged_credential(self.row(role="owner"), "0042", allow_legacy=True))
+
+    def test_versioned_hash_never_falls_back(self):
+        row = self.row(pin="9999", pin_hash=self.digest)
+        with patch.dict(os.environ, {"LT_STAFF_PIN_PEPPER": self.pepper.hex()}):
+            self.assertTrue(staff.verify_staged_credential(row, "0042", allow_legacy=True))
+            self.assertFalse(staff.verify_staged_credential(row, "9999", allow_legacy=True))
+            self.assertFalse(staff.verify_staged_credential(self.row(pin_hash="staff-v1:broken"), "0042", allow_legacy=True))
+        with patch.dict(os.environ, {"LT_STAFF_PIN_PEPPER": ""}):
+            with self.assertRaises(staff.StaffPinConfigurationError):
+                staff.verify_staged_credential(row, "9999", allow_legacy=True)
+
+    def test_dual_write_and_missing_configuration(self):
+        with patch.dict(os.environ, {"LT_STAFF_PIN_PEPPER": self.pepper.hex()}):
+            fields = staff.credential_fields("0042")
+            self.assertEqual(fields["pin"], "0042")
+            self.assertTrue(staff.verify_staff_pin("0042", fields["pin_hash"], self.pepper))
+        with patch.dict(os.environ, {"LT_STAFF_PIN_PEPPER": ""}):
+            self.assertEqual(staff.credential_fields("0042"), {"pin": "0042"})
+            with self.assertRaises(staff.StaffPinConfigurationError):
+                staff.credential_fields("0042", previous_hash=self.digest)
+
+    def query(self, rows):
+        class Q:
+            def select(self, *args): return self
+            def eq(self, *args): return self
+            def ilike(self, *args): return self
+            def limit(self, *args): return self
+            def execute(self): return SimpleNamespace(data=rows)
+        return Q()
+
+    def test_email_scope_and_ambiguity(self):
+        good = self.row()
+        other = self.row(id=2, business_id=8)
+        wrong_email = self.row(id=3, email="other@example.invalid")
+        self.assertEqual(staff.lookup_email_staff(self.query([good, other, wrong_email]),
+                         good["email"], "0042", business_id=9, allow_legacy=True), good)
+        with self.assertRaises(HTTPException) as caught:
+            staff.lookup_email_staff(self.query([good, self.row(id=2)]),
+                                      good["email"], "0042", allow_legacy=True)
+        self.assertEqual(caught.exception.status_code, 409)
+
+    def test_pin_only_ambiguity_rejected(self):
+        good = self.row()
+        db = SimpleNamespace(table=lambda name: self.query([good, self.row(id=2)]))
+        with self.assertRaises(HTTPException) as caught:
+            staff.lookup_legacy_pin(db, 9, "0042")
+        self.assertEqual(caught.exception.status_code, 409)
+        db = SimpleNamespace(table=lambda name: self.query([good, self.row(id=2, is_active=False)]))
+        self.assertEqual(staff.lookup_legacy_pin(db, 9, "0042").data, [good])
 
 
 if __name__ == "__main__":

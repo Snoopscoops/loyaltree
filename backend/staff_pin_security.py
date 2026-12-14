@@ -1,7 +1,10 @@
-"""Staff credential primitives for staged rollout; not wired to live routes."""
+"""Staff credential primitives and compatibility adapters for staged rollout."""
 import hashlib
 import hmac
 import re
+import os
+from types import SimpleNamespace
+from fastapi import HTTPException
 
 try:
     from . import password_security
@@ -58,3 +61,96 @@ def select_verified_staff(rows, pin, pepper, *, business_id, staff_id=None):
             if len(matches) > 1:
                 return None
     return matches[0] if matches else None
+
+
+class StaffPinConfigurationError(password_security.PasswordWorkBusy):
+    """Missing or invalid server secret; never count as a bad PIN."""
+
+
+def configured_pepper():
+    raw = os.environ.get("LT_STAFF_PIN_PEPPER", "")
+    try:
+        pepper = bytes.fromhex(raw)
+        if len(pepper) != 32:
+            raise ValueError
+    except ValueError as exc:
+        raise StaffPinConfigurationError("Staff authentication temporarily unavailable") from exc
+    return pepper
+
+
+def _active_staff(row):
+    return isinstance(row, dict) and row.get("is_active") is True and row.get("role") in {"cashier", "manager"}
+
+
+def verify_staged_credential(row, pin, *, allow_legacy=False):
+    """A versioned hash is authoritative. Never downgrade on bad hash/secret.
+
+    Legacy compatibility is deliberately opt-in and must be removed after the
+    remaining migration and client rollout are approved. No credential is logged.
+    """
+    if not _active_staff(row) or not isinstance(pin, str) or not _PIN.fullmatch(pin):
+        return False
+    stored = row.get("pin_hash")
+    if isinstance(stored, str) and stored.startswith(PREFIX):
+        return verify_staff_pin(pin, stored, configured_pepper())
+    if not allow_legacy:
+        return False
+    legacy = row.get("pin")
+    return isinstance(legacy, str) and bool(_PIN.fullmatch(legacy)) and hmac.compare_digest(legacy, pin)
+
+
+def _rows(query):
+    rows = getattr(query.limit(21).execute(), "data", None)
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise HTTPException(503, "Staff authentication temporarily unavailable")
+    if len(rows) >= 21:
+        raise HTTPException(409, "Multiple staff accounts need owner review")
+    return rows
+
+
+def lookup_email_staff(query, email, pin, *, business_id=None, allow_legacy=False):
+    """Bound the lookup; exact email and optional business scope are mandatory."""
+    normalized = str(email or "").strip().lower()
+    if not normalized:
+        return None
+    escaped = normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "\\*")
+    if business_id is not None:
+        query = query.eq("business_id", business_id)
+    candidates = _rows(query.ilike("email", escaped))
+    matches = [r for r in candidates
+               if str(r.get("email") or "").strip().lower() == normalized
+               and (business_id is None or r.get("business_id") == business_id)
+               and verify_staged_credential(r, pin, allow_legacy=allow_legacy)]
+    if len(matches) > 1:
+        raise HTTPException(409, "Multiple accounts match. Please ask the owner to review staff access.")
+    return matches[0] if matches else None
+
+
+def lookup_legacy_pin(db, business_id, pin):
+    """Temporary adapter for older clients without signed staff sessions.
+
+    Keep legacy data until a secure indexed lookup or session-only transition
+    has been tested with all clients. Reject ambiguous identities rather than
+    selecting the first row. Never use this adapter after legacy PIN removal.
+    """
+    if business_id is None or not isinstance(pin, str) or not _PIN.fullmatch(pin):
+        return SimpleNamespace(data=[])
+    candidates = _rows(db.table("staff").select("*").eq("business_id", business_id).eq("pin", pin))
+    candidates = [r for r in candidates if r.get("business_id") == business_id and _active_staff(r)]
+    if len(candidates) > 1:
+        raise HTTPException(409, "Please sign in as the staff member before continuing.")
+    matches = [r for r in candidates if verify_staged_credential(r, pin, allow_legacy=True)]
+    return SimpleNamespace(data=matches)
+
+
+def credential_fields(pin, *, previous_hash=None):
+    """Dual-write only during an explicitly configured compatibility release.
+
+    Legacy field is retained until old clients and all transaction routes are
+    migrated. If a hash already exists, missing configuration must fail closed.
+    """
+    if not isinstance(pin, str) or not _PIN.fullmatch(pin):
+        raise HTTPException(400, "Choose a 4 to 8 digit PIN")
+    if os.environ.get("LT_STAFF_PIN_PEPPER") or (isinstance(previous_hash, str) and previous_hash.startswith(PREFIX)):
+        return {"pin": pin, "pin_hash": hash_staff_pin(pin, configured_pepper())}
+    return {"pin": pin}

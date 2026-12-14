@@ -10,3 +10,7 @@ Release gates:
 - Use isolated synthetic fixtures to test login, role/tenant/branch isolation, session revocation, PIN reset, repeated attempts and transaction integrity.
 - Review each privileged RPC's callers and authorization separately before drafting grants. Never test mutations against real customer balances.
 - Explicit production migration and deployment approval required. A passing helper test is not release certification.
+
+## Staged route wiring
+
+The main web login, cashier verification, manager void credential, staff credential creation/update and twelve legacy transaction checks now use the staged adapters. Staff list/update responses omit credential fields. This is NOT a production migration: no secret or legacy removal has been applied. Check native/browser compatibility, all other credential callers, session freshness and durable attempt limits, and resolve ambiguous legacy client flows before release. Existing plaintext lookup is temporary; final migration must replace it or require a signed session. Do not mark P0 complete while the compatibility field remains.
