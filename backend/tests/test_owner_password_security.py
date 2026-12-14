@@ -16,6 +16,7 @@ from fastapi import HTTPException
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 import password_security as passwords
+import staff_pin_security
 
 SOURCE = BACKEND / 'main.py'
 NODES = {node.name: node for node in ast.parse(SOURCE.read_text()).body
@@ -322,7 +323,7 @@ class LoginMigrationTests(unittest.TestCase):
     def env(self, db):
         return definitions(('_login_lookup_one', 'login'), {
             'LoginRequest': object, 'Request': object, 'HTTPException': HTTPException,
-            'asyncio': asyncio, 'owner_password_security': passwords, 'supabase': db,
+            'asyncio': asyncio, 'owner_password_security': passwords, 'supabase': db, 'staff_pin_security': staff_pin_security,
             '_check_auth_bruteforce': lambda *args: None, 'get_admin_token': lambda: None,
             'SUPER_ADMIN_EMAIL': '', 'SUPER_ADMIN_PASSWORD': '',
             'hash_password': lambda value: hashlib.sha256(value.encode()).hexdigest(),

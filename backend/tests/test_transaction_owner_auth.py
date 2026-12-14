@@ -11,6 +11,7 @@ from fastapi import Header, HTTPException
 
 from backend.tests.test_owner_password_security import MemoryDB, NODES, SOURCE, business, definitions
 import password_security as passwords
+import staff_pin_security
 
 
 TRANSACTIONS = (
@@ -23,7 +24,7 @@ TRANSACTIONS = (
 
 class TransactionDB(MemoryDB):
     def __init__(self):
-        super().__init__(business(), staff=[{'id': 9, 'business_id': 7, 'pin': '1234', 'branch_id': 4}])
+        super().__init__(business(), staff=[{'id': 9, 'business_id': 7, 'pin': '1234', 'branch_id': 4, 'role': 'cashier', 'is_active': True, 'businesses': {'public_id':'demo','status':'ACTIVE'}}])
         self.customer = {'id': 12, 'public_id': 'card-demo', 'business_id': 7, 'stamp_count': 3}
         self.adjustments = []
 
@@ -59,9 +60,9 @@ def load_transactions(env):
 class OwnerAssertionTests(unittest.TestCase):
     def env(self):
         db = TransactionDB()
-        env = definitions(('get_staff_session_claims', 'require_owner_session', 'validate_owner_auth_version', '_audit_actor'), {
+        env = definitions(('get_staff_session_claims', 'require_owner_session', 'validate_owner_auth_version', '_audit_actor', '_verify_legacy_staff_pin'), {
             'HTTPException': HTTPException, 'asyncio': asyncio, 'Header': Header,
-            'datetime': datetime, 'owner_password_security': passwords, 'supabase': db,
+            'datetime': datetime, 'owner_password_security': passwords, 'supabase': db, 'staff_pin_security': staff_pin_security,
             'verify_staff_session_token': lambda token: {
                 'business_public_id': 'demo', 'business_id': 7,
                 'role': token, **({'staff_id': 9, 'branch_id': 4} if token == 'cashier' else {}),

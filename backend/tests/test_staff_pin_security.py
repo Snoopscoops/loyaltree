@@ -128,5 +128,40 @@ class StagedCredentialTests(unittest.TestCase):
         self.assertEqual(staff.lookup_legacy_pin(db, 9, "0042").data, [good])
 
 
+class StaffSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.claims = dict(staff_id=11, role="cashier", branch_id=1, name="Old")
+        self.row = dict(id=11, business_id=9, role="cashier", is_active=True, branch_id=5,
+                        auth_version=0, name="Current", businesses=dict(public_id="demo", status="ACTIVE"))
+
+    def db(self, rows):
+        class Q:
+            def select(self, *args): return self
+            def eq(self, *args): return self
+            def limit(self, *args): return self
+            def execute(self): return SimpleNamespace(data=rows)
+        return SimpleNamespace(table=lambda name: Q())
+
+    def test_refresh_and_pre_migration_token(self):
+        result = staff.resolve_staff_session(self.db([self.row]), "demo", self.claims)
+        self.assertEqual((result["business_id"], result["branch_id"], result["name"]), (9,5,"Current"))
+
+    def test_revoke_changed_version_role_business_and_inactive(self):
+        for changes in (dict(auth_version=1), dict(role="manager"), dict(is_active=False),
+                        dict(businesses=dict(public_id="other", status="ACTIVE")),
+                        dict(businesses=dict(public_id="demo", status="DISABLED"))):
+            with self.subTest(changes=changes), self.assertRaises(HTTPException) as caught:
+                staff.resolve_staff_session(self.db([self.row | changes]), "demo", self.claims)
+            self.assertEqual(caught.exception.status_code, 401)
+        updated = self.row | dict(auth_version=1)
+        self.assertEqual(staff.resolve_staff_session(self.db([updated]), "demo",
+                         self.claims | dict(staff_auth_version=1))["branch_id"], 5)
+
+    def test_unavailable_db_fails_closed(self):
+        with self.assertRaises(HTTPException) as caught:
+            staff.resolve_staff_session(self.db(None), "demo", self.claims)
+        self.assertEqual(caught.exception.status_code, 503)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ from fastapi import Header, HTTPException
 
 from backend.tests.test_owner_password_security import MemoryDB, business, definitions
 import password_security as passwords
+import staff_pin_security
 
 
 class OwnerConsumerTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class OwnerConsumerTests(unittest.TestCase):
             'Optional': Optional, 'datetime': datetime, 'timedelta': timedelta,
             'asyncio': asyncio, 'STAFF_SESSION_SECRET': 'local test secret, never a production credential',
             'STAFF_SESSION_TTL_HOURS': 12, 'OWNER_SESSION_TTL_HOURS': 12,
-            'supabase': db, 'owner_password_security': passwords,
+            'supabase': db, 'owner_password_security': passwords, 'staff_pin_security': staff_pin_security,
             'safe_get_business': lambda slug: next((row for row in db.businesses if row['public_id'] == slug), None),
             '_supabase_first_row': lambda response: (response.data or [None])[0],
         })
@@ -59,7 +60,7 @@ class OwnerConsumerTests(unittest.TestCase):
     def test_order_operator_staff_keeps_current_branch_and_role_scope(self):
         db = MemoryDB(business(order_ahead_enabled=True), staff=[{
             'id': 12, 'business_id': 7, 'role': 'manager', 'branch_id': 5,
-            'name': 'Current manager', 'is_active': True,
+            'name': 'Current manager', 'is_active': True, 'businesses': {'public_id': 'demo', 'status': 'ACTIVE'},
         }])
         env = self.env(db)
         token = self.signed(role='manager', staff_id=12, branch_id=1)
@@ -87,7 +88,7 @@ class OwnerConsumerTests(unittest.TestCase):
     def test_staff_cookie_restore_checks_current_account_instead_of_stale_token(self):
         db = MemoryDB(business(), staff=[{
             'id': 12, 'business_id': 7, 'role': 'cashier', 'is_active': True,
-            'name': 'Current name', 'businesses': {'public_id': 'demo'},
+            'name': 'Current name', 'businesses': {'public_id': 'demo', 'status': 'ACTIVE'},
         }])
         env = self.env(db)
         token = self.signed(role='cashier', staff_id=12, name='Stale name')

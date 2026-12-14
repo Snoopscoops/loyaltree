@@ -154,3 +154,37 @@ def credential_fields(pin, *, previous_hash=None):
     if os.environ.get("LT_STAFF_PIN_PEPPER") or (isinstance(previous_hash, str) and previous_hash.startswith(PREFIX)):
         return {"pin": pin, "pin_hash": hash_staff_pin(pin, configured_pepper())}
     return {"pin": pin}
+
+
+def resolve_staff_session(db, public_id, claims):
+    """Refresh the current staff identity and revoke changed credentials.
+
+    No token PIN or password hash is returned. Old pre-migration tokens have
+    version zero and remain usable until the staff account is changed.
+    """
+    role = claims.get("role")
+    staff_id = claims.get("staff_id")
+    if role not in {"cashier", "manager"} or type(staff_id) is not int or staff_id <= 0:
+        raise HTTPException(401, "Staff session is invalid")
+    try:
+        response = (db.table("staff")
+                    .select("id,business_id,role,is_active,branch_id,name,auth_version,businesses(public_id,status)")
+                    .eq("id", staff_id).limit(2).execute())
+        rows = getattr(response, "data", None)
+    except Exception as exc:
+        raise HTTPException(503, "Staff authentication temporarily unavailable") from exc
+    if not isinstance(rows, list):
+        raise HTTPException(503, "Staff authentication temporarily unavailable")
+    if len(rows) != 1 or not isinstance(rows[0], dict):
+        raise HTTPException(401, "Staff access has changed. Please sign in again")
+    row = rows[0]
+    business = row.get("businesses")
+    version = claims.get("staff_auth_version", 0)
+    if (not _active_staff(row) or row.get("id") != staff_id or row.get("role") != role
+            or not isinstance(business, dict) or business.get("public_id") != public_id
+            or str(business.get("status") or "").upper() != "ACTIVE"
+            or type(version) is not int or version < 0
+            or row.get("auth_version", 0) != version):
+        raise HTTPException(401, "Staff access has changed. Please sign in again")
+    return {**claims, "business_id": row["business_id"], "branch_id": row.get("branch_id"),
+            "name": row.get("name") or claims.get("name", "")}

@@ -1583,6 +1583,7 @@ def create_staff_session_token(
     role: str,
     name: str,
     branch_id=None,
+    *, staff_auth_version=0,
 ) -> str:
     import jwt as pyjwt
     if not STAFF_SESSION_SECRET:
@@ -1596,9 +1597,12 @@ def create_staff_session_token(
         return create_owner_session_token({**business, 'name': name})
     if role not in ('manager', 'cashier'):
         raise HTTPException(403, 'Unsupported staff role')
+    if type(staff_id) is not int or staff_id <= 0 or type(staff_auth_version) is not int or staff_auth_version < 0:
+        raise HTTPException(401, 'Invalid staff identity')
     payload = {
         'business_public_id': business_public_id,
-        'staff_id': staff_id,  # None when the owner is the one scanning
+        'staff_id': staff_id,
+        'staff_auth_version': staff_auth_version,
         'role': role,
         'name': name,
         'branch_id': branch_id,
@@ -1630,7 +1634,8 @@ def get_staff_session_claims(public_id: str, authorization: str):
         raise HTTPException(status_code=403, detail='Business staff access required')
     if claims.get('role') == 'owner':
         validate_owner_auth_version(claims)
-    return claims
+        return claims
+    return staff_pin_security.resolve_staff_session(supabase, public_id, claims)
 
 
 def create_owner_session_token(business: dict, *, ttl_seconds=None) -> str:
@@ -1718,6 +1723,8 @@ def require_branch_manager_session(public_id: str, authorization: str):
         raise HTTPException(status_code=403, detail='Manager account is disabled')
     if str(staff.get('role') or '').lower() != 'manager':
         raise HTTPException(status_code=403, detail='Manager access is no longer assigned')
+    if staff.get('auth_version', 0) != claims.get('staff_auth_version', 0):
+        raise HTTPException(401, 'Manager access has changed. Please sign in again')
     branch_id = staff.get('branch_id')
     if not branch_id:
         raise HTTPException(status_code=403, detail='Manager must be assigned to a branch')
@@ -15164,6 +15171,7 @@ async def login(req: LoginRequest, request: Request):
             staff_token = create_staff_session_token(
                 biz.get("public_id", ""), staff.get('id'), staff_role,
                 staff.get("name", ""), staff.get('branch_id'),
+                staff_auth_version=staff.get('auth_version', 0),
             )
             return {
                 "success": True,
@@ -15631,7 +15639,8 @@ async def get_current_user(request: Request):
         if (not isinstance(staff_rows, list) or len(staff_rows) != 1 or
                 staff_rows[0].get('is_active') is False or
                 staff_rows[0].get('business_id') != business['id'] or
-                str(staff_rows[0].get('role') or 'cashier').lower() != claims['role']):
+                str(staff_rows[0].get('role') or 'cashier').lower() != claims['role'] or
+                staff_rows[0].get('auth_version', 0) != claims.get('staff_auth_version', 0)):
             raise HTTPException(401, 'Staff access has changed. Please sign in again')
         identity = staff_rows[0]
     return {
@@ -28752,7 +28761,7 @@ async def resolve_nfc_member(public_id: str, req: NfcResolveRequest, authorizati
     if not business:
         raise HTTPException(status_code=404, detail="Business not found")
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if not session_claims or not session_claims.get('staff_id'):
         raise HTTPException(status_code=401, detail="Cashier login required before NFC tap")
 
@@ -29631,7 +29640,7 @@ async def add_stamp(public_id: str, req: StampRequest, background_tasks: Backgro
     stamping_staff_id = None
     stamping_branch_id = None
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if session_claims:
         stamping_staff_id = session_claims.get('staff_id')
         stamping_branch_id = session_claims.get('branch_id')
@@ -29964,7 +29973,7 @@ async def adjust_stamp(public_id: str, req: StampAdjustRequest, background_tasks
         raise HTTPException(status_code=404, detail="Customer not found for this business")
 
     staff_id = branch_id = None
-    claims = get_staff_session_claims(public_id, authorization)
+    claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if claims:
         staff_id = claims.get('staff_id'); branch_id = claims.get('branch_id')
         # Manager corrections are a dashboard-level permission. Resolve the
@@ -30107,7 +30116,7 @@ async def adjust_points_balance(
     if not customer or customer.get('business_id') != business.get('id'):
         raise HTTPException(status_code=404, detail='Customer not found for this business')
 
-    claims = get_staff_session_claims(public_id, authorization)
+    claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     staff_id = branch_id = None
     actor_type = 'owner'
     if claims and str(claims.get('role') or '').lower() == 'manager':
@@ -30175,7 +30184,7 @@ async def add_vip_sale(public_id: str, req: VIPSaleRequest, background_tasks: Ba
     if tier_stamps_enabled(program):
         raise HTTPException(status_code=400, detail="This Tier engine progresses by stamps. Use Add Tier Stamp instead.")
     staff_id = branch_id = None
-    claims = get_staff_session_claims(public_id, authorization)
+    claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if claims:
         staff_id = claims.get('staff_id')
         branch_id = claims.get('branch_id')
@@ -30294,7 +30303,7 @@ async def add_points_sale(public_id: str, req: PointsSaleRequest, background_tas
 
     # Same auth pattern as add_stamp: session token from /staff/verify-pin
     # preferred, owner-mode next, raw PIN as legacy fallback.
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         sale_staff_id = session_claims.get('staff_id')  # None for the owner
@@ -32340,7 +32349,7 @@ async def redeem_points_prize(public_id: str, req: PointsRedeemRequest, backgrou
     redeeming_staff_id = None
     redeeming_branch_id = None
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         redeeming_staff_id = session_claims.get('staff_id')
@@ -32447,7 +32456,7 @@ async def issue_multipass(public_id: str, req: MultipassIssueRequest, background
     issuing_branch_id = None
 
     # Same staff-session / owner / legacy-PIN auth pattern as /stamp and /points-sale.
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         issuing_staff_id = session_claims.get('staff_id')
@@ -32562,7 +32571,7 @@ async def use_multipass_session(public_id: str, req: MultipassUseRequest, backgr
     using_staff_id = None
     using_branch_id = None
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         using_staff_id = session_claims.get('staff_id')
@@ -32682,7 +32691,7 @@ async def redeem_membership_benefit(
     # used by stamp, points, multipass and membership visits.
     redeeming_staff_id = None
     redeeming_branch_id = None
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if session_claims:
         redeeming_staff_id = session_claims.get('staff_id')
         redeeming_branch_id = session_claims.get('branch_id')
@@ -32792,7 +32801,7 @@ async def record_employee_attendance(public_id: str, req: EmployeeAttendanceRequ
 
     staff_id = None
     branch_id = None
-    claims = get_staff_session_claims(public_id, authorization)
+    claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
     if claims:
         staff_id = claims.get('staff_id'); branch_id = claims.get('branch_id')
     elif not req.as_owner:
@@ -33312,7 +33321,7 @@ async def add_membership_note(public_id: str, req: MembershipNoteRequest, backgr
     noting_branch_id = None
 
     # Same staff-session / owner / legacy-PIN auth pattern as /stamp, /points-sale, /multipass.
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         noting_staff_id = session_claims.get('staff_id')
@@ -33519,13 +33528,14 @@ async def cashier_session_status(public_id: str, request: Request, authorization
             raise HTTPException(401, 'Cashier session expired')
         try:
             rows = await asyncio.to_thread(lambda: supabase.table('staff')
-                .select('id,name,role,is_active,businesses(public_id)')
+                .select('id,name,role,is_active,auth_version,businesses(public_id)')
                 .eq('id', claims['staff_id']).limit(2).execute().data)
         except Exception as exc:
             raise HTTPException(503, 'Cashier authentication is temporarily unavailable') from exc
         if (not isinstance(rows, list) or len(rows) != 1 or rows[0].get('is_active') is False
                 or (rows[0].get('businesses') or {}).get('public_id') != public_id
-                or str(rows[0].get('role') or 'cashier').lower() != claims['role']):
+                or str(rows[0].get('role') or 'cashier').lower() != claims['role']
+                or rows[0].get('auth_version', 0) != claims.get('staff_auth_version', 0)):
             raise HTTPException(401, 'Cashier access has changed. Please sign in again')
         name = rows[0].get('name') or name
     return {
@@ -33674,6 +33684,7 @@ async def verify_staff_pin(public_id: str, req: PinVerify, request: Request):
         token = create_staff_session_token(
             public_id, staff.get('id'), staff.get('role', 'cashier'),
             staff.get('name', ''), staff.get('branch_id'),
+            staff_auth_version=staff.get('auth_version', 0),
         )
         response['session_token'] = token
         json_response = JSONResponse(response)
@@ -33781,7 +33792,7 @@ async def redeem_reward(public_id: str, req: RedeemRequest, background_tasks: Ba
     redeeming_staff_id = None
     redeeming_branch_id = None
 
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         redeeming_staff_id = session_claims.get('staff_id')
@@ -34057,7 +34068,7 @@ async def redeem_coupon(public_id: str, req: CouponRedeem, background_tasks: Bac
 
     redeeming_staff_id = None
     redeeming_branch_id = None
-    session_claims = get_staff_session_claims(public_id, authorization)
+    session_claims = await asyncio.to_thread(get_staff_session_claims, public_id, authorization)
 
     if session_claims:
         redeeming_staff_id = session_claims.get('staff_id')

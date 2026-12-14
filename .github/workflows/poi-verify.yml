@@ -18,11 +18,11 @@ jobs:
       - name: Python syntax checks
         run: python -m py_compile backend/main.py backend/menu_category_earning.py backend/menu_category_routes.py backend/menu_order_wallet.py backend/menu_staff_intelligence.py
       - name: Install test dependencies
-        run: python -m pip install fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2 pytest
+        run: python -m pip install fastapi==0.143.0 pydantic==2.14.1 httpx==0.28.1 httpx2 pytest PyJWT==2.15.1
       - name: Focused backend regression tests
         run: python -m pytest -q backend/tests/test_menu_category_earning.py backend/tests/test_menu_staff_intelligence.py backend/tests/test_menu_order_wallet.py backend/tests/test_menu_order_access.py backend/tests/test_menu_customer_pulse_v192.py
       - name: Isolated staff credential tests
-        run: python -m pytest -q backend/tests/test_staff_pin_security.py
+        run: python -m pytest -q backend/tests/test_staff_pin_security.py backend/tests/test_owner_session_consumers.py backend/tests/test_owner_password_security.py backend/tests/test_transaction_owner_auth.py
       - name: Stamp reset and website wiring regressions
         run: python -m pytest -q backend/tests/test_final_stamp_reward_reset.py
       - name: Install isolated browser test dependencies
@@ -64,7 +64,7 @@ jobs:
         run: |
           export LT_BATCH_A_PG_SOCKET="$RUNNER_TEMP/poi-pg-socket"
           export LT_BATCH_A_PG_PORT=55432
-          python -m pytest -q backend/tests/test_menu_order_adjustments_postgres.py backend/tests/test_poi_postgres.py backend/tests/test_stamp_reward_atomic_postgres.py backend/tests/test_owner_reward_stamp_edit_postgres.py
+          python -m pytest -q backend/tests/test_menu_order_adjustments_postgres.py backend/tests/test_poi_postgres.py backend/tests/test_stamp_reward_atomic_postgres.py backend/tests/test_owner_reward_stamp_edit_postgres.py backend/tests/test_staff_auth_version_postgres.py
       - name: Stop disposable cluster
         if: always()
         run: |
