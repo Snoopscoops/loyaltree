@@ -53198,6 +53198,12 @@ except ImportError:
 register_menu_payment_routes(app, db=supabase, get_business=safe_get_business,
     require_owner=require_owner_session, has_feature=business_has_plan_feature, on_hold=billing_hold)
 
+try:
+    from .nextpay_onboarding import register_nextpay_admin_routes
+except ImportError:
+    from nextpay_onboarding import register_nextpay_admin_routes
+register_nextpay_admin_routes(app, db=supabase, get_business=safe_get_business, require_admin=require_admin)
+
 
 register_customer_demographics_routes(app, db=supabase, require_admin=require_admin,
     on_warning=lambda error_type: log_event('customer_demographics_unavailable', level='warning', error_type=error_type))

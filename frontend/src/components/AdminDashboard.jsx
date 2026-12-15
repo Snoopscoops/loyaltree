@@ -1,4 +1,5 @@
 import TrialCouponsAdmin from './TrialCouponsAdmin'
+import NextPayBusinessSetup from './NextPayBusinessSetup'
 import { formatMoney } from './currency'
 import React, { useState, useEffect } from 'react'
 import PlatformAnnouncementsAdmin from './PlatformAnnouncementsAdmin'
@@ -2409,6 +2410,7 @@ function AdminDashboard({ API_BASE, user, onLogout }) {
                 )}
                 <DetailRow label="Redemptions (30d)" value={detail.redemptions_30d} />
                 <DetailRow label="Created" value={detail.created_at ? new Date(detail.created_at).toLocaleDateString() : '—'} />
+                <NextPayBusinessSetup key={selected.public_id} publicId={selected.public_id} authedFetch={authedFetch} />
                 <div style={{...styles.detailRow, alignItems:'flex-start'}}>
                   <span style={styles.detailLabel}>Order Ahead beta</span>
                   <div style={{width:'100%',maxWidth:390,textAlign:'left'}}>
