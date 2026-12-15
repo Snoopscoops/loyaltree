@@ -1,4 +1,6 @@
-"""NextPay onboarding administration. Configuration only: no provider calls or fund movement."""
+"""NextPay onboarding and read-only production connectivity. No fund movement."""
+import os
+import httpx
 from datetime import datetime, timezone
 from typing import Literal, Optional
 from uuid import UUID
@@ -9,21 +11,42 @@ from pydantic import BaseModel, Field
 
 FEE_BPS = 400
 PROVIDER_MIN_CENTAVOS = 300
-POLICY_VERSION = "nextpay-qrph-4pct-v1"
+POLICY_VERSION = "nextpay-qrph-mdr-v2"
+API_BASE = "https://api.partners.nextpay.world/v2/"
 STATES = ("not_started", "documents_pending", "submitted", "verification_pending", "approval_recorded", "restricted")
 TABLE = "merchant_nextpay_onboarding"
 
 
 def quote_fee(gross_centavos: int) -> dict:
-    """Proposed agreed split; actual provider deductions must be reconciled before transfers."""
+    """Merchant fee estimate only; commission comes from actual provider allocations."""
     if type(gross_centavos) is not int or not 0 < gross_centavos <= 9_000_000_000_000:
         raise ValueError("Invalid gross centavos")
-    fee = (gross_centavos * FEE_BPS + 5000) // 10000
-    nextpay = min(fee, PROVIDER_MIN_CENTAVOS)
+    fee = max(PROVIDER_MIN_CENTAVOS, (gross_centavos * FEE_BPS + 5000) // 10000)
     return dict(gross_centavos=gross_centavos, fee_centavos=fee,
-                merchant_net_centavos=gross_centavos-fee,
-                nextpay_centavos=nextpay, loyaltytree_centavos=fee-nextpay,
+                merchant_net_centavos=gross_centavos-fee if fee <= gross_centavos else None,
                 policy_version=POLICY_VERSION)
+
+
+def check_production_connection():
+    # The provider uses the same URL for sandbox and live; only provider-issued
+    # credential scope determines the environment. A local setting is not proof.
+    if os.getenv("NEXTAPI_ENVIRONMENT") != "production":
+        return {"state": "production_not_configured", "scope_verified": False}
+    client_id = os.getenv("NEXTAPI_CLIENT_ID", "").strip()
+    secret = os.getenv("NEXTAPI_CLIENT_SECRET", "").strip()
+    if not client_id or not secret:
+        return {"state": "credentials_missing", "scope_verified": False}
+    try:
+        with httpx.Client(timeout=10, follow_redirects=False, trust_env=False) as client:
+            response = client.get(API_BASE + "merchants", auth=(client_id, secret),
+                                  headers={"Accept": "application/json"})
+        if response.status_code in (401, 403):
+            return {"state": "access_denied", "scope_verified": False}
+        if response.status_code != 200 or not isinstance(response.json(), (dict, list)):
+            return {"state": "provider_unavailable", "scope_verified": False}
+        return {"state": "authenticated", "scope_verified": False}
+    except (httpx.HTTPError, ValueError):
+        return {"state": "provider_unavailable", "scope_verified": False}
 
 
 class OnboardingUpdate(BaseModel):
@@ -50,11 +73,16 @@ def register_nextpay_admin_routes(app, *, db, get_business, require_admin):
     def result(row):
         return JSONResponse({
             "provider": "nextpay", "currency": "PHP", "fee_percent": 4,
-            "fee_policy": POLICY_VERSION, "state": row.get("state", "not_started"),
+            "fee_policy": POLICY_VERSION, "minimum_fee_centavos": PROVIDER_MIN_CENTAVOS,
+            "state": row.get("state", "not_started"),
             "merchant_id": row.get("merchant_id"), "account_id": row.get("account_id"),
             "note": row.get("note", ""), "updated_at": row.get("updated_at"),
             "collection_enabled": False,
         }, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/v1/admin/nextpay/connection")
+    def connection(_=Depends(require_admin)):
+        return JSONResponse(check_production_connection(), headers={"Cache-Control": "no-store"})
 
     @app.get("/api/v1/admin/businesses/{public_id}/nextpay")
     def get_nextpay(public_id: str, _=Depends(require_admin)):

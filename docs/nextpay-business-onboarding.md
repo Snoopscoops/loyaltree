@@ -1,6 +1,7 @@
-# NextPay per-business onboarding (phase 1)
-- Negotiated QRPH fee: 4% merchant-funded. No fee is added to customer checkout.
-- Quote function models the agreed Option 2: NextPay up to PHP 3 from the 4%, remaining amount to LoyaltyTree. For amounts below PHP 75, NextPay receives the full rounded fee. Reconcile actual provider fees before any commission transfer.
-- Super Admin > Businesses > business details > NextPay QRPH. Record each business's onboarding progress and provider identifiers separately. Approval is a manual record, not provider verification.
-- The draft SQL requires explicit approval before execution. No migration, merchant creation, QRPH checkout, payout, commission transfer or live activation is performed by this change.
-- Existing PayMongo subscription and order-ahead paths are intentionally unchanged. Legacy owner payment setup is not an active NextPay checkout. Next phase: verified sandbox adapter, webhook signature verification, provider-confirmed merchant/account mapping, idempotent checkout/reconciliation, and owner UI release.
+# NextPay per-business onboarding
+- Fixed merchant QRPH MDR: 4%, subject to the provider minimum fee. The estimate is not a commission calculation.
+- Reconcile commission amounts actually credited by the provider; never infer revenue from the gross merchant fee or initiate a second deduction.
+- Super Admin > Businesses > business details > NextPay QRPH. Record onboarding progress and provider identifiers separately. Approval is a manual record, not provider verification.
+- Production connectivity: set NEXTAPI_ENVIRONMENT=production and provider-issued live NEXTAPI_CLIENT_ID and NEXTAPI_CLIENT_SECRET on the backend only. Use the admin-only GET /api/v1/admin/nextpay/connection to test authentication through the real GET /v2/merchants API. An authenticated response does not prove production scope; verify credentials with the provider.
+- The draft SQL requires explicit migration approval. Existing PayMongo subscription and order-ahead paths are unchanged. No merchant creation, checkout, payout, commission transfer or collection activation is provided by this phase.
+- Next: verify provider-side merchant mappings, persist authenticated webhook events with deduplication, reconcile provider postings/allocations, and gate checkout release on regression and provider verification.

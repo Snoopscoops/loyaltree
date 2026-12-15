@@ -41,7 +41,7 @@ export default function NextPayBusinessSetup({ publicId, authedFetch }) {
   const field = {display:'block', width:'100%', padding:8, border:'1px solid #cbd5e1', borderRadius:6, margin:'4px 0 10px', boxSizing:'border-box'}
   return <section style={{padding:12, border:'1px solid #e2e8f0', borderRadius:10, textAlign:'left'}}>
     <strong>NextPay QRPH</strong>
-    <p style={{fontSize:12, color:'#475569'}}>4% total merchant-paid transaction fee · PHP · Collection disabled</p>
+    <p style={{fontSize:12, color:'#475569'}}>4% merchant-paid QRPH fee (₱3 minimum) · PHP · Collection disabled</p>
     {error && <p role="alert" style={{color:'#b91c1c'}}>{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {record ? <>
