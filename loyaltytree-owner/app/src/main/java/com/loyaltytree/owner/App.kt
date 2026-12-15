@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -878,7 +879,14 @@ private fun LoginScreen(store: CounterStore, openTeam: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var staff by remember { mutableStateOf(false) }
     val ready = email.contains("@") && password.length >= 4
-    Column(Modifier.fillMaxSize().background(Ivory).imePadding().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Ivory).imePadding(), contentAlignment = Alignment.Center) {
+        val loginModifier = if (maxWidth >= 600.dp) {
+            Modifier.widthIn(max = 480.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(24.dp)
+        } else {
+            Modifier.fillMaxSize().padding(24.dp)
+        }
+        Column(loginModifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Mark(72)
         Spacer(Modifier.height(16.dp))
         Text("Sign in", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
@@ -918,6 +926,7 @@ private fun LoginScreen(store: CounterStore, openTeam: () -> Unit) {
                 }
                 Text("Registration and payment stay on the website.", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
+        }
         }
     }
 }
@@ -1295,6 +1304,23 @@ private fun OrdersScreen(store: CounterStore) {
     val bills = groupCounterBills(shown)
     val current = bills.filter { it.active }
     val earlier = bills.filterNot { it.active }
+    var toolsOpen by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tabletLayout = maxWidth >= 600.dp
+        val refunds: @Composable () -> Unit = {
+            Card {
+                Text("Refunds", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Primary("Refunds · Coming soon", enabled = false) { }
+                Text("Refund processing is not available yet. Awaiting NextPay refund protocols. No refunds can be started from this app.", color = Muted, fontSize = 12.sp)
+            }
+        }
+        val reports: @Composable () -> Unit = {
+            if (canReport) {
+                store.daySummary?.let { DaySummaryCard(it, showBranches = who?.isOwner == true && store.ordersBranch.isBlank() && store.branches.size > 1) }
+                SalesReportCard(store)
+            }
+        }
     Scroll {
         Text("Orders", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Text(
@@ -1305,11 +1331,7 @@ private fun OrdersScreen(store: CounterStore) {
         RingingBar()
         // owner-v14: UI-only placeholder. No NextPay integration, redirect,
         // refund API request, payment mutation or refund action is wired.
-        Card {
-            Text("Refunds", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Primary("Refunds · Coming soon", enabled = false) { }
-            Text("Refund processing is not available yet. Awaiting NextPay refund protocols. No refunds can be started from this app.", color = Muted, fontSize = 12.sp)
-        }
+        if (!tabletLayout) refunds()
         if (store.alertsNote.isNotBlank()) Text(store.alertsNote, color = Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         if (who?.isOwner == true && store.branches.size > 1) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1317,9 +1339,12 @@ private fun OrdersScreen(store: CounterStore) {
                 store.branches.forEach { place -> BranchChip(place.name, store.ordersBranch == place.id) { store.chooseOrdersBranch(place.id) } }
             }
         }
-        if (canReport) {
-            store.daySummary?.let { DaySummaryCard(it, showBranches = who?.isOwner == true && store.ordersBranch.isBlank() && store.branches.size > 1) }
-            SalesReportCard(store)
+        if (!tabletLayout) reports()
+        if (tabletLayout) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Active bills · ${current.size}", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { store.loadOrders() }) { Text("Refresh", color = Forest) }
+            }
         }
         if (store.ordersNote.isNotBlank()) Text(store.ordersNote, color = Bad, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         if (current.isEmpty()) Text("No current orders.", color = Muted)
@@ -1336,7 +1361,7 @@ private fun OrdersScreen(store: CounterStore) {
                         verticalAlignment = Alignment.Top) {
                         group.forEach { bill ->
                             Box(Modifier.weight(1f)) {
-                                androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) }
+                                androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill, tabletLayout) }
                             }
                         }
                         repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
@@ -1344,11 +1369,40 @@ private fun OrdersScreen(store: CounterStore) {
                 }
             }
         }
-        if (earlier.isNotEmpty()) {
-            Text("EARLIER", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            earlier.take(12).forEach { bill -> androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) } }
+        if (tabletLayout) {
+            if (earlier.isNotEmpty()) {
+                TabletOrderSection("Earlier bills · ${earlier.size}", historyOpen) { historyOpen = !historyOpen }
+                if (historyOpen) {
+                    AdaptiveItems(earlier.take(12)) { bill ->
+                        androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill, tabletLayout = true) }
+                    }
+                }
+            }
+            TabletOrderSection(if (canReport) "Sales reports & refunds" else "Refund information", toolsOpen) { toolsOpen = !toolsOpen }
+            if (toolsOpen) {
+                reports()
+                refunds()
+            }
+        } else {
+            if (earlier.isNotEmpty()) {
+                Text("EARLIER", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                earlier.take(12).forEach { bill -> androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) } }
+            }
+            Secondary("Refresh") { store.loadOrders() }
         }
-        Secondary("Refresh") { store.loadOrders() }
+    }
+    }
+}
+
+@Composable
+private fun TabletOrderSection(title: String, expanded: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(Pill).background(Color.White).border(1.dp, Line, Pill)
+            .clickable { onToggle() }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = Forest, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(if (expanded) "Hide ▴" else "Show ▾", color = Muted, fontSize = 13.sp)
     }
 }
 
@@ -1482,10 +1536,10 @@ private fun branchLabel(name: String): String =
     if (name.isBlank() || name.endsWith("branch", ignoreCase = true)) name else "$name branch"
 
 @Composable
-private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
+private fun CounterBillCard(store: CounterStore, bill: CounterBill, tabletLayout: Boolean = false) {
     val parent = bill.parent
     if (!bill.grouped) {
-        OrderCard(store, bill.orders.single())
+        OrderCard(store, bill.orders.single(), tabletLayout = tabletLayout)
         return
     }
     var adding by remember(bill.key) { mutableStateOf(false) }
@@ -1501,8 +1555,14 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
         pending.all { it.status == "new" && it.rawTotal.toBigDecimalOrNull()?.let { amount -> amount.signum() >= 0 && amount.stripTrailingZeros().scale() <= 2 } == true }
     val outstanding = pending.mapNotNull { it.rawTotal.toBigDecimalOrNull() }.fold(java.math.BigDecimal.ZERO) { sum, amount -> sum.add(amount) }
     Card {
-        Text(parent?.number ?: "Additional orders", color = Forest, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text(listOfNotNull(parent?.customer, parent?.tableNo?.takeIf { it.isNotBlank() }?.let { "Table $it" },
+        val table = parent?.tableNo?.takeIf { it.isNotBlank() }
+        if (tabletLayout && table != null) {
+            Text("Table $table", color = Forest, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            Text(parent?.number.orEmpty(), color = Muted, fontSize = 12.sp)
+        } else {
+            Text(parent?.number ?: "Additional orders", color = Forest, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
+        Text(listOfNotNull(parent?.customer, table?.takeUnless { tabletLayout }?.let { "Table $it" },
             branchLabel(bill.orders.first().branch)).filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 13.sp)
         Text(if (limited) "Loaded bill total" else "Combined bill", color = Muted, fontSize = 13.sp)
         Text(bill.total?.let(::billMoney) ?: "Unavailable", color = Forest, fontSize = 28.sp, fontWeight = FontWeight.Bold)
@@ -1560,7 +1620,7 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
 }
 
 @Composable
-private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean = false, blockCompletion: Boolean = false) {
+private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean = false, blockCompletion: Boolean = false, tabletLayout: Boolean = false) {
     val busy = store.orderBusy.isNotBlank()
     var adding by remember(order.id) { mutableStateOf(false) }
     var cancelling by remember(order.id) { mutableStateOf(false) }
@@ -1573,7 +1633,14 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
     }
     val content: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(order.number, color = Forest, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Column(Modifier.weight(1f)) {
+                if (tabletLayout && order.tableNo.isNotBlank()) {
+                    Text("Table ${order.tableNo}", color = Forest, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                    Text(order.number, color = Muted, fontSize = 12.sp)
+                } else {
+                    Text(order.number, color = Forest, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            }
             Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "cancelled") Bad else Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
         if (order.parentOrderId.isNotBlank()) {
@@ -3472,7 +3539,7 @@ private fun AdaptiveDockScaffold(
             Row(Modifier.fillMaxSize().padding(padding)) {
                 if (wide) {
                     Column(
-                        Modifier.width(116.dp).fillMaxHeight().background(Color.White).padding(10.dp),
+                        Modifier.width(116.dp).fillMaxHeight().background(Color.White).verticalScroll(rememberScrollState()).padding(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -3483,7 +3550,7 @@ private fun AdaptiveDockScaffold(
                             Column(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                     .background(if (active) Track else Color.Transparent)
-                                    .clickable { onSelect(index) }.padding(vertical = 12.dp),
+                                    .clickable { onSelect(index) }.heightIn(min = 48.dp).padding(vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Icon(item.second, item.first, tint = if (active) Forest else Muted)
