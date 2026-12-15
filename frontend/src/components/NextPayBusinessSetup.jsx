@@ -11,6 +11,9 @@ export default function NextPayBusinessSetup({ publicId, authedFetch }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
+  const [connection, setConnection] = useState('Not checked')
+  const [events, setEvents] = useState(null)
+  const [checking, setChecking] = useState(false)
   const endpoint = '/api/v1/admin/businesses/' + encodeURIComponent(publicId) + '/nextpay'
   useEffect(() => {
     let current = true
@@ -38,10 +41,36 @@ export default function NextPayBusinessSetup({ publicId, authedFetch }) {
     } catch (err) { setError(err.message) }
     finally { setSaving(false) }
   }
+  const checkConnection = async () => {
+    setChecking(true)
+    try {
+      const res = await authedFetch('/api/v1/admin/nextpay/connection')
+      const data = await res.json()
+      setConnection(res.ok ? (data.state === 'authenticated' ? 'Authenticated; live credential scope still needs confirmation' : String(data.state).replaceAll('_',' ')) : 'Connection check failed')
+    } catch { setConnection('Connection check failed') }
+    finally { setChecking(false) }
+  }
+  const loadEvents = async () => {
+    try {
+      const res = await authedFetch(endpoint + '/events')
+      const data = await res.json()
+      if (!res.ok) throw new Error('Event inbox unavailable')
+      setEvents(data.events)
+    } catch { setError('Event inbox unavailable') }
+  }
   const field = {display:'block', width:'100%', padding:8, border:'1px solid #cbd5e1', borderRadius:6, margin:'4px 0 10px', boxSizing:'border-box'}
   return <section style={{padding:12, border:'1px solid #e2e8f0', borderRadius:10, textAlign:'left'}}>
     <strong>NextPay QRPH</strong>
     <p style={{fontSize:12, color:'#475569'}}>4% merchant-paid QRPH fee (₱3 minimum) · PHP · Collection disabled</p>
+    <button type="button" disabled={checking} onClick={checkConnection}>{checking ? 'Checking…' : 'Check API connection'}</button>
+    <p role="status" style={{fontSize:12}}>{connection}</p>
+    <button type="button" onClick={loadEvents}>View recent signed payment events</button>
+    {events && <div style={{fontSize:12}}>
+      <p>Events for the saved account mapping; not reconciled sales or commission.</p>
+      {!events.length ? <p>No recorded events for this account.</p> : events.map(event => <div key={event.delivery_id} style={{padding:'6px 0',borderBottom:'1px solid #e2e8f0'}}>
+        {event.event_name} · {event.amount_centavos == null ? 'Amount unavailable' : '₱'+(event.amount_centavos/100).toFixed(2)} · Needs reconciliation
+      </div>)}
+    </div>}
     {error && <p role="alert" style={{color:'#b91c1c'}}>{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {record ? <>
