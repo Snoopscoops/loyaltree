@@ -1589,7 +1589,7 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill, tabletLayout
                         Text("${order.total}  ${if (open) "▴" else "▾"}", color = Forest, fontWeight = FontWeight.Bold)
                     }
                     if (open) OrderCard(store, order, insideBill = true,
-                        blockCompletion = order.id == parent?.id && bill.orders.any { it.id != order.id && it.status != "cancelled" && (it.status != "completed" || it.payment != "paid") })
+                        blockCompletion = order.id == parent?.id && bill.orders.any { it.id != order.id && it.status != "cancelled" && (it.status != "completed" || it.payment != "paid") }, tabletLayout = tabletLayout)
                 }
             }
         }
@@ -1634,14 +1634,23 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
     val content: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                if (tabletLayout && order.tableNo.isNotBlank()) {
+                if (tabletLayout && !insideBill && order.tableNo.isNotBlank()) {
                     Text("Table ${order.tableNo}", color = Forest, fontWeight = FontWeight.Bold, fontSize = 22.sp)
                     Text(order.number, color = Muted, fontSize = 12.sp)
                 } else {
                     Text(order.number, color = Forest, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
             }
-            Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "cancelled") Bad else Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            if (tabletLayout) {
+                val statusColor = when (order.status) {
+                    "cancelled" -> Bad
+                    "new", "preparing" -> Amber
+                    else -> Forest
+                }
+                Box(Modifier.clip(Pill).background(statusColor.copy(alpha = .12f)).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text(order.status.replaceFirstChar { it.uppercase() }, color = statusColor, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+            } else Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "cancelled") Bad else Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
         if (order.parentOrderId.isNotBlank()) {
             val parent = store.orders.firstOrNull { it.id == order.parentOrderId }
@@ -1682,7 +1691,7 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
             }
         }
         if (order.note.isNotBlank()) Text(order.note, color = Muted, fontSize = 13.sp)
-        Text(order.total, color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(order.total, color = Forest, fontWeight = FontWeight.Bold, fontSize = if (tabletLayout) 22.sp else 16.sp)
         if (awaitingCash) {
             // Cash first: the kitchen can start only after the cashier confirms the payment.
             Primary(if (busy) "Saving" else "Mark as paid", enabled = !busy) { store.markPaid(order.id, order.rawTotal) }
@@ -1844,6 +1853,7 @@ private fun CounterAddOrderDialog(store: CounterStore, order: LiveOrder, close: 
 @Composable
 private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
     var stockVisible by remember { mutableStateOf(alwaysOpen) }
+    var stockQuery by remember { mutableStateOf("") }
     var stockBranch by remember { mutableStateOf("") }
     var stockItem by remember { mutableStateOf("") }
     var stockVariant by remember { mutableStateOf("*") }
@@ -1864,8 +1874,10 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
     LaunchedEffect(alwaysOpen, store.session?.slug, store.session?.branchId) {
         if (alwaysOpen) store.loadMenuStock()
     }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tablet = maxWidth >= 560.dp
         Card {
-            Text("Daily stock", color = Forest, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text(if (tablet) "Daily Stocks" else "Daily stock", color = Forest, fontWeight = FontWeight.Bold, fontSize = if (tablet) 22.sp else 17.sp)
             if (!alwaysOpen) Secondary(if (stockVisible) "Hide stock" else "Manage stock") {
                 stockVisible = !stockVisible
                 if (stockVisible) store.loadMenuStock()
@@ -1893,13 +1905,28 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                         }
                     }
                 }
-                Text("Menu items", color = Ink, fontWeight = FontWeight.SemiBold)
-                if (store.menuStockItems.isEmpty() && !store.menuStockBusy) Text("No menu items available.", color = Muted)
-                store.menuStockItems.forEach { menuItem ->
+                if (tablet) {
+                    Field("", stockQuery, { stockQuery = it }, hint = "Search stock items", onCard = false)
+                    Text("Remaining stock · tap an item to adjust", color = Muted, fontSize = 13.sp)
+                } else Text("Menu items", color = Ink, fontWeight = FontWeight.SemiBold)
+                val displayedItems = if (tablet) store.menuStockItems.filter { it.name.contains(stockQuery.trim(), ignoreCase = true) } else store.menuStockItems
+                if (displayedItems.isEmpty() && !store.menuStockBusy) Text(if (stockQuery.isNotBlank() && tablet) "No matching items." else "No menu items available.", color = Muted)
+                val groups = if (tablet) displayedItems.groupBy { stock ->
+                    store.menuRows.firstOrNull { it.id == stock.id }?.category?.takeIf { it.isNotBlank() } ?: "Other items"
+                } else mapOf("" to displayedItems)
+                groups.forEach { (category, items) ->
+                    if (tablet) Text(category, color = Forest, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    val renderItem: @Composable (Int) -> Unit = { index ->
+                    val menuItem = items[index]
+                    androidx.compose.runtime.key(menuItem.id) {
+                    Column(
+                        Modifier.fillMaxWidth().then(if (tablet) Modifier.clip(Pill).background(Ivory).border(1.dp, Line, Pill).padding(horizontal = 12.dp) else Modifier),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                     val rows = store.menuStockRows.filter { it.branchId == stockBranch && it.itemId == menuItem.id }
                     val shared = rows.find { it.variantKey == "*" }
                     val variantCount = rows.count { it.variantKey != "*" }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+                    if (!tablet) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
                     Row(
                         Modifier.fillMaxWidth().clickable(enabled = !store.menuStockBusy && stockBranch.isNotBlank() && store.menuStockBranches.any { it.id == stockBranch }) {
                             stockItem = if (stockItem == menuItem.id) "" else menuItem.id
@@ -1911,7 +1938,11 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(menuItem.name, color = Ink, fontWeight = FontWeight.SemiBold)
-                            Text(buildString {
+                            if (tablet) {
+                                Text(if (shared == null) "No shared limit" else if (shared.remaining == 0) "Sold out" else "${shared.remaining} remaining",
+                                    color = if (shared?.remaining == 0) Bad else Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                if (variantCount > 0) Text("$variantCount variant limits", color = Muted, fontSize = 12.sp)
+                            } else Text(buildString {
                                 append(if (shared == null) "No shared limit" else if (shared.remaining == 0) "Sold out" else "${shared.remaining} remaining")
                                 if (variantCount > 0) append(" · $variantCount variant limits")
                             }, color = if (shared?.remaining == 0) Bad else Muted, fontSize = 13.sp)
@@ -1939,7 +1970,8 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                                 }
                             }
                             if (stockRow != null) Text("${stockRow.remaining} left · ${stockRow.reserved} reserved · ${stockRow.consumed} consumed", color = Forest, fontSize = 13.sp)
-                            Field("Opening servings", stockOpening, { stockOpening = it }, hint = stockRow?.opening?.toString() ?: "e.g. 30", number = true)
+                            Field(if (tablet) "Opening stock" else "Opening servings", stockOpening, { stockOpening = it }, hint = stockRow?.opening?.toString() ?: "e.g. 30", number = true)
+                            if (tablet) Text("Opening stock is the daily limit, not the remaining balance.", color = Muted, fontSize = 12.sp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Repeat every day", modifier = Modifier.weight(1f), color = Ink)
                                 Switch(stockRepeat, { stockRepeat = it }, colors = switchColors(), enabled = !store.menuStockBusy)
@@ -1949,15 +1981,25 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                             }
                         }
                     }
+                    }
+                    }
+                    }
+                    if (tablet) AdaptiveItems(items.indices.toList()) { renderItem(it) }
+                    else items.indices.forEach { renderItem(it) }
                 }
                 Text("Shared and variant limits remain independent.", color = Muted, fontSize = 12.sp)
             }
         }
+    }
 }
 
 @Composable
 private fun MenuScreen(store: CounterStore) {
     var sheet by remember { mutableStateOf<MenuSheet>(MenuSheet.Closed) }
+    var tabletStockTab by remember { mutableStateOf(false) }
+    var menuQuery by remember { mutableStateOf("") }
+    var menuCategory by remember { mutableStateOf<String?>(null) }
+    var hoursOpen by remember { mutableStateOf(false) }
     var groupKey by remember { mutableIntStateOf(0) }
     var step by remember { mutableIntStateOf(0) }
     var forward by remember { mutableStateOf(true) }
@@ -2022,17 +2064,32 @@ private fun MenuScreen(store: CounterStore) {
             confirm(view)
         }
     }
-    Scroll {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tablet = maxWidth >= 600.dp
+        Scroll {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Menu", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                Text(if (store.menuRows.isEmpty()) "Add your first item with +." else "Tap an item to edit it. Turn it off when it is sold out.", color = Muted, fontSize = 15.sp)
+                Text(if (tablet) "Digital Menu" else "Menu", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Text(if (tablet && tabletStockTab) "Manage daily stock by branch." else if (store.menuRows.isEmpty()) "Add your first item with +." else "Tap an item to edit it. Turn it off when it is sold out.", color = Muted, fontSize = 15.sp)
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Forest).clickable { openAdd() }, contentAlignment = Alignment.Center) {
+            if (!tablet || !tabletStockTab) Box(Modifier.size(if (tablet) 48.dp else 40.dp).clip(CircleShape).background(Forest).clickable { openAdd() }, contentAlignment = Alignment.Center) {
                 Text("+", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Medium)
             }
         }
-        Card {
+        if (tablet) {
+            Row(Modifier.fillMaxWidth().clip(Pill).background(Track).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("Products" to false, "Daily Stocks" to true).forEach { (label, stock) ->
+                    Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(Pill).background(if (stock == tabletStockTab) Forest else Color.Transparent).clickable { tabletStockTab = stock },
+                        contentAlignment = Alignment.Center) {
+                        Text(label, color = if (stock == tabletStockTab) Color.White else Forest, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        if (tablet && tabletStockTab) {
+            DailyStockCard(store, alwaysOpen = true)
+        } else {
+        if (!tablet) Card {
             Text("Daily servings", color = Forest, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Text("Prevent sold-out orders per branch and size. Set the opening count once, or repeat it every day.",color=Muted,fontSize=13.sp)
             Secondary(if (stockVisible) "Hide daily stock" else "Manage daily stock") {
@@ -2062,7 +2119,8 @@ private fun MenuScreen(store: CounterStore) {
                 Text("Shared stock and option stock are independent limits. The backend reserves quantities when orders are placed.",color=Muted,fontSize=12.sp)
             }
         }
-        Card {
+        if (tablet) TabletOrderSection("Menu hours", hoursOpen) { hoursOpen = !hoursOpen }
+        if (!tablet || hoursOpen) Card {
             Text("Hours", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text("One opening and one closing for the whole menu. Same every day.", color = Muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
@@ -2073,15 +2131,27 @@ private fun MenuScreen(store: CounterStore) {
             if (store.guestStatus.isNotBlank()) Text(store.guestStatus, color = Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
         if (store.setupStatus.isNotBlank() && sheet is MenuSheet.Closed) Text(store.setupStatus, color = if (store.setupStatus == "Saved.") Forest else Bad, fontWeight = FontWeight.SemiBold)
-        val categories = store.menuRows.map { it.category }.distinct()
-        if (categories.isEmpty()) Text("No items yet.", color = Muted)
+        val allCategories = store.menuRows.map { it.category }.distinct()
+        if (tablet) {
+            Field("", menuQuery, { menuQuery = it }, hint = "Search menu items", onCard = false)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BranchChip("All categories", menuCategory == null || menuCategory !in allCategories) { menuCategory = null }
+                allCategories.forEach { category -> BranchChip(category.ifBlank { "Uncategorized" }, menuCategory == category) { menuCategory = category } }
+            }
+        }
+        val visibleRows = if (tablet) store.menuRows.filter { row ->
+            (menuCategory == null || menuCategory !in allCategories || row.category == menuCategory) &&
+                (row.name.contains(menuQuery.trim(), ignoreCase = true) || row.category.contains(menuQuery.trim(), ignoreCase = true))
+        } else store.menuRows
+        val categories = visibleRows.map { it.category }.distinct()
+        if (categories.isEmpty()) Text(if (tablet && store.menuRows.isNotEmpty()) "No matching items." else "No items yet.", color = Muted)
         AdaptiveItems(categories) { category ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(category, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Column(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(horizontal = 14.dp)) {
-                store.menuRows.filter { it.category == category }.forEachIndexed { index, item ->
+                visibleRows.filter { it.category == category }.forEachIndexed { index, item ->
                     if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (tablet) 64.dp else 0.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).clickable {
                             store.setupStatus = ""
                             sheet = MenuSheet.Edit(item.id)
@@ -2115,6 +2185,8 @@ private fun MenuScreen(store: CounterStore) {
             }
         }
         Secondary("Add option group") { openGroup(null, false) }
+        }
+        }
     }
     if (sheet !is MenuSheet.Closed) {
         ModalBottomSheet(onDismissRequest = { sheet = MenuSheet.Closed }, containerColor = Ivory, dragHandle = { BottomSheetDefaults.DragHandle(color = Muted.copy(alpha = 0.45f)) }) {
