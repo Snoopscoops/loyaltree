@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -878,7 +879,14 @@ private fun LoginScreen(store: CounterStore, openTeam: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var staff by remember { mutableStateOf(false) }
     val ready = email.contains("@") && password.length >= 4
-    Column(Modifier.fillMaxSize().background(Ivory).imePadding().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Ivory).imePadding(), contentAlignment = Alignment.Center) {
+        val loginModifier = if (maxWidth >= 600.dp) {
+            Modifier.widthIn(max = 480.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(24.dp)
+        } else {
+            Modifier.fillMaxSize().padding(24.dp)
+        }
+        Column(loginModifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Mark(72)
         Spacer(Modifier.height(16.dp))
         Text("Sign in", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
@@ -918,6 +926,7 @@ private fun LoginScreen(store: CounterStore, openTeam: () -> Unit) {
                 }
                 Text("Registration and payment stay on the website.", color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
+        }
         }
     }
 }
@@ -1295,6 +1304,23 @@ private fun OrdersScreen(store: CounterStore) {
     val bills = groupCounterBills(shown)
     val current = bills.filter { it.active }
     val earlier = bills.filterNot { it.active }
+    var toolsOpen by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tabletLayout = maxWidth >= 600.dp
+        val refunds: @Composable () -> Unit = {
+            Card {
+                Text("Refunds", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Primary("Refunds · Coming soon", enabled = false) { }
+                Text("Refund processing is not available yet. Awaiting NextPay refund protocols. No refunds can be started from this app.", color = Muted, fontSize = 12.sp)
+            }
+        }
+        val reports: @Composable () -> Unit = {
+            if (canReport) {
+                store.daySummary?.let { DaySummaryCard(it, showBranches = who?.isOwner == true && store.ordersBranch.isBlank() && store.branches.size > 1) }
+                SalesReportCard(store)
+            }
+        }
     Scroll {
         Text("Orders", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Text(
@@ -1305,11 +1331,7 @@ private fun OrdersScreen(store: CounterStore) {
         RingingBar()
         // owner-v14: UI-only placeholder. No NextPay integration, redirect,
         // refund API request, payment mutation or refund action is wired.
-        Card {
-            Text("Refunds", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Primary("Refunds · Coming soon", enabled = false) { }
-            Text("Refund processing is not available yet. Awaiting NextPay refund protocols. No refunds can be started from this app.", color = Muted, fontSize = 12.sp)
-        }
+        if (!tabletLayout) refunds()
         if (store.alertsNote.isNotBlank()) Text(store.alertsNote, color = Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         if (who?.isOwner == true && store.branches.size > 1) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1317,9 +1339,12 @@ private fun OrdersScreen(store: CounterStore) {
                 store.branches.forEach { place -> BranchChip(place.name, store.ordersBranch == place.id) { store.chooseOrdersBranch(place.id) } }
             }
         }
-        if (canReport) {
-            store.daySummary?.let { DaySummaryCard(it, showBranches = who?.isOwner == true && store.ordersBranch.isBlank() && store.branches.size > 1) }
-            SalesReportCard(store)
+        if (!tabletLayout) reports()
+        if (tabletLayout) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Active bills · ${current.size}", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { store.loadOrders() }) { Text("Refresh", color = Forest) }
+            }
         }
         if (store.ordersNote.isNotBlank()) Text(store.ordersNote, color = Bad, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         if (current.isEmpty()) Text("No current orders.", color = Muted)
@@ -1336,7 +1361,7 @@ private fun OrdersScreen(store: CounterStore) {
                         verticalAlignment = Alignment.Top) {
                         group.forEach { bill ->
                             Box(Modifier.weight(1f)) {
-                                androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) }
+                                androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill, tabletLayout) }
                             }
                         }
                         repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
@@ -1344,11 +1369,40 @@ private fun OrdersScreen(store: CounterStore) {
                 }
             }
         }
-        if (earlier.isNotEmpty()) {
-            Text("EARLIER", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            earlier.take(12).forEach { bill -> androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) } }
+        if (tabletLayout) {
+            if (earlier.isNotEmpty()) {
+                TabletOrderSection("Earlier bills · ${earlier.size}", historyOpen) { historyOpen = !historyOpen }
+                if (historyOpen) {
+                    AdaptiveItems(earlier.take(12)) { bill ->
+                        androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill, tabletLayout = true) }
+                    }
+                }
+            }
+            TabletOrderSection(if (canReport) "Sales reports & refunds" else "Refund information", toolsOpen) { toolsOpen = !toolsOpen }
+            if (toolsOpen) {
+                reports()
+                refunds()
+            }
+        } else {
+            if (earlier.isNotEmpty()) {
+                Text("EARLIER", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                earlier.take(12).forEach { bill -> androidx.compose.runtime.key(bill.key) { CounterBillCard(store, bill) } }
+            }
+            Secondary("Refresh") { store.loadOrders() }
         }
-        Secondary("Refresh") { store.loadOrders() }
+    }
+    }
+}
+
+@Composable
+private fun TabletOrderSection(title: String, expanded: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(Pill).background(Color.White).border(1.dp, Line, Pill)
+            .clickable { onToggle() }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = Forest, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(if (expanded) "Hide ▴" else "Show ▾", color = Muted, fontSize = 13.sp)
     }
 }
 
@@ -1482,10 +1536,10 @@ private fun branchLabel(name: String): String =
     if (name.isBlank() || name.endsWith("branch", ignoreCase = true)) name else "$name branch"
 
 @Composable
-private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
+private fun CounterBillCard(store: CounterStore, bill: CounterBill, tabletLayout: Boolean = false) {
     val parent = bill.parent
     if (!bill.grouped) {
-        OrderCard(store, bill.orders.single())
+        OrderCard(store, bill.orders.single(), tabletLayout = tabletLayout)
         return
     }
     var adding by remember(bill.key) { mutableStateOf(false) }
@@ -1500,9 +1554,15 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
         pending.isNotEmpty() && live.all { it.source == "menu" && it.paymentMethod == "cash" && it.payment in listOf("paid", "unpaid") } &&
         pending.all { it.status == "new" && it.rawTotal.toBigDecimalOrNull()?.let { amount -> amount.signum() >= 0 && amount.stripTrailingZeros().scale() <= 2 } == true }
     val outstanding = pending.mapNotNull { it.rawTotal.toBigDecimalOrNull() }.fold(java.math.BigDecimal.ZERO) { sum, amount -> sum.add(amount) }
-    Card {
-        Text(parent?.number ?: "Additional orders", color = Forest, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text(listOfNotNull(parent?.customer, parent?.tableNo?.takeIf { it.isNotBlank() }?.let { "Table $it" },
+    OrderBillSurface(tabletLayout) {
+        val table = parent?.tableNo?.takeIf { it.isNotBlank() }
+        if (tabletLayout && table != null) {
+            Text("Table $table", color = Forest, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            Text(parent?.number.orEmpty(), color = Muted, fontSize = 12.sp)
+        } else {
+            Text(parent?.number ?: "Additional orders", color = Forest, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
+        Text(listOfNotNull(parent?.customer, table?.takeUnless { tabletLayout }?.let { "Table $it" },
             branchLabel(bill.orders.first().branch)).filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 13.sp)
         Text(if (limited) "Loaded bill total" else "Combined bill", color = Muted, fontSize = 13.sp)
         Text(bill.total?.let(::billMoney) ?: "Unavailable", color = Forest, fontSize = 28.sp, fontWeight = FontWeight.Bold)
@@ -1529,7 +1589,7 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
                         Text("${order.total}  ${if (open) "▴" else "▾"}", color = Forest, fontWeight = FontWeight.Bold)
                     }
                     if (open) OrderCard(store, order, insideBill = true,
-                        blockCompletion = order.id == parent?.id && bill.orders.any { it.id != order.id && it.status != "cancelled" && (it.status != "completed" || it.payment != "paid") })
+                        blockCompletion = order.id == parent?.id && bill.orders.any { it.id != order.id && it.status != "cancelled" && (it.status != "completed" || it.payment != "paid") }, tabletLayout = tabletLayout)
                 }
             }
         }
@@ -1560,7 +1620,7 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill) {
 }
 
 @Composable
-private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean = false, blockCompletion: Boolean = false) {
+private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean = false, blockCompletion: Boolean = false, tabletLayout: Boolean = false) {
     val busy = store.orderBusy.isNotBlank()
     var adding by remember(order.id) { mutableStateOf(false) }
     var cancelling by remember(order.id) { mutableStateOf(false) }
@@ -1573,8 +1633,24 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
     }
     val content: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(order.number, color = Forest, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "cancelled") Bad else Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Column(Modifier.weight(1f)) {
+                if (tabletLayout && !insideBill && order.tableNo.isNotBlank()) {
+                    Text("Table ${order.tableNo}", color = Forest, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                    Text(order.number, color = Muted, fontSize = 12.sp)
+                } else {
+                    Text(order.number, color = Forest, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            }
+            if (tabletLayout) {
+                val statusColor = when (order.status) {
+                    "cancelled" -> Bad
+                    "new", "preparing" -> Amber
+                    else -> Forest
+                }
+                Box(Modifier.clip(Pill).background(statusColor.copy(alpha = .12f)).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text(order.status.replaceFirstChar { it.uppercase() }, color = statusColor, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+            } else Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "cancelled") Bad else Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
         if (order.parentOrderId.isNotBlank()) {
             val parent = store.orders.firstOrNull { it.id == order.parentOrderId }
@@ -1615,7 +1691,7 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
             }
         }
         if (order.note.isNotBlank()) Text(order.note, color = Muted, fontSize = 13.sp)
-        Text(order.total, color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(order.total, color = Forest, fontWeight = FontWeight.Bold, fontSize = if (tabletLayout) 22.sp else 16.sp)
         if (awaitingCash) {
             // Cash first: the kitchen can start only after the cashier confirms the payment.
             Primary(if (busy) "Saving" else "Mark as paid", enabled = !busy) { store.markPaid(order.id, order.rawTotal) }
@@ -1639,7 +1715,7 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
             Secondary(if (busy) "Saving" else "Cancel order") { if (!busy) store.setOrderStatus(order.id, "cancelled") }
         }
     }
-    if (insideBill) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() } else Card { content() }
+    if (insideBill) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() } else OrderBillSurface(tabletLayout) { content() }
     if (adding) CounterAddOrderDialog(store, order) { adding = false }
     if (cancelling) CounterAdjustmentDialog(store, order, null) { cancelling = false }
     voiding?.let { line -> CounterAdjustmentDialog(store, order, line) { voiding = null } }
@@ -1777,6 +1853,7 @@ private fun CounterAddOrderDialog(store: CounterStore, order: LiveOrder, close: 
 @Composable
 private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
     var stockVisible by remember { mutableStateOf(alwaysOpen) }
+    var stockQuery by remember { mutableStateOf("") }
     var stockBranch by remember { mutableStateOf("") }
     var stockItem by remember { mutableStateOf("") }
     var stockVariant by remember { mutableStateOf("*") }
@@ -1797,8 +1874,10 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
     LaunchedEffect(alwaysOpen, store.session?.slug, store.session?.branchId) {
         if (alwaysOpen) store.loadMenuStock()
     }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tablet = maxWidth >= 560.dp
         Card {
-            Text("Daily stock", color = Forest, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text(if (tablet) "Daily Stocks" else "Daily stock", color = Forest, fontWeight = FontWeight.Bold, fontSize = if (tablet) 22.sp else 17.sp)
             if (!alwaysOpen) Secondary(if (stockVisible) "Hide stock" else "Manage stock") {
                 stockVisible = !stockVisible
                 if (stockVisible) store.loadMenuStock()
@@ -1826,13 +1905,28 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                         }
                     }
                 }
-                Text("Menu items", color = Ink, fontWeight = FontWeight.SemiBold)
-                if (store.menuStockItems.isEmpty() && !store.menuStockBusy) Text("No menu items available.", color = Muted)
-                store.menuStockItems.forEach { menuItem ->
+                if (tablet) {
+                    Field("", stockQuery, { stockQuery = it }, hint = "Search stock items", onCard = false)
+                    Text("Remaining stock · tap an item to adjust", color = Muted, fontSize = 13.sp)
+                } else Text("Menu items", color = Ink, fontWeight = FontWeight.SemiBold)
+                val displayedItems = if (tablet) store.menuStockItems.filter { it.name.contains(stockQuery.trim(), ignoreCase = true) } else store.menuStockItems
+                if (displayedItems.isEmpty() && !store.menuStockBusy) Text(if (stockQuery.isNotBlank() && tablet) "No matching items." else "No menu items available.", color = Muted)
+                val groups = if (tablet) displayedItems.groupBy { stock ->
+                    store.menuRows.firstOrNull { it.id == stock.id }?.category?.takeIf { it.isNotBlank() } ?: "Other items"
+                } else mapOf("" to displayedItems)
+                groups.forEach { (category, items) ->
+                    if (tablet) Text(category, color = Forest, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    val renderItem: @Composable (Int) -> Unit = { index ->
+                    val menuItem = items[index]
+                    androidx.compose.runtime.key(menuItem.id) {
+                    Column(
+                        Modifier.fillMaxWidth().then(if (tablet) Modifier.clip(Pill).background(Ivory).border(1.dp, Line, Pill).padding(horizontal = 12.dp) else Modifier),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                     val rows = store.menuStockRows.filter { it.branchId == stockBranch && it.itemId == menuItem.id }
                     val shared = rows.find { it.variantKey == "*" }
                     val variantCount = rows.count { it.variantKey != "*" }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+                    if (!tablet) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
                     Row(
                         Modifier.fillMaxWidth().clickable(enabled = !store.menuStockBusy && stockBranch.isNotBlank() && store.menuStockBranches.any { it.id == stockBranch }) {
                             stockItem = if (stockItem == menuItem.id) "" else menuItem.id
@@ -1844,7 +1938,11 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(menuItem.name, color = Ink, fontWeight = FontWeight.SemiBold)
-                            Text(buildString {
+                            if (tablet) {
+                                Text(if (shared == null) "No shared limit" else if (shared.remaining == 0) "Sold out" else "${shared.remaining} remaining",
+                                    color = if (shared?.remaining == 0) Bad else Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                if (variantCount > 0) Text("$variantCount variant limits", color = Muted, fontSize = 12.sp)
+                            } else Text(buildString {
                                 append(if (shared == null) "No shared limit" else if (shared.remaining == 0) "Sold out" else "${shared.remaining} remaining")
                                 if (variantCount > 0) append(" · $variantCount variant limits")
                             }, color = if (shared?.remaining == 0) Bad else Muted, fontSize = 13.sp)
@@ -1872,7 +1970,8 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                                 }
                             }
                             if (stockRow != null) Text("${stockRow.remaining} left · ${stockRow.reserved} reserved · ${stockRow.consumed} consumed", color = Forest, fontSize = 13.sp)
-                            Field("Opening servings", stockOpening, { stockOpening = it }, hint = stockRow?.opening?.toString() ?: "e.g. 30", number = true)
+                            Field(if (tablet) "Opening stock" else "Opening servings", stockOpening, { stockOpening = it }, hint = stockRow?.opening?.toString() ?: "e.g. 30", number = true)
+                            if (tablet) Text("Opening stock is the daily limit, not the remaining balance.", color = Muted, fontSize = 12.sp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Repeat every day", modifier = Modifier.weight(1f), color = Ink)
                                 Switch(stockRepeat, { stockRepeat = it }, colors = switchColors(), enabled = !store.menuStockBusy)
@@ -1882,15 +1981,25 @@ private fun DailyStockCard(store: CounterStore, alwaysOpen: Boolean = false) {
                             }
                         }
                     }
+                    }
+                    }
+                    }
+                    if (tablet) AdaptiveItems(items.indices.toList()) { renderItem(it) }
+                    else items.indices.forEach { renderItem(it) }
                 }
                 Text("Shared and variant limits remain independent.", color = Muted, fontSize = 12.sp)
             }
         }
+    }
 }
 
 @Composable
 private fun MenuScreen(store: CounterStore) {
     var sheet by remember { mutableStateOf<MenuSheet>(MenuSheet.Closed) }
+    var tabletStockTab by remember { mutableStateOf(false) }
+    var menuQuery by remember { mutableStateOf("") }
+    var menuCategory by remember { mutableStateOf<String?>(null) }
+    var hoursOpen by remember { mutableStateOf(false) }
     var groupKey by remember { mutableIntStateOf(0) }
     var step by remember { mutableIntStateOf(0) }
     var forward by remember { mutableStateOf(true) }
@@ -1955,17 +2064,32 @@ private fun MenuScreen(store: CounterStore) {
             confirm(view)
         }
     }
-    Scroll {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tablet = maxWidth >= 600.dp
+        Scroll {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Menu", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                Text(if (store.menuRows.isEmpty()) "Add your first item with +." else "Tap an item to edit it. Turn it off when it is sold out.", color = Muted, fontSize = 15.sp)
+                Text(if (tablet) "Digital Menu" else "Menu", color = Forest, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Text(if (tablet && tabletStockTab) "Manage daily stock by branch." else if (store.menuRows.isEmpty()) "Add your first item with +." else "Tap an item to edit it. Turn it off when it is sold out.", color = Muted, fontSize = 15.sp)
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Forest).clickable { openAdd() }, contentAlignment = Alignment.Center) {
+            if (!tablet || !tabletStockTab) Box(Modifier.size(if (tablet) 48.dp else 40.dp).clip(CircleShape).background(Forest).clickable { openAdd() }, contentAlignment = Alignment.Center) {
                 Text("+", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Medium)
             }
         }
-        Card {
+        if (tablet) {
+            Row(Modifier.fillMaxWidth().clip(Pill).background(Track).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("Products" to false, "Daily Stocks" to true).forEach { (label, stock) ->
+                    Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(Pill).background(if (stock == tabletStockTab) Forest else Color.Transparent).clickable { tabletStockTab = stock },
+                        contentAlignment = Alignment.Center) {
+                        Text(label, color = if (stock == tabletStockTab) Color.White else Forest, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        if (tablet && tabletStockTab) {
+            DailyStockCard(store, alwaysOpen = true)
+        } else {
+        if (!tablet) Card {
             Text("Daily servings", color = Forest, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Text("Prevent sold-out orders per branch and size. Set the opening count once, or repeat it every day.",color=Muted,fontSize=13.sp)
             Secondary(if (stockVisible) "Hide daily stock" else "Manage daily stock") {
@@ -1995,7 +2119,8 @@ private fun MenuScreen(store: CounterStore) {
                 Text("Shared stock and option stock are independent limits. The backend reserves quantities when orders are placed.",color=Muted,fontSize=12.sp)
             }
         }
-        Card {
+        if (tablet) TabletOrderSection("Menu hours", hoursOpen) { hoursOpen = !hoursOpen }
+        if (!tablet || hoursOpen) Card {
             Text("Hours", color = Forest, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text("One opening and one closing for the whole menu. Same every day.", color = Muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
@@ -2006,15 +2131,27 @@ private fun MenuScreen(store: CounterStore) {
             if (store.guestStatus.isNotBlank()) Text(store.guestStatus, color = Forest, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
         if (store.setupStatus.isNotBlank() && sheet is MenuSheet.Closed) Text(store.setupStatus, color = if (store.setupStatus == "Saved.") Forest else Bad, fontWeight = FontWeight.SemiBold)
-        val categories = store.menuRows.map { it.category }.distinct()
-        if (categories.isEmpty()) Text("No items yet.", color = Muted)
+        val allCategories = store.menuRows.map { it.category }.distinct()
+        if (tablet) {
+            Field("", menuQuery, { menuQuery = it }, hint = "Search menu items", onCard = false)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BranchChip("All categories", menuCategory == null || menuCategory !in allCategories) { menuCategory = null }
+                allCategories.forEach { category -> BranchChip(category.ifBlank { "Uncategorized" }, menuCategory == category) { menuCategory = category } }
+            }
+        }
+        val visibleRows = if (tablet) store.menuRows.filter { row ->
+            (menuCategory == null || menuCategory !in allCategories || row.category == menuCategory) &&
+                (row.name.contains(menuQuery.trim(), ignoreCase = true) || row.category.contains(menuQuery.trim(), ignoreCase = true))
+        } else store.menuRows
+        val categories = visibleRows.map { it.category }.distinct()
+        if (categories.isEmpty()) Text(if (tablet && store.menuRows.isNotEmpty()) "No matching items." else "No items yet.", color = Muted)
         AdaptiveItems(categories) { category ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(category, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Column(Modifier.fillMaxWidth().clip(Shape).background(Color.White).border(1.dp, Line, Shape).padding(horizontal = 14.dp)) {
-                store.menuRows.filter { it.category == category }.forEachIndexed { index, item ->
+                visibleRows.filter { it.category == category }.forEachIndexed { index, item ->
                     if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (tablet) 64.dp else 0.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).clickable {
                             store.setupStatus = ""
                             sheet = MenuSheet.Edit(item.id)
@@ -2048,6 +2185,8 @@ private fun MenuScreen(store: CounterStore) {
             }
         }
         Secondary("Add option group") { openGroup(null, false) }
+        }
+        }
     }
     if (sheet !is MenuSheet.Closed) {
         ModalBottomSheet(onDismissRequest = { sheet = MenuSheet.Closed }, containerColor = Ivory, dragHandle = { BottomSheetDefaults.DragHandle(color = Muted.copy(alpha = 0.45f)) }) {
@@ -3472,7 +3611,7 @@ private fun AdaptiveDockScaffold(
             Row(Modifier.fillMaxSize().padding(padding)) {
                 if (wide) {
                     Column(
-                        Modifier.width(116.dp).fillMaxHeight().background(Color.White).padding(10.dp),
+                        Modifier.width(116.dp).fillMaxHeight().background(Color.White).verticalScroll(rememberScrollState()).padding(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -3483,7 +3622,7 @@ private fun AdaptiveDockScaffold(
                             Column(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                     .background(if (active) Track else Color.Transparent)
-                                    .clickable { onSelect(index) }.padding(vertical = 12.dp),
+                                    .clickable { onSelect(index) }.heightIn(min = 48.dp).padding(vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Icon(item.second, item.first, tint = if (active) Forest else Muted)
@@ -3516,6 +3655,21 @@ private fun Dock(tab: Int, items: List<Pair<String, ImageVector>> = OwnerDock, o
                 Text(item.first, color = if (on) Forest else Muted, fontSize = 10.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
             }
         }
+    }
+}
+
+// Outer bill boundaries only: compact screens need stronger separation between
+// independent bills, while nested additional orders keep their existing styling.
+@Composable
+private fun OrderBillSurface(tabletLayout: Boolean, content: @Composable () -> Unit) {
+    if (tabletLayout) {
+        Card { content() }
+    } else {
+        Column(
+            Modifier.fillMaxWidth().clip(Shape).background(Color.White)
+                .border(2.dp, Color(0xFF72968A), Shape).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) { content() }
     }
 }
 
