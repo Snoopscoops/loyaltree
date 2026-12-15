@@ -12,3 +12,4 @@ PyJWT==2.15.1
 cryptography==44.0.3
 supabase==2.33.0
 httpx[http2]==0.28.1
+svix>=1.60,<2
