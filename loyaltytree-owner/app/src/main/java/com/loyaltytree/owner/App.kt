@@ -1554,7 +1554,7 @@ private fun CounterBillCard(store: CounterStore, bill: CounterBill, tabletLayout
         pending.isNotEmpty() && live.all { it.source == "menu" && it.paymentMethod == "cash" && it.payment in listOf("paid", "unpaid") } &&
         pending.all { it.status == "new" && it.rawTotal.toBigDecimalOrNull()?.let { amount -> amount.signum() >= 0 && amount.stripTrailingZeros().scale() <= 2 } == true }
     val outstanding = pending.mapNotNull { it.rawTotal.toBigDecimalOrNull() }.fold(java.math.BigDecimal.ZERO) { sum, amount -> sum.add(amount) }
-    Card {
+    OrderBillSurface(tabletLayout) {
         val table = parent?.tableNo?.takeIf { it.isNotBlank() }
         if (tabletLayout && table != null) {
             Text("Table $table", color = Forest, fontWeight = FontWeight.Bold, fontSize = 22.sp)
@@ -1715,7 +1715,7 @@ private fun OrderCard(store: CounterStore, order: LiveOrder, insideBill: Boolean
             Secondary(if (busy) "Saving" else "Cancel order") { if (!busy) store.setOrderStatus(order.id, "cancelled") }
         }
     }
-    if (insideBill) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() } else Card { content() }
+    if (insideBill) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() } else OrderBillSurface(tabletLayout) { content() }
     if (adding) CounterAddOrderDialog(store, order) { adding = false }
     if (cancelling) CounterAdjustmentDialog(store, order, null) { cancelling = false }
     voiding?.let { line -> CounterAdjustmentDialog(store, order, line) { voiding = null } }
@@ -3655,6 +3655,21 @@ private fun Dock(tab: Int, items: List<Pair<String, ImageVector>> = OwnerDock, o
                 Text(item.first, color = if (on) Forest else Muted, fontSize = 10.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
             }
         }
+    }
+}
+
+// Outer bill boundaries only: compact screens need stronger separation between
+// independent bills, while nested additional orders keep their existing styling.
+@Composable
+private fun OrderBillSurface(tabletLayout: Boolean, content: @Composable () -> Unit) {
+    if (tabletLayout) {
+        Card { content() }
+    } else {
+        Column(
+            Modifier.fillMaxWidth().clip(Shape).background(Color.White)
+                .border(2.dp, Color(0xFF72968A), Shape).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) { content() }
     }
 }
 
